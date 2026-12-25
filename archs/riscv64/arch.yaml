@@ -1,0 +1,33 @@
+# Configurazione architettura RISC-V 64-bit
+
+description: "RISC-V 64-bit (virt + OpenSBI + EDK2 UEFI)"
+qemu_bin: "qemu-system-riscv64"
+machine: "virt,acpi=off"
+cpu: "rv64"
+
+# Porte dedicate a riscv64 (SSH -> 2264, VNC :1 -> 5901)
+ssh_port: 2264
+vnc_display: 1
+
+# Su riscv64 EDK2 funziona direttamente con virtio-blk anche per le ISO di boot
+cdrom_bus: "virtio-blk"
+
+uefi_code: "RISCV_VIRT_CODE.fd"
+uefi_vars_template: "RISCV_VIRT_VARS.fd"
+
+deb_packages:
+  - qemu-system-riscv
+  - qemu-efi-riscv64
+  - opensbi
+
+extract_uefi_code_candidates:
+  - "usr/share/qemu-efi-riscv64/RISCV_VIRT_CODE.fd"
+
+extract_uefi_vars_candidates:
+  - "usr/share/qemu-efi-riscv64/RISCV_VIRT_VARS.fd"
+
+# Sostituisce il symlink relativo di OpenSBI con il binario reale fw_dynamic.bin
+extra_extract_files:
+  - src: "usr/lib/riscv64-linux-gnu/opensbi/generic/fw_dynamic.bin"
+    dest: "share/qemu/opensbi-riscv64-generic-fw_dynamic.bin"
+    remove_glob: "share/qemu/opensbi-riscv*-generic-fw_dynamic.bin"

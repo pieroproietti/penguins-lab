@@ -1,0 +1,27 @@
+# Configurazione architettura LoongArch 64-bit (loong64)
+
+description: "LoongArch 64-bit (virt + EDK2 UEFI)"
+qemu_bin: "qemu-system-loongarch64"
+machine: "virt"
+cpu: "la464"
+
+# Porte dedicate a loongarch64 (SSH -> 2266, VNC :3 -> 5903)
+ssh_port: 2266
+vnc_display: 3
+
+cdrom_bus: "virtio-scsi"
+
+uefi_code: "LOONGARCH_VIRT_CODE.fd"
+uefi_vars_template: "LOONGARCH_VIRT_VARS.fd"
+
+deb_packages:
+  - qemu-system-misc
+  - qemu-efi-loongarch64
+
+extract_uefi_code_candidates:
+  - "usr/share/qemu-efi-loongarch64/QEMU_EFI.fd"
+  - "usr/share/qemu-efi-loongarch64/LOONGARCH_VIRT_CODE.fd"
+
+extract_uefi_vars_candidates:
+  - "usr/share/qemu-efi-loongarch64/QEMU_VARS.fd"
+  - "usr/share/qemu-efi-loongarch64/LOONGARCH_VIRT_VARS.fd"

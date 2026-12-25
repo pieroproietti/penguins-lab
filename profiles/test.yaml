@@ -1,0 +1,5 @@
+# Profilo di test effimero (auto-inizializzato al primo avvio, reset rapido)
+
+description: "VM di test effimera (disco e NVRAM auto-creati)"
+auto_create: true
+protect_reset: false

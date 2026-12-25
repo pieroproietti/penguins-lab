@@ -12,7 +12,7 @@
 
 Su host `x86_64`, `-cpu max` abilita in QEMU l'emulazione software di *Pointer Authentication (PAuth)* e SVE/SME, rallentando sensibilmente il boot TCG.
 - `cortex-a72` (ARMv8.0-A) è il default scelto perché molto più fluido e compatibile con tutte le build Debian `arm64`.
-- Se occorre testare distro compilate per ARMv8.2+ (es. ISA più recenti), puoi impostare `CPU="neoverse-n1"` oppure `CPU="max,pauth-impdef=on"` in `arch.conf`.
+- Se occorre testare distro compilate per ARMv8.2+ (es. ISA più recenti), puoi impostare `cpu: "neoverse-n1"` oppure `cpu: "max,pauth-impdef=on"` in `arch.yaml`.
 
 ## Dimensione pflash
 

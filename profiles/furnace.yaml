@@ -1,0 +1,5 @@
+# Profilo principale persistente (cantiere / build / sviluppo)
+
+description: "VM principale persistente"
+auto_create: false
+protect_reset: true

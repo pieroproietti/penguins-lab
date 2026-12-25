@@ -1,3 +1,13 @@
+# Binari compilati e artefatti Go
+/lab
+/bin/
+/dist/
+*.test
+*.out
+coverage.*
+go.work
+go.work.sum
+
 # Immagini disco virtuali e snapshot
 *.qcow2
 *.img

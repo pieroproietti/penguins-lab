@@ -1,6 +1,6 @@
-# Penguins Lab — Emulazione Multi-Architettura su QEMU
+# Penguins Lab — Emulazione Multi-Architettura su QEMU (Go + Cobra)
 
-Laboratorio portabile (senza privilegi di `root` e senza conflitti con `pve-qemu-kvm` su host Proxmox) per eseguire, installare e testare sistemi Linux e ISO live su diverse architetture tramite QEMU + UEFI EDK2.
+Laboratorio portabile scritto in **Go** (senza privilegi di `root` e senza conflitti con `pve-qemu-kvm` su host Proxmox) per eseguire, installare e testare sistemi Linux e ISO live su diverse architetture tramite QEMU + UEFI EDK2 + QMP.
 
 ---
 
@@ -23,11 +23,18 @@ Ogni architettura ha porte dedicate così da poter eseguire **più architetture 
 | `furnace` | No (`./lab init <arch> furnace`) | Sì (chiede conferma o `--force`) | VM principale persistente di sviluppo/build |
 | `test` | Sì (crea disco 32G + NVRAM al primo boot) | No (reset immediato) | VM effimera per testare installazioni da ISO |
 
-*(I parametri predefiniti — `6` vCPU, `4G` RAM, disco `32G`, layout VNC `it`, risoluzione `1280x720` — sono in `profiles/default.conf` e possono essere sovrascritti per singolo profilo o via variabili d'ambiente, es. `RAM=8G SMP=8 ./lab start riscv64 test`.)*
+*(I parametri predefiniti — `6` vCPU, `4G` RAM, disco `32G`, layout VNC `it`, risoluzione `1280x720`, device grafico `bochs-display` — sono in `profiles/default.yaml` e possono essere sovrascritti per singolo profilo, tramite flag CLI come `--ram 8G --smp 8` o via variabili d'ambiente.)*
 
 ---
 
 ## Quickstart
+
+### 0. Compilazione della CLI Go
+
+```bash
+make build
+# oppure: go build -o lab ./cmd/lab
+```
 
 ### 1. Bootstrap del runtime QEMU e dei firmware UEFI
 
@@ -50,19 +57,23 @@ Scarica i `.deb` ufficiali Debian ed estrae eseguibili, librerie condivise e tem
 ln -s /var/lib/vz/template/iso iso
 ```
 
-### 2. Avviare una VM
+### 2. Avviare una VM (foreground o background `-d`)
 
 ```bash
 # Avvia la VM di test facendo boot da una ISO (crea automaticamente disco 32G e NVRAM)
 ./lab start riscv64 test iso/immagine-riscv64.iso
 
-# Avvia la VM principale 'furnace' (dopo averla creata con './lab init riscv64 furnace' o migrata)
-./lab start riscv64 furnace
+# Avvia la VM principale 'furnace' in background (-d/--daemon) con console seriale su log
+./lab start riscv64 furnace -d
+
+# Segui in tempo reale il boot seriale (OpenSBI / EDK2 UEFI / kernel Linux)
+./lab logs riscv64 -f
+
+# Override al volo di RAM, vCPU o device grafico
+./lab start arm64 test iso/immagine-arm64.iso -d --ram 8G --smp 8
 ```
 
 ### 3. Collegarsi (SSH, VNC o tunnel remoto)
-
-Da un altro terminale:
 
 ```bash
 # SSH con utente predefinito (artisan)
@@ -75,29 +86,33 @@ Da un altro terminale:
 ./lab connect riscv64 remmina
 ./lab connect riscv64 viewer
 
-# Da una workstation esterna: apre il tunnel SSH per la porta VNC dell'architettura (default: artisan@fabrica)
+# Da una workstation esterna: apre il tunnel SSH per la porta VNC dell'architettura
 ./lab connect riscv64 tunnel
 ```
 
 ### 4. Fermare o resettare una VM
 
 ```bash
-# Arresto pulito (SIGTERM con fallback a SIGKILL dopo 5s)
+# Arresto pulito: prova prima lo shutdown ACPI/QMP del guest, poi SIGTERM e fallback SIGKILL
 ./lab stop riscv64
 ./lab stop --all
+
+# Arresto immediato QEMU (salta l'attesa ACPI QMP e invia subito SIGTERM)
+./lab stop riscv64 --force
 
 # Reset completo (disco + NVRAM UEFI) della VM di test
 ./lab reset riscv64 test
 ```
 
-### 5. Autocomplete Bash (opzionale)
+### 5. Autocomplete Shell (Bash, Zsh, Fish)
 
 ```bash
-# Installa l'autocomplete utente in ~/.local/share/bash-completion/completions/lab
+# Installa l'autocomplete Bash in ~/.local/share/bash-completion/completions/lab
 ./lab completion install
 
-# Oppure caricalo direttamente nella sessione corrente
-source completions/lab.bash
+# Oppure genera lo script per zsh / fish
+./lab completion zsh
+./lab completion fish
 ```
 
 ---
@@ -106,27 +121,28 @@ source completions/lab.bash
 
 ```text
 penguins-lab/
-├── lab                        # CLI unificata (bootstrap, status, init, start, connect, stop, reset, completion)
-├── completions/
-│   └── lab.bash               # Autocomplete Bash dinamico (architetture, profili, ISO per arch, VM attive)
-├── .gitignore                 # Esclude *.qcow2, *.img, *.iso, *.fd, runtime/, vms/, run/
+├── cmd/lab/main.go            # Entry point del binario CLI ./lab
+├── internal/
+│   ├── cli/                   # Comandi Cobra e completamento dinamico (arch, profili, ISO)
+│   ├── config/                # Caricamento YAML di architetture e profili + override env
+│   ├── bootstrap/             # Estrazione rootless di runtime/ da pacchetti .deb Debian
+│   ├── qmp/                   # Client QMP su Unix socket (system_powerdown, query-status)
+│   └── vm/                    # Gestione ciclo di vita VM, PID/state, log seriali e connessioni
 ├── archs/<arch>/
-│   ├── arch.conf              # Configurazione dichiarativa QEMU e pacchetti .deb
+│   ├── arch.yaml              # Configurazione dichiarativa QEMU, UEFI e pacchetti .deb
 │   └── README.md              # Note architetturali e quirk UEFI
 ├── profiles/
-│   ├── default.conf           # Risorse predefinite (SMP, RAM, DISK_SIZE, KEYMAP...)
-│   ├── furnace.conf           # Profilo VM persistente
-│   └── test.conf              # Profilo VM effimero
-├── scripts/
-│   ├── bootstrap.sh           # Costruzione non-root di runtime/ da pacchetti .deb Debian
-│   └── lib/common.sh          # Libreria di supporto condivisa
+│   ├── default.yaml           # Risorse predefinite (smp, ram, disk_size, display_device...)
+│   ├── furnace.yaml           # Profilo VM persistente
+│   └── test.yaml              # Profilo VM effimero
+├── Makefile                   # Target rapidi (make build, make test, make clean)
 ├── runtime/                   # [gitignored] Binari QEMU, lib/, share/qemu/ e firmware/ template
 ├── vms/<arch>/<profilo>/      # [gitignored] disk.qcow2 e vars.fd mutabile della singola VM
-└── run/                       # [gitignored] PID file e stato delle VM in esecuzione
+└── run/                       # [gitignored] PID, stato YAML, socket QMP e log seriali
 ```
 
 ## Aggiungere una nuova architettura
 
-1. Crea `archs/<nuova-arch>/arch.conf` (copiando ad esempio `archs/arm64/arch.conf`) impostando `QEMU_BIN`, `MACHINE`, `CPU`, `SSH_PORT`, `VNC_DISPLAY`, `DEB_PACKAGES` e i path del firmware UEFI.
+1. Crea `archs/<nuova-arch>/arch.yaml` (copiando ad esempio `archs/arm64/arch.yaml`) impostando `qemu_bin`, `machine`, `cpu`, `ssh_port`, `vnc_display`, `deb_packages` e i candidati del firmware UEFI.
 2. Aggiungi eventuali appunti in `archs/<nuova-arch>/README.md`.
 3. Esegui `./lab bootstrap <nuova-arch>` e `./lab status`.

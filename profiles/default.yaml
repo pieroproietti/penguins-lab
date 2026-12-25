@@ -1,0 +1,18 @@
+# Valori predefiniti condivisi da tutti i profili VM
+# Sovrascrivibili in profiles/<profilo>.yaml, tramite variabili d'ambiente o flag CLI
+
+smp: 6
+ram: "4G"
+disk_size: "32G"
+vnc_host: "127.0.0.1"
+ssh_bind: "0.0.0.0"
+keymap: "it"
+display_res: "1280x720"
+display_device: "bochs-display"
+default_ssh_user: "artisan"
+remote_tunnel_host: "fabrica"
+
+# Se true, crea automaticamente disk.qcow2 e vars.fd al primo avvio
+auto_create: false
+# Se true, richiede --force (o conferma interattiva) prima di eliminare il disco con ./lab reset
+protect_reset: true

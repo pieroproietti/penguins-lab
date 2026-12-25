@@ -1,0 +1,29 @@
+# Configurazione architettura ARM 64-bit (AArch64)
+
+description: "ARM64 / AArch64 (virt + AAVMF EDK2 UEFI)"
+qemu_bin: "qemu-system-aarch64"
+machine: "virt"
+# cortex-a72 offre ottime prestazioni in emulazione TCG su host x86_64
+# evitando l'overhead dell'emulazione Pointer Authentication di '-cpu max'
+cpu: "cortex-a72"
+
+# Porte dedicate ad arm64 (SSH -> 2265, VNC :2 -> 5902)
+ssh_port: 2265
+vnc_display: 2
+
+# virtio-scsi espone la ISO come /dev/sr0 standard per AAVMF e installer Debian/live
+cdrom_bus: "virtio-scsi"
+
+uefi_code: "AAVMF_CODE.fd"
+uefi_vars_template: "AAVMF_VARS.fd"
+
+deb_packages:
+  - qemu-system-arm
+  - qemu-efi-aarch64
+
+extract_uefi_code_candidates:
+  - "usr/share/AAVMF/AAVMF_CODE.no-secboot.fd"
+  - "usr/share/AAVMF/AAVMF_CODE.fd"
+
+extract_uefi_vars_candidates:
+  - "usr/share/AAVMF/AAVMF_VARS.fd"

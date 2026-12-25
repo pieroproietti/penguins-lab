@@ -90,13 +90,25 @@ Da un altro terminale:
 ./lab reset riscv64 test
 ```
 
+### 5. Autocomplete Bash (opzionale)
+
+```bash
+# Installa l'autocomplete utente in ~/.local/share/bash-completion/completions/lab
+./lab completion install
+
+# Oppure caricalo direttamente nella sessione corrente
+source completions/lab.bash
+```
+
 ---
 
 ## Struttura del repository
 
 ```text
 penguins-lab/
-├── lab                        # CLI unificata (bootstrap, status, init, start, connect, stop, reset)
+├── lab                        # CLI unificata (bootstrap, status, init, start, connect, stop, reset, completion)
+├── completions/
+│   └── lab.bash               # Autocomplete Bash dinamico (architetture, profili, ISO per arch, VM attive)
 ├── .gitignore                 # Esclude *.qcow2, *.img, *.iso, *.fd, runtime/, vms/, run/
 ├── archs/<arch>/
 │   ├── arch.conf              # Configurazione dichiarativa QEMU e pacchetti .deb

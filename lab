@@ -18,6 +18,7 @@ Uso:
   ./lab connect   <arch> [profilo] [modo] [arg]  Connette via ssh (default), remmina, viewer o tunnel
   ./lab stop      <arch|--all>                   Arresta in modo pulito la VM attiva
   ./lab reset     <arch> [profilo] [--force]     Elimina disco e NVRAM della VM (default profilo: test)
+  ./lab completion [bash|install|uninstall]      Stampa o installa l'autocomplete Bash per lab
 
 Architetture disponibili: $(list_archs | tr '\n' ' ')
 Profili disponibili:      $(list_profiles | tr '\n' ' ')
@@ -427,13 +428,54 @@ cmd_status() {
   done
 }
 
+cmd_completion() {
+  local action="${1:-bash}"
+  local comp_src="$LAB_DIR/completions/lab.bash"
+  local comp_dir="${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions"
+  local comp_dest="$comp_dir/lab"
+
+  case "$action" in
+    bash)
+      printf '_LAB_DEFAULT_DIR=%q\n' "$LAB_DIR"
+      cat "$comp_src"
+      ;;
+    install)
+      mkdir -p "$comp_dir"
+      ln -sfn "$comp_src" "$comp_dest"
+      echo "==> Autocomplete Bash installato: $comp_dest -> $comp_src"
+      echo "    È attivo automaticamente nelle shell con bash-completion (sia per './lab' che per 'lab')."
+      echo "    Per forzarne il caricamento immediato nella shell corrente: source \"$comp_src\""
+      ;;
+    uninstall)
+      if [ -e "$comp_dest" ] || [ -L "$comp_dest" ]; then
+        rm -f "$comp_dest"
+        echo "==> Autocomplete Bash rimosso: $comp_dest"
+      else
+        echo "==> Nessun autocomplete installato in $comp_dest"
+      fi
+      ;;
+    -h|--help|help)
+      cat <<EOF
+Uso:
+  ./lab completion [bash]       Stampa lo script di completamento Bash (es. source <(./lab completion))
+  ./lab completion install      Installa il symlink in ${comp_dest}
+  ./lab completion uninstall    Rimuove il symlink da ${comp_dest}
+EOF
+      ;;
+    *)
+      echo "ERRORE: azione sconosciuta per completion: '$action' (usa: bash, install, uninstall)." >&2
+      exit 1
+      ;;
+  esac
+}
+
 CMD="${1:-}"
 case "$CMD" in
   ""|-h|--help|help)
     usage
     [ -z "$CMD" ] && exit 1 || exit 0
     ;;
-  bootstrap|init|start|stop|connect|reset|status)
+  bootstrap|init|start|stop|connect|reset|status|completion)
     shift
     "cmd_${CMD}" "$@"
     ;;

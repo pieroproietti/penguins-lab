@@ -188,7 +188,7 @@ EOF
     -smp "$SMP" \
     -vnc "${VNC_HOST}:${VNC_DISPLAY}" \
     -k "$KEYMAP" \
-    -device "virtio-gpu-pci,xres=${xres},yres=${yres}" \
+    -device "bochs-display,xres=${xres},yres=${yres}" \
     -device qemu-xhci -device usb-kbd -device usb-tablet \
     -drive "if=pflash,format=raw,unit=0,readonly=on,file=${RUNTIME_DIR}/firmware/${UEFI_CODE}" \
     -drive "if=pflash,format=raw,unit=1,file=${vars}" \

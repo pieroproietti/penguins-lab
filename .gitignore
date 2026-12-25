@@ -1,0 +1,32 @@
+# Immagini disco virtuali e snapshot
+*.qcow2
+*.img
+*.raw
+*.vmdk
+*.vdi
+*.vhd
+*.vhdx
+
+# ISO di installazione e symlink locali agli storage (es. Proxmox / ZFS)
+*.iso
+/iso
+/iso/
+/original
+/original/
+
+# Firmware UEFI ed estrazioni binarie (scaricati via ./lab bootstrap o mutabili per VM)
+*.fd
+*.rom
+*.deb
+
+# Directory di stato locale, runtime portabile QEMU e PID/socket di esecuzione
+/vms/
+/runtime/
+/run/
+/_extract/
+
+# File temporanei e log
+*.pid
+*.log
+*.sock
+*.state

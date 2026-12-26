@@ -7,7 +7,7 @@ machine: "virt"
 # evitando l'overhead dell'emulazione Pointer Authentication di '-cpu max'
 cpu: "cortex-a72"
 
-# Porte dedicate ad arm64 (SSH -> 2265, VNC :2 -> 5902)
+# Porte dedicate ad arm64 (SSH -> 2265, SPICE :2 -> 5902)
 ssh_port: 2265
 vnc_display: 2
 

@@ -5,7 +5,7 @@ qemu_bin: "qemu-system-loongarch64"
 machine: "virt"
 cpu: "la464"
 
-# Porte dedicate a loongarch64 (SSH -> 2266, VNC :3 -> 5903)
+# Porte dedicate a loongarch64 (SSH -> 2266, SPICE :3 -> 5903)
 ssh_port: 2266
 vnc_display: 3
 

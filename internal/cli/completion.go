@@ -193,12 +193,11 @@ func completeProfiles(toComplete string) []string {
 func completeConnectArgs(args []string, toComplete string) []string {
 	modes := []string{
 		"ssh\tConnessione SSH alla VM",
-		"remmina\tClient VNC grafico Remmina",
-		"viewer\tClient VNC remote-viewer",
-		"tunnel\tTunnel SSH per accesso VNC remoto",
+		"viewer\tClient SPICE remote-viewer",
+		"tunnel\tTunnel SSH per accesso SPICE remoto",
 	}
 	if strings.HasPrefix(toComplete, "remote") {
-		modes = append(modes, "remote-viewer\tClient VNC remote-viewer")
+		modes = append(modes, "remote-viewer\tClient SPICE remote-viewer")
 	}
 
 	paths, err := resolvePaths()

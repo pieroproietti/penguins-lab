@@ -5,7 +5,7 @@
 - **Eseguibile:** `qemu-system-loongarch64` (fornito dal pacchetto Debian `qemu-system-misc`; `./lab bootstrap` estrae solo il binario `qemu-system-loongarch64`)
 - **Macchina e CPU:** `-machine virt -cpu la464` (Loongson 3A5000 / LA464)
 - **Firmware UEFI:** `QEMU_EFI.fd` e `QEMU_VARS.fd` (16 MiB ciascuno, estratti da `qemu-efi-loongarch64` e normalizzati in `runtime/firmware/LOONGARCH_VIRT_CODE.fd` e `LOONGARCH_VIRT_VARS.fd`).
-- **Porte predefinite:** SSH `2266`, VNC `127.0.0.1:5903` (display `:3`).
+- **Porte predefinite:** SSH `2266`, SPICE `127.0.0.1:5903` (display `:3`).
 - **Bus ISO / CD-ROM:** `virtio-scsi` + `scsi-cd`.
 
 ## Requisiti minimi e note

@@ -25,7 +25,7 @@ architetture in contemporanea in foreground o in background (-d/--daemon) con QM
   ./lab start riscv64 furnace -d
   ./lab logs riscv64 -f
   ./lab connect riscv64
-  ./lab connect riscv64 remmina
+  ./lab connect riscv64 viewer
   ./lab stop riscv64
   ./lab reset riscv64 test`,
 	}

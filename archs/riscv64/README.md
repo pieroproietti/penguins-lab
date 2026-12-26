@@ -5,7 +5,7 @@
 - **Eseguibile:** `qemu-system-riscv64` (pacchetto Debian `qemu-system-riscv`)
 - **Macchina e CPU:** `-machine virt,acpi=off -cpu rv64`
 - **Catena di boot:** OpenSBI (`opensbi-riscv64-generic-fw_dynamic.bin` in `runtime/share/qemu/`) -> EDK2 UEFI (`RISCV_VIRT_CODE.fd` su `pflash` unit 0, sola lettura; NVRAM dedicata `vars.fd` su `pflash` unit 1, 32 MiB ciascuno).
-- **Porte predefinite:** SSH `2264`, VNC `127.0.0.1:5901` (display `:1`).
+- **Porte predefinite:** SSH `2264`, SPICE `127.0.0.1:5901` (display `:1`).
 - **Bus ISO / CD-ROM:** `virtio-blk` (`bootindex=0`).
 
 ## Perché `acpi=off`?

@@ -5,7 +5,7 @@
 - **Eseguibile:** `qemu-system-aarch64` (pacchetto Debian `qemu-system-arm`)
 - **Macchina e CPU:** `-machine virt -cpu cortex-a72`
 - **Firmware UEFI (AAVMF):** `AAVMF_CODE.fd` (senza Secure Boot pre-attivo, 64 MiB su `pflash` unit 0) + `AAVMF_VARS.fd` (64 MiB su `pflash` unit 1), estratti dal pacchetto `qemu-efi-aarch64`.
-- **Porte predefinite:** SSH `2265`, VNC `127.0.0.1:5902` (display `:2`).
+- **Porte predefinite:** SSH `2265`, SPICE `127.0.0.1:5902` (display `:2`).
 - **Bus ISO / CD-ROM:** `virtio-scsi` + `scsi-cd` (espone `/dev/sr0`, riconosciuto nativamente da AAVMF, GRUB EFI e `live-boot` / Calamares).
 
 ## Note sulle prestazioni CPU in TCG

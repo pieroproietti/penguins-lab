@@ -17,7 +17,7 @@ func printStatusTable(paths config.Paths, out io.Writer) error {
 		return err
 	}
 
-	fmt.Fprintf(out, "%-13s %-10s %-6s %-6s %-26s %s\n", "ARCH", "RUNTIME", "SSH", "VNC", "STATO", "PROFILI / DISCHI")
+	fmt.Fprintf(out, "%-13s %-10s %-6s %-6s %-26s %s\n", "ARCH", "RUNTIME", "SSH", "SPICE", "STATO", "PROFILI / DISCHI")
 	fmt.Fprintf(out, "%-13s %-10s %-6s %-6s %-26s %s\n", "-------------", "----------", "------", "------", "--------------------------", "------------------------")
 
 	for _, r := range rows {
@@ -156,7 +156,7 @@ func newStartCmd() *cobra.Command {
 	cmd.Flags().StringVar(&isoFlag, "iso", "", "Immagine ISO di boot")
 	cmd.Flags().StringVar(&displayDevFlag, "display-device", "", "Override device grafico QEMU (bochs-display, virtio-gpu-pci, ramfb, none)")
 	cmd.Flags().IntVar(&sshPortFlag, "ssh-port", 0, "Override porta TCP host per inoltro SSH")
-	cmd.Flags().IntVar(&vncDisplayFlag, "vnc-display", 0, "Override numero display VNC (porta = 5900 + display)")
+	cmd.Flags().IntVar(&vncDisplayFlag, "vnc-display", 0, "Override numero display SPICE (porta = 5900 + display)")
 
 	_ = cmd.RegisterFlagCompletionFunc("iso", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		arch := ""

@@ -77,12 +77,18 @@ type StopOptions struct {
 	Timeout time.Duration
 }
 
-// IsRuntimeReady verifica la presenza di binario QEMU e template firmware UEFI per l'architettura.
+// IsRuntimeReady verifica la presenza di binario QEMU, moduli SPICE e template firmware UEFI per l'architettura.
 func IsRuntimeReady(paths config.Paths, archCfg config.ArchConfig) bool {
 	binPath := filepath.Join(paths.RuntimeDir, "bin", archCfg.QemuBin)
 	info, err := os.Stat(binPath)
 	if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
 		return false
+	}
+	for _, mod := range []string{"ui-spice-core.so", "chardev-spice.so"} {
+		modPath := filepath.Join(paths.RuntimeDir, "lib", "qemu", mod)
+		if st, err := os.Stat(modPath); err != nil || st.IsDir() {
+			return false
+		}
 	}
 	for _, fw := range []string{archCfg.UEFICode, archCfg.UEFIVarsTemplate} {
 		fwPath := filepath.Join(paths.RuntimeDir, "firmware", fw)
@@ -355,7 +361,10 @@ func BuildQemuArgs(
 		"-cpu", archCfg.CPU,
 		"-m", profCfg.RAM,
 		"-smp", strconv.Itoa(profCfg.SMP),
-		"-vnc", fmt.Sprintf("%s:%d", profCfg.VNCHost, archCfg.VNCDisplay),
+		"-spice", fmt.Sprintf("port=%d,addr=%s,disable-ticketing=on", archCfg.VNCPort(), profCfg.VNCHost),
+		"-device", "virtio-serial-pci",
+		"-chardev", "spicevmc,id=vdagent,name=vdagent",
+		"-device", "virtserialport,chardev=vdagent,name=com.redhat.spice.0",
 		"-k", profCfg.Keymap,
 	}
 
@@ -533,14 +542,18 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 	if opts.Daemon {
 		modeLabel = "daemon"
 	}
-	fmt.Fprintf(out, "==> Avvio %s/%s [%s] (%d vCPU, %s RAM, SSH %s:%d, VNC %s:%d)...\n",
+	fmt.Fprintf(out, "==> Avvio %s/%s [%s] (%d vCPU, %s RAM, SSH %s:%d, SPICE %s:%d)...\n",
 		archCfg.Name, profCfg.Name, modeLabel, profCfg.SMP, profCfg.RAM, profCfg.SSHBind, archCfg.SSHPort, profCfg.VNCHost, vncPort)
 	if isoPath != "" {
 		fmt.Fprintf(out, "==> Boot da ISO (%s): %s\n", archCfg.CDROMBus, isoPath)
 	}
 
+	libDir := filepath.Join(paths.RuntimeDir, "lib")
 	cmd := exec.Command(qemuBinPath, qemuArgs...)
-	cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH="+filepath.Join(paths.RuntimeDir, "lib"))
+	cmd.Env = append(os.Environ(),
+		"LD_LIBRARY_PATH="+libDir,
+		"QEMU_MODULE_DIR="+filepath.Join(libDir, "qemu"),
+	)
 	cmd.Stdout = out
 	cmd.Stderr = errOut
 
@@ -764,7 +777,7 @@ func CollectStatus(paths config.Paths) ([]StatusRow, error) {
 	return rows, nil
 }
 
-// Connect sostituisce il processo corrente (exec) con il client richiesto (ssh, remmina, remote-viewer o tunnel).
+// Connect sostituisce il processo corrente (exec) con il client richiesto (ssh, remote-viewer o tunnel).
 func Connect(paths config.Paths, arch string, extraArgs []string, out io.Writer) error {
 	archCfg, err := config.LoadArch(paths, arch)
 	if err != nil {
@@ -803,8 +816,6 @@ func Connect(paths config.Paths, arch string, extraArgs []string, out io.Writer)
 			if len(args) > 1 {
 				sshUser = args[1]
 			}
-		case "remmina":
-			mode = "remmina"
 		case "viewer", "remote-viewer":
 			mode = "viewer"
 		case "tunnel":
@@ -833,19 +844,14 @@ func Connect(paths config.Paths, arch string, extraArgs []string, out io.Writer)
 	var argv []string
 
 	switch mode {
-	case "remmina":
-		url := fmt.Sprintf("vnc://%s:%d", profCfg.VNCHost, vncPort)
-		fmt.Fprintf(out, "==> Apertura Remmina (%s/%s) su %s...\n", archCfg.Name, profCfg.Name, url)
-		bin = "remmina"
-		argv = []string{"remmina", url}
 	case "viewer":
-		url := fmt.Sprintf("vnc://%s:%d", profCfg.VNCHost, vncPort)
+		url := fmt.Sprintf("spice://%s:%d", profCfg.VNCHost, vncPort)
 		fmt.Fprintf(out, "==> Apertura remote-viewer (%s/%s) su %s...\n", archCfg.Name, profCfg.Name, url)
 		bin = "remote-viewer"
 		argv = []string{"remote-viewer", url}
 	case "tunnel":
-		fmt.Fprintf(out, "==> Apertura tunnel SSH VNC locale %d -> %s:127.0.0.1:%d\n", vncPort, tunnelTarget, vncPort)
-		fmt.Fprintf(out, "    (In un altro terminale apri: remote-viewer vnc://127.0.0.1:%d)\n", vncPort)
+		fmt.Fprintf(out, "==> Apertura tunnel SSH SPICE locale %d -> %s:127.0.0.1:%d\n", vncPort, tunnelTarget, vncPort)
+		fmt.Fprintf(out, "    (In un altro terminale apri: remote-viewer spice://127.0.0.1:%d)\n", vncPort)
 		bin = "ssh"
 		argv = []string{"ssh", "-N", "-L", fmt.Sprintf("%d:127.0.0.1:%d", vncPort, vncPort), tunnelTarget}
 	default:

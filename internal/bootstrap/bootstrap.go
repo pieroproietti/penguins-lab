@@ -16,14 +16,20 @@ import (
 // CommonDebPackages elenca i pacchetti Debian comuni estratti in runtime/ senza privilegi di root.
 var CommonDebPackages = []string{
 	"qemu-system-data",
+	"qemu-system-modules-spice",
+	"qemu-system-modules-opengl",
 	"seabios",
 	"ipxe-qemu",
 	"libblkio1",
 	"libcapstone5",
 	"libdaxctl1",
+	"libepoxy0",
+	"libgbm1",
 	"libndctl6",
 	"libpmem1",
+	"libspice-server1",
 	"libvdeplug2t64",
+	"libvirglrenderer1",
 }
 
 // Arch esegue il download e l'estrazione rootless dei pacchetti .deb e dei firmware UEFI per un'architettura.
@@ -151,9 +157,14 @@ func Arch(paths config.Paths, archName string, out io.Writer) error {
 		return err
 	}
 
-	// 6. Verifica versione e risoluzione librerie dinamiche
-	fmt.Fprintln(out, "==> Verifica binario e librerie dinamiche...")
-	libEnv := append(os.Environ(), "LD_LIBRARY_PATH="+filepath.Join(paths.RuntimeDir, "lib"))
+	// 6. Verifica versione, moduli SPICE e risoluzione librerie dinamiche
+	fmt.Fprintln(out, "==> Verifica binario, moduli SPICE e librerie dinamiche...")
+	libDir := filepath.Join(paths.RuntimeDir, "lib")
+	modDir := filepath.Join(libDir, "qemu")
+	libEnv := append(os.Environ(),
+		"LD_LIBRARY_PATH="+libDir,
+		"QEMU_MODULE_DIR="+modDir,
+	)
 
 	verCmd := exec.Command(destBin, "--version")
 	verCmd.Env = libEnv
@@ -164,18 +175,31 @@ func Arch(paths config.Paths, archName string, out io.Writer) error {
 	firstLine := strings.SplitN(strings.TrimSpace(string(verOut)), "\n", 2)[0]
 	fmt.Fprintln(out, firstLine)
 
-	lddCmd := exec.Command("ldd", destBin)
-	lddCmd.Env = libEnv
-	lddOut, err := lddCmd.CombinedOutput()
-	if err == nil {
-		var missing []string
-		for _, line := range strings.Split(string(lddOut), "\n") {
-			if strings.Contains(line, "not found") {
-				missing = append(missing, strings.TrimSpace(line))
-			}
+	spiceMods := []string{
+		filepath.Join(modDir, "ui-spice-core.so"),
+		filepath.Join(modDir, "chardev-spice.so"),
+	}
+	for _, m := range spiceMods {
+		if _, err := os.Stat(m); err != nil {
+			return fmt.Errorf("modulo SPICE mancante dopo l'estrazione: %s", m)
 		}
-		if len(missing) > 0 {
-			return fmt.Errorf("librerie condivise mancanti per %s:\n  %s", archCfg.QemuBin, strings.Join(missing, "\n  "))
+	}
+
+	targetsToCheck := append([]string{destBin}, spiceMods...)
+	for _, target := range targetsToCheck {
+		lddCmd := exec.Command("ldd", target)
+		lddCmd.Env = libEnv
+		lddOut, err := lddCmd.CombinedOutput()
+		if err == nil {
+			var missing []string
+			for _, line := range strings.Split(string(lddOut), "\n") {
+				if strings.Contains(line, "not found") {
+					missing = append(missing, strings.TrimSpace(line))
+				}
+			}
+			if len(missing) > 0 {
+				return fmt.Errorf("librerie condivise mancanti per %s:\n  %s", filepath.Base(target), strings.Join(missing, "\n  "))
+			}
 		}
 	}
 

@@ -8,7 +8,7 @@ Laboratorio portabile scritto in **Go** (senza privilegi di `root` e senza confl
 
 Ogni architettura ha porte dedicate così da poter eseguire **più architetture in contemporanea**:
 
-| Architettura | Binario QEMU | Macchina / CPU | SSH (`0.0.0.0`) | VNC (`127.0.0.1`) | Note firmware |
+| Architettura | Binario QEMU | Macchina / CPU | SSH (`0.0.0.0`) | SPICE (`127.0.0.1`) | Note firmware |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `riscv64` | `qemu-system-riscv64` | `virt,acpi=off` / `rv64` | `2264` | `5901` (`:1`) | [archs/riscv64/README.md](archs/riscv64/README.md) |
 | `arm64` | `qemu-system-aarch64` | `virt` / `cortex-a72` | `2265` | `5902` (`:2`) | [archs/arm64/README.md](archs/arm64/README.md) |
@@ -23,7 +23,7 @@ Ogni architettura ha porte dedicate così da poter eseguire **più architetture 
 | `furnace` | No (`./lab init <arch> furnace`) | Sì (chiede conferma o `--force`) | VM principale persistente di sviluppo/build |
 | `test` | Sì (crea disco 32G + NVRAM al primo boot) | No (reset immediato) | VM effimera per testare installazioni da ISO |
 
-*(I parametri predefiniti — `6` vCPU, `4G` RAM, disco `32G`, layout VNC `it`, risoluzione `1280x720`, device grafico `bochs-display` — sono in `profiles/default.yaml` e possono essere sovrascritti per singolo profilo, tramite flag CLI come `--ram 8G --smp 8` o via variabili d'ambiente.)*
+*(I parametri predefiniti — `6` vCPU, `4G` RAM, disco `32G`, keymap `it`, risoluzione `1280x720`, device grafico `bochs-display`, SPICE + canale `vdagent` per clipboard bidirezionale — sono in `profiles/default.yaml` e possono essere sovrascritti per singolo profilo, tramite flag CLI come `--ram 8G --smp 8` o via variabili d'ambiente.)*
 
 ---
 
@@ -73,7 +73,7 @@ ln -s /var/lib/vz/template/iso iso
 ./lab start arm64 test iso/immagine-arm64.iso -d --ram 8G --smp 8
 ```
 
-### 3. Collegarsi (SSH, VNC o tunnel remoto)
+### 3. Collegarsi (SSH, SPICE o tunnel remoto)
 
 ```bash
 # SSH con utente predefinito (artisan)
@@ -82,11 +82,10 @@ ln -s /var/lib/vz/template/iso iso
 # SSH specificando utente (es. root)
 ./lab connect riscv64 root
 
-# Apertura grafica locale con Remmina o remote-viewer
-./lab connect riscv64 remmina
+# Apertura grafica locale SPICE con remote-viewer (copia/incolla bidirezionale via spice-vdagent nel guest)
 ./lab connect riscv64 viewer
 
-# Da una workstation esterna: apre il tunnel SSH per la porta VNC dell'architettura
+# Da una workstation esterna: apre il tunnel SSH per la porta SPICE dell'architettura
 ./lab connect riscv64 tunnel
 ```
 

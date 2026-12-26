@@ -12,8 +12,8 @@ import (
 
 func newConnectCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "connect <arch> [profilo] [ssh|remmina|viewer|tunnel] [utente|host]",
-		Short: "Connette via ssh (default), remmina, viewer o tunnel VNC",
+		Use:   "connect <arch> [profilo] [ssh|viewer|tunnel] [utente|host]",
+		Short: "Connette via ssh (default), viewer (SPICE) o tunnel SPICE",
 		Args:  cobra.RangeArgs(1, 4),
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			return completeConnectArgs(args, toComplete), cobra.ShellCompDirectiveNoFileComp

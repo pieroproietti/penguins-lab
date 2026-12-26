@@ -46,6 +46,21 @@ func TestBuildQemuArgs(t *testing.T) {
 		true,
 	)
 
+	if slices.Contains(args, "-vnc") {
+		t.Fatalf("flag -vnc non atteso: %v", args)
+	}
+	if !slices.Contains(args, "-spice") || !slices.Contains(args, "port=5901,addr=127.0.0.1,disable-ticketing=on") {
+		t.Fatalf("atteso -spice configurato su 127.0.0.1:5901: %v", args)
+	}
+	for _, expected := range []string{
+		"virtio-serial-pci",
+		"spicevmc,id=vdagent,name=vdagent",
+		"virtserialport,chardev=vdagent,name=com.redhat.spice.0",
+	} {
+		if !slices.Contains(args, expected) {
+			t.Fatalf("atteso argomento SPICE vdagent %q: %v", expected, args)
+		}
+	}
 	if !slices.Contains(args, "-daemonize") {
 		t.Fatalf("atteso -daemonize in modalità daemon: %v", args)
 	}

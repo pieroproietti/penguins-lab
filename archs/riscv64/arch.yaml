@@ -5,7 +5,7 @@ qemu_bin: "qemu-system-riscv64"
 machine: "virt,acpi=off"
 cpu: "rv64"
 
-# Porte dedicate a riscv64 (SSH -> 2264, VNC :1 -> 5901)
+# Porte dedicate a riscv64 (SSH -> 2264, SPICE :1 -> 5901)
 ssh_port: 2264
 vnc_display: 1
 

@@ -24,13 +24,13 @@ import (
 	"github.com/pieroproietti/penguins-lab/internal/vm"
 )
 
-// DefaultAddr è l'indirizzo di ascolto predefinito della Web UI (Proxmox VE usa :8006).
+// DefaultAddr is the default Web UI listen address (Proxmox VE uses :8006).
 const DefaultAddr = "127.0.0.1:7006"
 
 //go:embed static/*
 var embeddedStatic embed.FS
 
-// Options configura il server HTTP della Web UI.
+// Options configures the Web UI HTTP server.
 type Options struct {
 	Addr        string
 	HostArch    string
@@ -38,7 +38,7 @@ type Options struct {
 	DiskCreator func(diskPath, size string, out io.Writer) error
 }
 
-// HostArchInfo descrive una singola architettura QEMU esposta in GET /api/host.
+// HostArchInfo describes a single QEMU architecture exposed in GET /api/host.
 type HostArchInfo struct {
 	Name          string `json:"name"`
 	Description   string `json:"description"`
@@ -54,7 +54,7 @@ type HostArchInfo struct {
 	NextFreeVMID  int    `json:"next_free_vmid,omitempty"`
 }
 
-// HostResponse è il payload JSON di GET /api/host.
+// HostResponse is the JSON payload for GET /api/host.
 type HostResponse struct {
 	Hostname       string         `json:"hostname"`
 	HostArch       string         `json:"host_arch"`
@@ -67,7 +67,7 @@ type HostResponse struct {
 	Archs          []HostArchInfo `json:"archs"`
 }
 
-// ActionResponse è la risposta JSON standard per le azioni di ciclo di vita VM.
+// ActionResponse is the standard JSON response for VM lifecycle actions.
 type ActionResponse struct {
 	OK      bool         `json:"ok"`
 	VMID    int          `json:"vmid,omitempty"`
@@ -79,7 +79,7 @@ type ActionResponse struct {
 	VM      *vm.VMStatus `json:"vm,omitempty"`
 }
 
-// LogsResponse contiene il log seriale/console di una VM.
+// LogsResponse holds the serial/console log of a VM.
 type LogsResponse struct {
 	VMID    int    `json:"vmid"`
 	Arch    string `json:"arch"`
@@ -115,7 +115,7 @@ type stopVMRequest struct {
 	TimeoutSeconds int  `json:"timeout_seconds"`
 }
 
-// Server espone le API REST e la Web UI Proxmox-style embeddata nel binario `lab`.
+// Server exposes the REST API and Proxmox-style Web UI embedded in the `lab` binary.
 type Server struct {
 	paths       config.Paths
 	hostArch    string
@@ -126,7 +126,7 @@ type Server struct {
 	handler     http.Handler
 }
 
-// NewServer costruisce un Server pronto a servire API REST e asset statici embeddati.
+// NewServer builds a Server ready to serve the REST API and embedded static assets.
 func NewServer(paths config.Paths, opts Options) (*Server, error) {
 	rawArch := opts.HostArch
 	if rawArch == "" {
@@ -139,7 +139,7 @@ func NewServer(paths config.Paths, opts Options) (*Server, error) {
 
 	staticSub, err := fs.Sub(embeddedStatic, "static")
 	if err != nil {
-		return nil, fmt.Errorf("asset statici embeddati: %w", err)
+		return nil, fmt.Errorf("embedded static assets: %w", err)
 	}
 
 	s := &Server{
@@ -170,12 +170,12 @@ func NewServer(paths config.Paths, opts Options) (*Server, error) {
 	return s, nil
 }
 
-// Handler restituisce l'http.Handler principale (usato anche nei test con httptest).
+// Handler returns the main http.Handler (also used in tests with httptest).
 func (s *Server) Handler() http.Handler {
 	return s.handler
 }
 
-// ListenAndServe avvia il server HTTP e attende SIGINT/SIGTERM per lo shutdown pulito.
+// ListenAndServe starts the HTTP server and waits for SIGINT/SIGTERM for graceful shutdown.
 func ListenAndServe(paths config.Paths, opts Options, out io.Writer) error {
 	addr := strings.TrimSpace(opts.Addr)
 	if addr == "" {
@@ -188,7 +188,7 @@ func ListenAndServe(paths config.Paths, opts Options, out io.Writer) error {
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return fmt.Errorf("ascolto TCP su %s fallito: %w", addr, err)
+		return fmt.Errorf("TCP listen on %s failed: %w", addr, err)
 	}
 	defer removeOwnPIDFile(paths)
 
@@ -197,8 +197,8 @@ func ListenAndServe(paths config.Paths, opts Options, out io.Writer) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	fmt.Fprintf(out, "==> Penguins Lab Web UI attiva su http://%s\n", ln.Addr().String())
-	fmt.Fprintf(out, "    Host: %s | Lab: %s | Ctrl+C per terminare\n", srv.hostArch, paths.LabDir)
+	fmt.Fprintf(out, "==> Penguins Lab Web UI listening on http://%s\n", ln.Addr().String())
+	fmt.Fprintf(out, "    Host: %s | Lab: %s | Ctrl+C to quit\n", srv.hostArch, paths.LabDir)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -217,7 +217,7 @@ func ListenAndServe(paths config.Paths, opts Options, out io.Writer) error {
 	case serveErr := <-errCh:
 		return serveErr
 	case sig := <-sigCh:
-		fmt.Fprintf(out, "\n==> Segnale %s ricevuto, chiusura Web UI...\n", sig)
+		fmt.Fprintf(out, "\n==> Signal %s received, shutting down Web UI...\n", sig)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(ctx)
@@ -226,7 +226,7 @@ func ListenAndServe(paths config.Paths, opts Options, out io.Writer) error {
 }
 
 func (s *Server) handleNotFoundAPI(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: "endpoint API non trovato"})
+	writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: "API endpoint not found"})
 }
 
 func (s *Server) handleHost(w http.ResponseWriter, _ *http.Request) {
@@ -438,12 +438,12 @@ func (s *Server) handleUpdateVM(w http.ResponseWriter, r *http.Request) {
 		inst = updated
 	}
 
-	msg := fmt.Sprintf("VM %s aggiornata", config.FormatVMID(inst.VMID))
+	msg := fmt.Sprintf("VM %s updated", config.FormatVMID(inst.VMID))
 	if req.ISO != nil {
 		if inst.ISO == "" {
-			msg = fmt.Sprintf("VM %s: ISO rimossa (boot da disco UEFI)", config.FormatVMID(inst.VMID))
+			msg = fmt.Sprintf("VM %s: ISO cleared (UEFI disk boot)", config.FormatVMID(inst.VMID))
 		} else {
-			msg = fmt.Sprintf("VM %s: ISO impostata a %s", config.FormatVMID(inst.VMID), inst.ISO)
+			msg = fmt.Sprintf("VM %s: ISO set to %s", config.FormatVMID(inst.VMID), inst.ISO)
 		}
 	}
 
@@ -700,7 +700,7 @@ func (s *Server) handleVMSpice(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, ActionResponse{
 			OK:    false,
 			VMID:  inst.VMID,
-			Error: fmt.Sprintf("la VM %s (%s/%s) non è in esecuzione", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile),
+			Error: fmt.Sprintf("VM %s (%s/%s) is not running", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile),
 		})
 		return
 	}
@@ -739,7 +739,7 @@ func resolveSpiceConnectHost(configuredHost, reqHost string) string {
 func parsePathVMID(w http.ResponseWriter, r *http.Request) (int, bool) {
 	id, isVMID, err := config.ParseVMIDArg(r.PathValue("vmid"))
 	if err != nil || !isVMID {
-		msg := "vmid non valido (atteso 01–99)"
+		msg := "invalid vmid (expected 01–99)"
 		if err != nil {
 			msg = err.Error()
 		}
@@ -754,7 +754,7 @@ func decodeJSON(body io.ReadCloser, dst any, optional bool) error {
 		if optional {
 			return nil
 		}
-		return fmt.Errorf("body JSON mancante")
+		return fmt.Errorf("missing JSON body")
 	}
 	defer body.Close()
 
@@ -766,10 +766,10 @@ func decodeJSON(body io.ReadCloser, dst any, optional bool) error {
 		if optional {
 			return nil
 		}
-		return fmt.Errorf("body JSON vuoto")
+		return fmt.Errorf("empty JSON body")
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {
-		return fmt.Errorf("JSON non valido: %w", err)
+		return fmt.Errorf("invalid JSON: %w", err)
 	}
 	return nil
 }

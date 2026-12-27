@@ -21,10 +21,10 @@ import (
 	"github.com/pieroproietti/penguins-lab/internal/config"
 )
 
-// DefaultKVMDevice è il device Linux standard per l'accelerazione hardware KVM.
+// DefaultKVMDevice is the standard Linux device node for KVM hardware acceleration.
 const DefaultKVMDevice = "/dev/kvm"
 
-// ConnectMode identifica la modalità di connessione a una VM.
+// ConnectMode identifies how to connect to a VM.
 type ConnectMode string
 
 const (
@@ -32,7 +32,7 @@ const (
 	ConnectSSH    ConnectMode = "ssh"
 )
 
-// State rappresenta lo stato runtime di una VM attiva in run/<vmid>.yaml.
+// State represents the runtime state of a running VM stored in run/<vmid>.yaml.
 type State struct {
 	VMID      int       `yaml:"vmid"`
 	Arch      string    `yaml:"arch"`
@@ -48,9 +48,9 @@ type State struct {
 	StartedAt time.Time `yaml:"started_at"`
 }
 
-// ResolvedRuntime descrive i percorsi QEMU/UEFI risolti (priorità /usr/lib/penguins-lab/runtime -> sistema Debian).
+// ResolvedRuntime describes the resolved QEMU/UEFI paths (priority: /usr/lib/penguins-lab/runtime -> Debian system).
 type ResolvedRuntime struct {
-	Source       string   // "local" (runtime isolato) oppure "system" (/usr)
+	Source       string // "local" (isolated runtime) or "system" (/usr)
 	QemuBinPath  string
 	ShareDir     string
 	ShareDirs    []string
@@ -60,7 +60,7 @@ type ResolvedRuntime struct {
 	UEFIVarsPath string
 }
 
-// VMStatus espone lo stato completo di una VM sia per `lab list` sia per `GET /api/vms`.
+// VMStatus exposes the full status of a VM for both `lab list` and `GET /api/vms`.
 type VMStatus struct {
 	VMID          int    `json:"vmid"`
 	VMIDFormatted string `json:"vmid_formatted"`
@@ -98,7 +98,7 @@ type VMStatus struct {
 	LogFile       string `json:"log_file"`
 }
 
-// ISOInfo descrive un file .iso disponibile nello storage ISO configurato.
+// ISOInfo describes an .iso file available in the configured ISO storage.
 type ISOInfo struct {
 	Name      string `json:"name"`
 	RelPath   string `json:"rel_path"`
@@ -108,7 +108,7 @@ type ISOInfo struct {
 	ArchHint  string `json:"arch_hint,omitempty"`
 }
 
-// CreateOptions configura la creazione di una nuova VM.
+// CreateOptions configures creation of a new VM.
 type CreateOptions struct {
 	Arch        string
 	Profile     string
@@ -121,7 +121,7 @@ type CreateOptions struct {
 	DiskCreator func(diskPath, size string, out io.Writer) error
 }
 
-// StartOptions configura l'avvio di una VM esistente.
+// StartOptions configures starting an existing VM.
 type StartOptions struct {
 	Instance    config.VMInstance
 	ISOArg      string
@@ -133,19 +133,19 @@ type StartOptions struct {
 	KVMPath     string
 }
 
-// StopOptions configura l'arresto di una VM.
+// StopOptions configures stopping a VM.
 type StopOptions struct {
 	Force   bool
 	Timeout time.Duration
 }
 
-// ListOptions permette di sovrascrivere hostArch e kvmPath (es. nei test unitari o nel server Web).
+// ListOptions allows overriding hostArch and kvmPath (e.g. in unit tests or the Web server).
 type ListOptions struct {
 	HostArch string
 	KVMPath  string
 }
 
-// ConnectOptions configura `lab connect [ssh] <target>`.
+// ConnectOptions configures `lab connect [ssh] <target>`.
 type ConnectOptions struct {
 	Mode     ConnectMode
 	SSHUser  string
@@ -153,7 +153,7 @@ type ConnectOptions struct {
 	ExecFunc func(argv0 string, argv []string, envv []string) error
 }
 
-// IsDeviceReadWrite verifica se un device file (es. /dev/kvm) è accessibile in lettura e scrittura.
+// IsDeviceReadWrite checks whether a device node (e.g. /dev/kvm) is accessible for read and write.
 func IsDeviceReadWrite(devPath string) bool {
 	if strings.TrimSpace(devPath) == "" {
 		return false
@@ -184,12 +184,12 @@ func canUseKVMWith(archCfg config.ArchConfig, hostArch, kvmPath string) bool {
 	return IsDeviceReadWrite(kvmPath)
 }
 
-// CanUseKVM verifica se la VM può usare l'accelerazione hardware KVM sull'host corrente.
+// CanUseKVM reports whether the VM can use KVM hardware acceleration on the current host.
 func CanUseKVM(archCfg config.ArchConfig) bool {
 	return canUseKVMWith(archCfg, runtime.GOARCH, DefaultKVMDevice)
 }
 
-// CanUseKVMOn verifica se archCfg può usare KVM rispetto a un hostArch e kvmPath espliciti.
+// CanUseKVMOn reports whether archCfg can use KVM for an explicit hostArch and kvmPath.
 func CanUseKVMOn(archCfg config.ArchConfig, hostArch, kvmPath string) bool {
 	if hostArch == "" {
 		hostArch = runtime.GOARCH
@@ -200,7 +200,7 @@ func CanUseKVMOn(archCfg config.ArchConfig, hostArch, kvmPath string) bool {
 	return canUseKVMWith(archCfg, hostArch, kvmPath)
 }
 
-// EffectiveSpec restituisce machine, cpu e stringa acceleratore ("KVM" o "TCG") effettivi.
+// EffectiveSpec returns the effective machine, cpu, and accelerator string ("KVM" or "TCG").
 func EffectiveSpec(archCfg config.ArchConfig, useKVM bool) (machine, cpu, accel string) {
 	machine = archCfg.Machine
 	cpu = archCfg.CPU
@@ -231,8 +231,8 @@ func effectiveInstanceSpec(archCfg config.ArchConfig, vmCfg config.VMConfig, use
 	return machine, cpu, accel
 }
 
-// ResolveRuntime risolve eseguibile QEMU, moduli SPICE e firmware UEFI con priorità al runtime isolato
-// (/usr/lib/penguins-lab/runtime) e fallback trasparente sui pacchetti Debian di sistema.
+// ResolveRuntime resolves the QEMU binary, SPICE modules, and UEFI firmware with priority to the
+// isolated runtime (/usr/lib/penguins-lab/runtime) and transparent fallback to Debian system packages.
 func ResolveRuntime(paths config.Paths, archCfg config.ArchConfig) (ResolvedRuntime, bool) {
 	if rt, ok := resolveIsolatedRuntime(paths, archCfg); ok {
 		return rt, true
@@ -366,8 +366,8 @@ func collectRuntimeShareDirs(runtimeDir string, archCfg config.ArchConfig) []str
 	return dirs
 }
 
-// RuntimeLibraryPath costruisce il valore di LD_LIBRARY_PATH per il runtime isolato
-// (es. <runtime>/usr/lib/x86_64-linux-gnu:<runtime>/lib/x86_64-linux-gnu:...).
+// RuntimeLibraryPath builds LD_LIBRARY_PATH for the isolated runtime
+// (e.g. <runtime>/usr/lib/x86_64-linux-gnu:<runtime>/lib/x86_64-linux-gnu:...).
 func RuntimeLibraryPath(runtimeDir string) string {
 	triplet := hostMultiarchTriplet(runtime.GOARCH)
 	candidates := []string{
@@ -403,8 +403,8 @@ func RuntimeLibraryPath(runtimeDir string) string {
 	return strings.Join(dirs, ":")
 }
 
-// BuildRuntimeEnv prepara le variabili d'ambiente per eseguire QEMU o qemu-img dal runtime isolato,
-// preponendo libPath a LD_LIBRARY_PATH e impostando QEMU_MODULE_DIR se specificato.
+// BuildRuntimeEnv prepares environment variables for running QEMU or qemu-img from the isolated runtime,
+// prepending libPath to LD_LIBRARY_PATH and setting QEMU_MODULE_DIR when provided.
 func BuildRuntimeEnv(baseEnv []string, libPath, moduleDir string) []string {
 	out := make([]string, 0, len(baseEnv)+2)
 	var prevLD string
@@ -519,7 +519,7 @@ func qmpSocketPath(paths config.Paths, vmid int) string {
 	return filepath.Join(paths.RunDir, vmRunTag(vmid)+".qmp.sock")
 }
 
-// LogFilePath restituisce il percorso del log seriale della VM (run/<vmid>.log).
+// LogFilePath returns the VM serial log path (run/<vmid>.log).
 func LogFilePath(paths config.Paths, vmid int) string {
 	return filepath.Join(paths.RunDir, vmRunTag(vmid)+".log")
 }
@@ -553,7 +553,7 @@ func loadState(paths config.Paths, vmid int) (State, error) {
 	return st, nil
 }
 
-// GetRunningState verifica se il processo QEMU per la VM è effettivamente vivo.
+// GetRunningState verifies whether the QEMU process for the VM is alive.
 func GetRunningState(paths config.Paths, inst config.VMInstance, archCfg config.ArchConfig) (int, State, bool) {
 	st, _ := loadState(paths, inst.VMID)
 
@@ -597,7 +597,7 @@ func isQemuProcessAlive(pid int, expectedBin string) bool {
 	return filepath.Base(args[0]) == expectedBin
 }
 
-// ResolveISOPath risolve il percorso di una ISO rispetto a callerPWD, labDir o labDir/iso.
+// ResolveISOPath resolves an ISO file path relative to callerPWD, labDir, or labDir/iso.
 func ResolveISOPath(paths config.Paths, isoArg, callerPWD string) (string, error) {
 	trimmed := strings.TrimSpace(isoArg)
 	if trimmed == "" {
@@ -631,12 +631,12 @@ func ResolveISOPath(paths config.Paths, isoArg, callerPWD string) (string, error
 			return filepath.Abs(c)
 		}
 	}
-	return "", fmt.Errorf("immagine ISO non trovata: %s", isoArg)
+	return "", fmt.Errorf("ISO image not found: %s", isoArg)
 }
 
-// CanonicalISOPath normalizza il riferimento a un'immagine ISO: se il file risiede
-// nello storage ISO configurato (es. /var/lib/vz/template/iso), restituisce sempre "iso/<nome>.iso",
-// identico a ISOInfo.RelPath restituito da GET /api/isos.
+// CanonicalISOPath normalizes an ISO image reference: if the file resides inside
+// the configured ISO storage (e.g. /var/lib/vz/template/iso), it always returns "iso/<name>.iso",
+// matching ISOInfo.RelPath returned by GET /api/isos.
 func CanonicalISOPath(paths config.Paths, isoArg string) string {
 	trimmed := strings.TrimSpace(isoArg)
 	if trimmed == "" {
@@ -714,7 +714,7 @@ func canonicalizeResolvedISO(paths config.Paths, rawArg, resolvedAbs string) str
 	return CanonicalISOPath(paths, resolvedAbs)
 }
 
-// SetISO aggiorna o rimuove (se isoArg è vuoto) l'immagine ISO predefinita in <vmid>.conf (ide2).
+// SetISO updates or clears (when isoArg is empty) the default ISO image in <vmid>.conf (ide2).
 func SetISO(paths config.Paths, inst config.VMInstance, isoArg, callerPWD string) (config.VMInstance, error) {
 	trimmed := strings.TrimSpace(isoArg)
 	if trimmed == "" {
@@ -738,8 +738,8 @@ func SetISO(paths config.Paths, inst config.VMInstance, isoArg, callerPWD string
 	return inst, nil
 }
 
-// Create crea una nuova VM con VMID dedicato (esplicito o auto-assegnato),
-// disco qcow2 e nvram.fd in <data_dir>/vms/<vmid>/ e config in <data_dir>/qemu-server/<vmid>.conf.
+// Create creates a new VM with a dedicated VMID (explicit or auto-assigned),
+// qcow2 disk and nvram.fd in <data_dir>/vms/<vmid>/, and config in <data_dir>/qemu-server/<vmid>.conf.
 func Create(paths config.Paths, opts CreateOptions, out io.Writer) (config.VMInstance, error) {
 	archCfg, err := config.LoadArch(paths, opts.Arch)
 	if err != nil {
@@ -798,7 +798,7 @@ func Create(paths config.Paths, opts CreateOptions, out io.Writer) (config.VMIns
 	}
 
 	if _, err := os.Stat(diskPath); os.IsNotExist(err) {
-		fmt.Fprintf(out, "==> Creazione disco qcow2 %s (%s)...\n", diskPath, vmCfg.DiskSize)
+		fmt.Fprintf(out, "==> Creating qcow2 disk %s (%s)...\n", diskPath, vmCfg.DiskSize)
 		if err := creator(diskPath, vmCfg.DiskSize, out); err != nil {
 			_ = os.RemoveAll(vmDir)
 			return config.VMInstance{}, err
@@ -810,7 +810,7 @@ func Create(paths config.Paths, opts CreateOptions, out io.Writer) (config.VMIns
 		if _, err := os.Stat(varsPath); os.IsNotExist(err) {
 			if err := copyFile(varsTpl, varsPath, 0o664); err != nil {
 				_ = os.RemoveAll(vmDir)
-				return config.VMInstance{}, fmt.Errorf("copia NVRAM %s: %w", varsPath, err)
+				return config.VMInstance{}, fmt.Errorf("copy NVRAM %s: %w", varsPath, err)
 			}
 		}
 		hasVars = true
@@ -821,7 +821,7 @@ func Create(paths config.Paths, opts CreateOptions, out io.Writer) (config.VMIns
 		return config.VMInstance{}, err
 	}
 
-	fmt.Fprintf(out, "==> Creata VM %s (%s/%s) — %d vCPU, %s RAM, disco %s, SSH :%d, SPICE :%d\n",
+	fmt.Fprintf(out, "==> Created VM %s (%s/%s) — %d vCPU, %s RAM, %s disk, SSH :%d, SPICE :%d\n",
 		config.FormatVMID(vmid), archCfg.Name, profile, vmCfg.SMP, vmCfg.RAM, vmCfg.DiskSize, vmCfg.SSHPort, vmCfg.SpicePort)
 
 	return config.VMInstance{
@@ -848,7 +848,7 @@ func findUEFIVarsTemplate(paths config.Paths, archCfg config.ArchConfig) string 
 	return ""
 }
 
-// BuildQemuArgs costruisce gli argomenti della riga di comando per qemu-system-<arch>.
+// BuildQemuArgs builds the command-line arguments for qemu-system-<arch>.
 func BuildQemuArgs(
 	rt ResolvedRuntime,
 	useKVM bool,
@@ -956,7 +956,7 @@ func BuildQemuArgs(
 	return args
 }
 
-// Start avvia una VM esistente (default: daemon in background con socket QMP e log seriale).
+// Start launches an existing VM (default: background daemon with QMP socket and serial log).
 func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 	inst := opts.Instance
 	config.ApplyVMDefaults(&inst.VMConfig)
@@ -974,13 +974,13 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 	}
 
 	if pid, _, running := GetRunningState(paths, inst, archCfg); running {
-		return fmt.Errorf("la VM %s (%s/%s) è già in esecuzione (PID %d)",
+		return fmt.Errorf("VM %s (%s/%s) is already running (PID %d)",
 			config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, pid)
 	}
 
 	rt, ok := ResolveRuntime(paths, archCfg)
 	if !ok {
-		return fmt.Errorf("runtime QEMU o firmware UEFI mancante per '%s' (esegui 'sudo lab setup %s')", archCfg.Name, archCfg.Name)
+		return fmt.Errorf("missing QEMU runtime or UEFI firmware for '%s' (run 'sudo lab setup %s')", archCfg.Name, archCfg.Name)
 	}
 
 	var isoPath string
@@ -1002,14 +1002,14 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 		return err
 	}
 	if _, err := os.Stat(inst.DiskPath); os.IsNotExist(err) {
-		fmt.Fprintf(out, "==> Creazione disco qcow2 %s (%s)...\n", inst.DiskPath, inst.DiskSize)
+		fmt.Fprintf(out, "==> Creating qcow2 disk %s (%s)...\n", inst.DiskPath, inst.DiskSize)
 		if err := createQcow2(paths, inst.DiskPath, inst.DiskSize, out); err != nil {
 			return err
 		}
 	}
 	if _, err := os.Stat(inst.VarsPath); os.IsNotExist(err) {
 		if err := copyFile(rt.UEFIVarsPath, inst.VarsPath, 0o664); err != nil {
-			return fmt.Errorf("copia NVRAM %s: %w", inst.VarsPath, err)
+			return fmt.Errorf("copy NVRAM %s: %w", inst.VarsPath, err)
 		}
 	}
 	if err := os.MkdirAll(paths.RunDir, 0o775); err != nil {
@@ -1044,13 +1044,13 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 		_ = os.WriteFile(logFile, nil, 0o664)
 	}
 	if err := saveState(paths, st); err != nil {
-		return fmt.Errorf("salvataggio stato runtime: %w", err)
+		return fmt.Errorf("save runtime state: %w", err)
 	}
 
-	fmt.Fprintf(out, "==> Avvio VM %s (%s/%s) [%s, %d vCPU, %s RAM, SSH :%d, SPICE :%d]...\n",
+	fmt.Fprintf(out, "==> Starting VM %s (%s/%s) [%s, %d vCPU, %s RAM, SSH :%d, SPICE :%d]...\n",
 		config.FormatVMID(inst.VMID), archCfg.Name, inst.Profile, accel, inst.SMP, inst.RAM, inst.SSHPort, inst.SpicePort)
 	if isoPath != "" {
-		fmt.Fprintf(out, "==> Boot da ISO: %s\n", isoPath)
+		fmt.Fprintf(out, "==> Booting from ISO: %s\n", isoPath)
 	}
 
 	cmd := exec.Command(rt.QemuBinPath, qemuArgs...)
@@ -1063,7 +1063,7 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 	if daemon {
 		if err := cmd.Run(); err != nil {
 			cleanupRunFiles(paths, inst.VMID)
-			return fmt.Errorf("avvio QEMU fallito: %w", err)
+			return fmt.Errorf("failed to start QEMU: %w", err)
 		}
 		if rawPID, err := os.ReadFile(pidFile); err == nil {
 			if pid, convErr := strconv.Atoi(strings.TrimSpace(string(rawPID))); convErr == nil {
@@ -1071,14 +1071,14 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 				_ = saveState(paths, st)
 			}
 		}
-		fmt.Fprintf(out, "==> VM %s avviata in background (PID %d).\n", config.FormatVMID(inst.VMID), st.PID)
+		fmt.Fprintf(out, "==> VM %s started in the background (PID %d).\n", config.FormatVMID(inst.VMID), st.PID)
 		return nil
 	}
 
 	cmd.Stdin = os.Stdin
 	if err := cmd.Start(); err != nil {
 		cleanupRunFiles(paths, inst.VMID)
-		return fmt.Errorf("avvio QEMU fallito: %w", err)
+		return fmt.Errorf("failed to start QEMU: %w", err)
 	}
 	st.PID = cmd.Process.Pid
 	_ = saveState(paths, st)
@@ -1102,7 +1102,7 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 	return runErr
 }
 
-// Stop arresta una VM attiva (ACPI QMP -> SIGTERM -> SIGKILL, oppure hard stop immediato con Force).
+// Stop shuts down a running VM (ACPI QMP -> SIGTERM -> SIGKILL, or immediate hard stop with Force).
 func Stop(paths config.Paths, inst config.VMInstance, opts StopOptions, out io.Writer) error {
 	archCfg, err := config.LoadArch(paths, inst.Arch)
 	if err != nil {
@@ -1112,7 +1112,7 @@ func Stop(paths config.Paths, inst config.VMInstance, opts StopOptions, out io.W
 	pid, st, running := GetRunningState(paths, inst, archCfg)
 	if !running {
 		cleanupRunFiles(paths, inst.VMID)
-		fmt.Fprintf(out, "==> VM %s (%s/%s) già ferma.\n", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+		fmt.Fprintf(out, "==> VM %s (%s/%s) is already stopped.\n", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
 		return nil
 	}
 
@@ -1129,33 +1129,33 @@ func Stop(paths config.Paths, inst config.VMInstance, opts StopOptions, out io.W
 	if !opts.Force {
 		if _, err := os.Stat(qmpSock); err == nil {
 			if err := QMPPowerdown(qmpSock, 1500*time.Millisecond); err == nil {
-				fmt.Fprintf(out, "==> [VM %s] Inviato spegnimento ACPI/QMP (PID %d)...\n", config.FormatVMID(inst.VMID), pid)
+				fmt.Fprintf(out, "==> [VM %s] Sent ACPI/QMP powerdown (PID %d)...\n", config.FormatVMID(inst.VMID), pid)
 				if waitForExit(pid, timeout) {
 					cleanupRunFiles(paths, inst.VMID)
-					fmt.Fprintf(out, "==> [VM %s] Arrestata in modo pulito.\n", config.FormatVMID(inst.VMID))
+					fmt.Fprintf(out, "==> [VM %s] Stopped cleanly.\n", config.FormatVMID(inst.VMID))
 					return nil
 				}
 			}
 		}
 	}
 
-	fmt.Fprintf(out, "==> [VM %s] Invio SIGTERM a PID %d...\n", config.FormatVMID(inst.VMID), pid)
+	fmt.Fprintf(out, "==> [VM %s] Sending SIGTERM to PID %d...\n", config.FormatVMID(inst.VMID), pid)
 	_ = syscall.Kill(pid, syscall.SIGTERM)
 	if waitForExit(pid, timeout) {
 		cleanupRunFiles(paths, inst.VMID)
-		fmt.Fprintf(out, "==> [VM %s] Arrestata.\n", config.FormatVMID(inst.VMID))
+		fmt.Fprintf(out, "==> [VM %s] Stopped.\n", config.FormatVMID(inst.VMID))
 		return nil
 	}
 
-	fmt.Fprintf(out, "==> [VM %s] Invio SIGKILL a PID %d...\n", config.FormatVMID(inst.VMID), pid)
+	fmt.Fprintf(out, "==> [VM %s] Sending SIGKILL to PID %d...\n", config.FormatVMID(inst.VMID), pid)
 	_ = syscall.Kill(pid, syscall.SIGKILL)
 	_ = waitForExit(pid, 2*time.Second)
 	cleanupRunFiles(paths, inst.VMID)
-	fmt.Fprintf(out, "==> [VM %s] Terminata forzatamente.\n", config.FormatVMID(inst.VMID))
+	fmt.Fprintf(out, "==> [VM %s] Forcefully terminated.\n", config.FormatVMID(inst.VMID))
 	return nil
 }
 
-// Reboot riavvia a caldo una VM attiva tramite QMP system_reset.
+// Reboot warm-reboots a running VM via QMP system_reset.
 func Reboot(paths config.Paths, inst config.VMInstance, out io.Writer) error {
 	archCfg, err := config.LoadArch(paths, inst.Arch)
 	if err != nil {
@@ -1163,27 +1163,27 @@ func Reboot(paths config.Paths, inst config.VMInstance, out io.Writer) error {
 	}
 	pid, st, running := GetRunningState(paths, inst, archCfg)
 	if !running {
-		return fmt.Errorf("la VM %s (%s/%s) non è in esecuzione", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+		return fmt.Errorf("VM %s (%s/%s) is not running", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
 	}
 	qmpSock := st.QMPSocket
 	if qmpSock == "" {
 		qmpSock = qmpSocketPath(paths, inst.VMID)
 	}
 	if err := QMPReset(qmpSock, 2*time.Second); err != nil {
-		return fmt.Errorf("reboot QMP fallito per VM %s (PID %d): %w", config.FormatVMID(inst.VMID), pid, err)
+		return fmt.Errorf("QMP reboot failed for VM %s (PID %d): %w", config.FormatVMID(inst.VMID), pid, err)
 	}
-	fmt.Fprintf(out, "==> [VM %s] Inviato reboot QMP (system_reset) a PID %d.\n", config.FormatVMID(inst.VMID), pid)
+	fmt.Fprintf(out, "==> [VM %s] Sent QMP reboot (system_reset) to PID %d.\n", config.FormatVMID(inst.VMID), pid)
 	return nil
 }
 
-// Destroy elimina definitivamente disco qcow2, nvram.fd e configurazione <vmid>.conf di una VM ferma.
+// Destroy permanently deletes the qcow2 disk, nvram.fd, and <vmid>.conf configuration of a stopped VM.
 func Destroy(paths config.Paths, inst config.VMInstance, out io.Writer) error {
 	archCfg, err := config.LoadArch(paths, inst.Arch)
 	if err != nil {
 		return err
 	}
 	if pid, _, running := GetRunningState(paths, inst, archCfg); running {
-		return fmt.Errorf("la VM %s (%s/%s) è in esecuzione (PID %d): fermala prima con 'lab stop %s'",
+		return fmt.Errorf("VM %s (%s/%s) is running (PID %d): stop it first with 'sudo lab stop %s'",
 			config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, pid, config.FormatVMID(inst.VMID))
 	}
 
@@ -1205,13 +1205,13 @@ func Destroy(paths config.Paths, inst config.VMInstance, out io.Writer) error {
 			continue
 		}
 		if err := os.Remove(cp); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("rimozione %s: %w", cp, err)
+			return fmt.Errorf("remove %s: %w", cp, err)
 		}
 	}
 
 	if strings.TrimSpace(inst.Dir) != "" {
 		if err := os.RemoveAll(inst.Dir); err != nil {
-			return fmt.Errorf("rimozione %s: %w", inst.Dir, err)
+			return fmt.Errorf("remove %s: %w", inst.Dir, err)
 		}
 	}
 	stdVMDir := config.VMStorageDir(paths, inst.VMID)
@@ -1223,12 +1223,12 @@ func Destroy(paths config.Paths, inst config.VMInstance, out io.Writer) error {
 	if targetDesc == "" {
 		targetDesc = inst.Dir
 	}
-	fmt.Fprintf(out, "==> VM %s (%s/%s) eliminata (%s).\n",
+	fmt.Fprintf(out, "==> Destroyed VM %s (%s/%s) (%s).\n",
 		config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, targetDesc)
 	return nil
 }
 
-// List restituisce lo stato completo di tutte le VM configurate, ordinate per VMID crescente.
+// List returns the full status of all configured VMs, sorted by ascending VMID.
 func List(paths config.Paths, opts ListOptions) ([]VMStatus, error) {
 	instances, err := config.LoadAllVMs(paths)
 	if err != nil {
@@ -1359,7 +1359,7 @@ func List(paths config.Paths, opts ListOptions) ([]VMStatus, error) {
 	return rows, nil
 }
 
-// ListISOs scansiona la directory ISO configurata (es. /var/lib/vz/template/iso) ed elenca i file .iso.
+// ListISOs scans the configured ISO directory (e.g. /var/lib/vz/template/iso) and lists .iso files.
 func ListISOs(paths config.Paths) ([]ISOInfo, error) {
 	entries, err := os.ReadDir(paths.ISODir)
 	if err != nil {
@@ -1396,7 +1396,7 @@ func ListISOs(paths config.Paths) ([]ISOInfo, error) {
 	return isos, nil
 }
 
-// FormatVirtViewerVV genera il payload INI .vv per remote-viewer (usato sia da GET /api/vms/{vmid}/spice sia da lab connect).
+// FormatVirtViewerVV builds the INI .vv payload for remote-viewer (used by both GET /api/vms/{vmid}/spice and lab connect).
 func FormatVirtViewerVV(inst config.VMInstance, spiceHost string, spicePort int) string {
 	vmidFormatted := config.FormatVMID(inst.VMID)
 	name := fmt.Sprintf("%s-%s", inst.Arch, inst.Profile)
@@ -1422,7 +1422,7 @@ func writeVirtViewerVVFile(paths config.Paths, inst config.VMInstance) (string, 
 
 	tmpFile, err := os.CreateTemp("", fmt.Sprintf("vm-%s-*.vv", vmidTag))
 	if err != nil {
-		return "", fmt.Errorf("creazione file temporaneo .vv: %w", err)
+		return "", fmt.Errorf("create temporary .vv file: %w", err)
 	}
 	vvPath := tmpFile.Name()
 	if _, err := tmpFile.WriteString(body); err != nil {
@@ -1437,7 +1437,7 @@ func writeVirtViewerVVFile(paths config.Paths, inst config.VMInstance) (string, 
 	return vvPath, nil
 }
 
-// BuildConnectArgv prepara binario e argomenti per la connessione SPICE viewer (.vv) o SSH.
+// BuildConnectArgv prepares the binary and arguments for SPICE viewer (.vv) or SSH connections.
 func BuildConnectArgv(inst config.VMInstance, mode ConnectMode, sshUser string, vvFilePath string, lookPath func(string) (string, error)) (binPath string, argv []string, err error) {
 	config.ApplyVMDefaults(&inst.VMConfig)
 	if lookPath == nil {
@@ -1452,7 +1452,7 @@ func BuildConnectArgv(inst config.VMInstance, mode ConnectMode, sshUser string, 
 		}
 		p, err := lookPath("ssh")
 		if err != nil {
-			return "", nil, fmt.Errorf("client 'ssh' non trovato nel PATH (installa 'openssh-client' con 'lab setup'): %w", err)
+			return "", nil, fmt.Errorf("'ssh' client not found in PATH (install 'openssh-client' with 'sudo lab setup'): %w", err)
 		}
 		return p, []string{
 			"ssh",
@@ -1466,13 +1466,13 @@ func BuildConnectArgv(inst config.VMInstance, mode ConnectMode, sshUser string, 
 	default:
 		p, err := lookPath("remote-viewer")
 		if err != nil {
-			return "", nil, fmt.Errorf("client 'remote-viewer' non trovato; installa 'virt-viewer' con 'lab setup': %w", err)
+			return "", nil, fmt.Errorf("'remote-viewer' client not found; install 'virt-viewer' with 'sudo lab setup': %w", err)
 		}
 		return p, []string{"remote-viewer", vvFilePath}, nil
 	}
 }
 
-// Connect avvia il viewer grafico SPICE tramite file .vv (default) o il client SSH sostituendo il processo corrente.
+// Connect launches the SPICE graphical viewer via .vv file (default) or the SSH client by replacing the current process.
 func Connect(paths config.Paths, inst config.VMInstance, opts ConnectOptions, out io.Writer) error {
 	config.ApplyVMDefaults(&inst.VMConfig)
 	if archCfg, err := config.LoadArch(paths, inst.Arch); err == nil {
@@ -1509,10 +1509,10 @@ func Connect(paths config.Paths, inst config.VMInstance, opts ConnectOptions, ou
 	}
 
 	if mode == ConnectSSH {
-		fmt.Fprintf(out, "==> Connessione SSH a VM %s (%s/%s) su porta %d...\n",
+		fmt.Fprintf(out, "==> Connecting via SSH to VM %s (%s/%s) on port %d...\n",
 			config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, inst.SSHPort)
 	} else {
-		fmt.Fprintf(out, "==> Apertura viewer SPICE (.vv) per VM %s (%s/%s) su %s:%d...\n",
+		fmt.Fprintf(out, "==> Opening SPICE viewer (.vv) for VM %s (%s/%s) at %s:%d...\n",
 			config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, inst.SpiceHost, inst.SpicePort)
 	}
 
@@ -1523,7 +1523,7 @@ func Connect(paths config.Paths, inst config.VMInstance, opts ConnectOptions, ou
 	return execFn(binPath, argv, os.Environ())
 }
 
-// ReadLogs restituisce le ultime maxLines righe del log seriale della VM (run/<vmid>.log).
+// ReadLogs returns the last maxLines lines from the VM serial log (run/<vmid>.log).
 func ReadLogs(paths config.Paths, inst config.VMInstance, maxLines int) (logPath string, exists bool, content string, err error) {
 	target := LogFilePath(paths, inst.VMID)
 	if _, stErr := os.Stat(target); os.IsNotExist(stErr) {
@@ -1558,7 +1558,7 @@ func ReadLogs(paths config.Paths, inst config.VMInstance, maxLines int) (logPath
 	return target, true, out, nil
 }
 
-// FormatBytes converte una dimensione in byte in formato leggibile (KiB, MiB, GiB).
+// FormatBytes formats a byte count into a human-readable string (KiB, MiB, GiB).
 func FormatBytes(b int64) string {
 	if b < 1024 {
 		return fmt.Sprintf("%d B", b)
@@ -1633,7 +1633,7 @@ func createQcow2(paths config.Paths, diskPath, size string, out io.Writer) error
 		qemuImg = sysImg
 	}
 	if qemuImg == "" {
-		return fmt.Errorf("'qemu-img' non trovato (installa 'qemu-utils' con 'lab setup')")
+		return fmt.Errorf("'qemu-img' not found (install 'qemu-utils' with 'sudo lab setup')")
 	}
 
 	cmd := exec.Command(qemuImg, "create", "-f", "qcow2", diskPath, size)
@@ -1643,7 +1643,7 @@ func createQcow2(paths config.Paths, diskPath, size string, out io.Writer) error
 	cmd.Stdout = out
 	cmd.Stderr = out
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("qemu-img create fallito: %w", err)
+		return fmt.Errorf("qemu-img create failed: %w", err)
 	}
 	return nil
 }

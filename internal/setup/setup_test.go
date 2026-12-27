@@ -23,7 +23,7 @@ func setupTempLabForSetup(t *testing.T) (config.Paths, string, string) {
 	for _, arch := range []string{"amd64", "arm64", "loong64", "riscv64"} {
 		data, err := os.ReadFile(filepath.Join(realArchs, arch, "arch.yaml"))
 		if err != nil {
-			t.Fatalf("lettura arch.yaml per %s: %v", arch, err)
+			t.Fatalf("read arch.yaml for %s: %v", arch, err)
 		}
 		dst := filepath.Join(paths.ArchsDir, arch)
 		_ = os.MkdirAll(dst, 0o755)
@@ -71,7 +71,7 @@ func TestProxmoxGuardBlocksAptInstallAndExtractsIsolatedRuntime(t *testing.T) {
 		RunCmdInDir: func(dir, name string, args []string, _ io.Reader, _, _ io.Writer) error {
 			executed = append(executed, name+" "+strings.Join(args, " "))
 			if name == "apt-get" && slices.Contains(args, "install") {
-				t.Fatalf("apt-get install NON deve MAI essere invocato su host Proxmox VE: %v", args)
+				t.Fatalf("apt-get install MUST NEVER be called on a Proxmox VE host: %v", args)
 			}
 			if name == "apt-get" && len(args) == 2 && args[0] == "download" {
 				downloadDirs = append(downloadDirs, dir)
@@ -84,7 +84,7 @@ func TestProxmoxGuardBlocksAptInstallAndExtractsIsolatedRuntime(t *testing.T) {
 		RunCmd: func(name string, args []string, _ io.Reader, _, _ io.Writer) error {
 			executed = append(executed, name+" "+strings.Join(args, " "))
 			if name == "apt-get" && slices.Contains(args, "install") {
-				t.Fatalf("apt-get install NON deve MAI essere invocato su host Proxmox VE: %v", args)
+				t.Fatalf("apt-get install MUST NEVER be called on a Proxmox VE host: %v", args)
 			}
 			if name == "dpkg-deb" && len(args) == 3 && args[0] == "-x" {
 				debBase := filepath.Base(args[1])
@@ -96,7 +96,7 @@ func TestProxmoxGuardBlocksAptInstallAndExtractsIsolatedRuntime(t *testing.T) {
 					_ = os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o700)
 					share := filepath.Join(dest, "usr", "share", "qemu")
 					_ = os.MkdirAll(share, 0o700)
-					// Simula un symlink assoluto interno al .deb per verificare la conversione relativa
+					// Simulate an internal absolute symlink inside the .deb to verify relative conversion
 					_ = os.Symlink("/usr/lib/riscv64-linux-gnu/opensbi/generic/fw_dynamic.bin",
 						filepath.Join(share, "opensbi-riscv64-generic-fw_dynamic.bin"))
 				case strings.HasPrefix(debBase, "qemu-efi-riscv64_"):
@@ -124,60 +124,60 @@ func TestProxmoxGuardBlocksAptInstallAndExtractsIsolatedRuntime(t *testing.T) {
 	}, strings.NewReader(""), &out, &out)
 
 	if err != nil {
-		t.Fatalf("Run su Proxmox ha restituito errore: %v\nOutput:\n%s", err, out.String())
+		t.Fatalf("Run on Proxmox returned error: %v\nOutput:\n%s", err, out.String())
 	}
 	if !strings.Contains(out.String(), "Proxmox VE") {
-		t.Errorf("output privo dell'avviso guardia Proxmox VE:\n%s", out.String())
+		t.Errorf("output missing Proxmox VE guard notice:\n%s", out.String())
 	}
 	if len(downloadDirs) == 0 {
-		t.Fatalf("atteso almeno un download .deb in directory temporanea")
+		t.Fatalf("expected at least one .deb download in a temporary directory")
 	}
 
-	// Verifica rimozione directory temporanea .deb al termine
+	// Verify temporary .deb directory removal upon completion
 	for _, d := range downloadDirs {
 		if _, stErr := os.Stat(d); !os.IsNotExist(stErr) {
-			t.Fatalf("la directory temporanea %s doveva essere rimossa al termine", d)
+			t.Fatalf("temporary directory %s should have been removed upon completion", d)
 		}
 	}
 
-	// Verifica che non siano stati richiesti pacchetti client host (openssh-client / virt-viewer) nel runtime
+	// Verify that host client packages (openssh-client / virt-viewer) were not downloaded into the runtime
 	for _, cmd := range executed {
 		if strings.Contains(cmd, "virt-viewer") || strings.Contains(cmd, "openssh-client") {
-			t.Errorf("pacchetto client host non doveva essere scaricato nel runtime isolato: %s", cmd)
+			t.Errorf("host client package should not be downloaded into the isolated runtime: %s", cmd)
 		}
 	}
 
-	// Verifica permessi leggibili/eseguibili anche per utente non-root (SUDO_USER)
+	// Verify permissions readable/executable for non-root users (SUDO_USER)
 	binInfo, err := os.Stat(filepath.Join(paths.RuntimeDir, "usr", "bin", "qemu-system-riscv64"))
 	if err != nil || binInfo.Mode().Perm() != 0o755 {
-		t.Fatalf("binario estratto deve avere permessi 0755: info=%v err=%v", binInfo, err)
+		t.Fatalf("extracted binary must have 0755 permissions: info=%v err=%v", binInfo, err)
 	}
 	fwInfo, err := os.Stat(filepath.Join(paths.RuntimeDir, "usr", "share", "qemu-efi-riscv64", "RISCV_VIRT_CODE.fd"))
 	if err != nil || fwInfo.Mode().Perm() != 0o644 {
-		t.Fatalf("firmware estratto deve avere permessi 0644: info=%v err=%v", fwInfo, err)
+		t.Fatalf("extracted firmware must have 0644 permissions: info=%v err=%v", fwInfo, err)
 	}
 	libInfo, err := os.Stat(filepath.Join(paths.RuntimeDir, "usr", "lib", "x86_64-linux-gnu", "libcapstone.so.5"))
 	if err != nil || libInfo.Mode().Perm() != 0o755 {
-		t.Fatalf("libreria condivisa estratta deve avere permessi 0755: info=%v err=%v", libInfo, err)
+		t.Fatalf("extracted shared library must have 0755 permissions: info=%v err=%v", libInfo, err)
 	}
 
-	// Verifica che il symlink assoluto interno sia stato convertito in relativo al runtime
+	// Verify that the internal absolute symlink was converted to runtime-relative
 	linkTarget, err := os.Readlink(filepath.Join(paths.RuntimeDir, "usr", "share", "qemu", "opensbi-riscv64-generic-fw_dynamic.bin"))
 	if err != nil || filepath.IsAbs(linkTarget) {
-		t.Fatalf("atteso symlink relativo nel runtime isolato, ottenuto %q (err=%v)", linkTarget, err)
+		t.Fatalf("expected relative symlink in isolated runtime, got %q (err=%v)", linkTarget, err)
 	}
 
-	// Verifica che vm.ResolveRuntime trovi il runtime appena estratto
+	// Verify that vm.ResolveRuntime locates the newly extracted runtime
 	riscvCfg, err := config.LoadArch(paths, "riscv64")
 	if err != nil {
 		t.Fatal(err)
 	}
 	rt, ok := vm.ResolveRuntime(paths, riscvCfg)
 	if !ok || rt.Source != "local" {
-		t.Fatalf("vm.ResolveRuntime doveva risolvere il runtime estratto: ok=%v rt=%+v", ok, rt)
+		t.Fatalf("vm.ResolveRuntime should resolve the extracted runtime: ok=%v rt=%+v", ok, rt)
 	}
 
-	// Seconda esecuzione idempotente: non deve riscaricare nulla
+	// Second idempotent run: must not re-download anything
 	executed = nil
 	out.Reset()
 	err = Run(paths, Options{
@@ -200,10 +200,10 @@ func TestProxmoxGuardBlocksAptInstallAndExtractsIsolatedRuntime(t *testing.T) {
 		},
 	}, strings.NewReader(""), &out, &out)
 	if err != nil {
-		t.Fatalf("seconda esecuzione Run fallita: %v", err)
+		t.Fatalf("second Run execution failed: %v", err)
 	}
 	if len(executed) != 0 {
-		t.Fatalf("seconda esecuzione su runtime già popolato non doveva eseguire comandi, eseguiti: %v", executed)
+		t.Fatalf("second run on already-populated runtime should not execute commands, executed: %v", executed)
 	}
 }
 
@@ -211,7 +211,7 @@ func TestProxmoxGuardCheckOnlyAndTempCleanupOnError(t *testing.T) {
 	paths, osRel, kvmDev := setupTempLabForSetup(t)
 	rootUID := 0
 
-	// 1. --check su Proxmox VE non invoca alcun comando
+	// 1. --check on Proxmox VE invokes no external commands
 	cmdCalled := false
 	var out bytes.Buffer
 	err := Run(paths, Options{
@@ -230,13 +230,13 @@ func TestProxmoxGuardCheckOnlyAndTempCleanupOnError(t *testing.T) {
 		},
 	}, strings.NewReader(""), &out, &out)
 	if err != nil {
-		t.Fatalf("Run --check su Proxmox fallito: %v", err)
+		t.Fatalf("Run --check on Proxmox failed: %v", err)
 	}
 	if cmdCalled {
-		t.Fatalf("--check non deve eseguire alcun comando esterno")
+		t.Fatalf("--check must not execute any external command")
 	}
 
-	// 2. Errore durante apt-get download -> la directory temporanea viene comunque rimossa (defer os.RemoveAll)
+	// 2. Error during apt-get download -> temporary directory is still removed (defer os.RemoveAll)
 	var capturedTmp string
 	err = Run(paths, Options{
 		Archs:     []string{"loong64"},
@@ -251,17 +251,17 @@ func TestProxmoxGuardCheckOnlyAndTempCleanupOnError(t *testing.T) {
 		RunCmdInDir: func(dir, name string, args []string, _ io.Reader, _, _ io.Writer) error {
 			capturedTmp = dir
 			_ = os.WriteFile(filepath.Join(dir, "partial.deb"), []byte("x"), 0o644)
-			return errors.New("errore rete simulato")
+			return errors.New("simulated network error")
 		},
 	}, strings.NewReader(""), &out, &out)
 	if err == nil {
-		t.Fatalf("atteso errore su fallimento apt-get download")
+		t.Fatalf("expected error on apt-get download failure")
 	}
 	if capturedTmp == "" {
-		t.Fatalf("directory temporanea non catturata")
+		t.Fatalf("temporary directory not captured")
 	}
 	if _, stErr := os.Stat(capturedTmp); !os.IsNotExist(stErr) {
-		t.Fatalf("la directory temporanea %s doveva essere rimossa anche in caso di errore", capturedTmp)
+		t.Fatalf("temporary directory %s should have been removed even on error", capturedTmp)
 	}
 }
 
@@ -309,7 +309,7 @@ func TestExpandMissingDepsBFSAndAptCacheParser(t *testing.T) {
 		},
 	)
 	if err != nil {
-		t.Fatalf("expandMissingDepsBFS fallito: %v", err)
+		t.Fatalf("expandMissingDepsBFS failed: %v", err)
 	}
 
 	want := []string{
@@ -322,7 +322,7 @@ func TestExpandMissingDepsBFSAndAptCacheParser(t *testing.T) {
 		"libbrlapi0.8",
 	}
 	if !slices.Equal(got, want) {
-		t.Fatalf("chiusura dipendenze inattesa:\n got: %v\nwant: %v", got, want)
+		t.Fatalf("unexpected dependency closure:\n got: %v\nwant: %v", got, want)
 	}
 }
 
@@ -345,15 +345,15 @@ func TestDebianInspectNoGUIAndAptInstall(t *testing.T) {
 		PkgChecker: func(pkg string) bool { return installed[pkg] },
 	})
 	if err != nil {
-		t.Fatalf("Inspect fallito: %v", err)
+		t.Fatalf("Inspect failed: %v", err)
 	}
 	for _, p := range rep.Packages {
 		if p.Name == "virt-viewer" {
-			t.Errorf("virt-viewer non deve essere richiesto con --no-gui")
+			t.Errorf("virt-viewer must not be required with --no-gui")
 		}
 	}
 	if !slices.Equal(rep.MissingPkgs, []string{"qemu-system-x86", "ovmf"}) {
-		t.Fatalf("pacchetti mancanti inattesi: %v", rep.MissingPkgs)
+		t.Fatalf("unexpected missing packages: %v", rep.MissingPkgs)
 	}
 
 	var executed []string
@@ -375,9 +375,9 @@ func TestDebianInspectNoGUIAndAptInstall(t *testing.T) {
 		},
 	}, strings.NewReader(""), &out, &out)
 	if err != nil {
-		t.Fatalf("Run apt-get fallito: %v", err)
+		t.Fatalf("Run apt-get failed: %v", err)
 	}
 	if len(executed) != 2 || executed[0] != "apt-get update" || executed[1] != "apt-get install -y qemu-system-x86 ovmf" {
-		t.Fatalf("comandi apt eseguiti inattesi: %v", executed)
+		t.Fatalf("unexpected apt commands executed: %v", executed)
 	}
 }

@@ -24,7 +24,7 @@ const (
 
 var validProfileRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
-// ArchConfig descrive la configurazione dichiarativa YAML di una singola architettura QEMU.
+// ArchConfig describes the declarative YAML configuration for a single QEMU architecture.
 type ArchConfig struct {
 	Name             string   `yaml:"-"`
 	Description      string   `yaml:"description"`
@@ -43,8 +43,8 @@ type ArchConfig struct {
 	ExtraQemuArgs    []string `yaml:"extra_qemu_args,omitempty"`
 }
 
-// NormalizeArch converte eventuali alias comuni (x86_64->amd64, aarch64->arm64, loongarch64->loong64)
-// nel nome canonico allineato a runtime.GOARCH e alle sottocartelle di archs/.
+// NormalizeArch converts common aliases (x86_64->amd64, aarch64->arm64, loongarch64->loong64)
+// to the canonical name aligned with runtime.GOARCH and the archs/ subdirectories.
 func NormalizeArch(arch string) string {
 	s := strings.ToLower(strings.TrimSpace(arch))
 	switch s {
@@ -61,27 +61,27 @@ func NormalizeArch(arch string) string {
 	}
 }
 
-// ValidateProfile verifica che il nome profilo sia un identificatore sicuro e non un file .iso.
+// ValidateProfile checks that the profile name is a safe identifier and not an .iso file.
 func ValidateProfile(profile string) error {
 	p := strings.TrimSpace(profile)
 	if p == "" {
-		return fmt.Errorf("nome profilo vuoto")
+		return fmt.Errorf("empty profile name")
 	}
 	if strings.HasSuffix(strings.ToLower(p), ".iso") {
-		return fmt.Errorf("nome profilo %q non valido: sembra un file ISO", profile)
+		return fmt.Errorf("invalid profile name %q: looks like an ISO file", profile)
 	}
 	if !validProfileRe.MatchString(p) {
-		return fmt.Errorf("nome profilo %q non valido: usa solo lettere, cifre, '-', '_' o '.'", profile)
+		return fmt.Errorf("invalid profile name %q: use only letters, digits, '-', '_', or '.'", profile)
 	}
 	return nil
 }
 
-// ListArchs restituisce le architetture configurate in archs/, ordinate per fascia VMID crescente.
+// ListArchs returns the architectures configured in archs/, sorted by ascending VMID range.
 func ListArchs(paths Paths) ([]string, error) {
 	entries, err := os.ReadDir(paths.ArchsDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("directory architetture %s non trovata (esegui 'sudo make install' o usa --home <path>)", paths.ArchsDir)
+			return nil, fmt.Errorf("architectures directory %s not found (run 'sudo make install' or pass --home <path>)", paths.ArchsDir)
 		}
 		return nil, err
 	}
@@ -99,11 +99,11 @@ func ListArchs(paths Paths) ([]string, error) {
 	return archs, nil
 }
 
-// LoadArch carica e normalizza archs/<arch>/arch.yaml risolvendo gli alias di architettura.
+// LoadArch loads and normalizes archs/<arch>/arch.yaml while resolving architecture aliases.
 func LoadArch(paths Paths, arch string) (ArchConfig, error) {
 	norm := NormalizeArch(arch)
 	if norm == "" {
-		return ArchConfig{}, fmt.Errorf("architettura non specificata")
+		return ArchConfig{}, fmt.Errorf("architecture not specified")
 	}
 	confPath := filepath.Join(paths.ArchsDir, norm, "arch.yaml")
 	data, err := os.ReadFile(confPath)
@@ -113,9 +113,9 @@ func LoadArch(paths Paths, arch string) (ArchConfig, error) {
 			if listErr != nil {
 				return ArchConfig{}, listErr
 			}
-			return ArchConfig{}, fmt.Errorf("architettura sconosciuta %q (disponibili: %s)", arch, strings.Join(avail, ", "))
+			return ArchConfig{}, fmt.Errorf("unknown architecture %q (available: %s)", arch, strings.Join(avail, ", "))
 		}
-		return ArchConfig{}, fmt.Errorf("lettura %s: %w", confPath, err)
+		return ArchConfig{}, fmt.Errorf("read %s: %w", confPath, err)
 	}
 
 	cfg := ArchConfig{
@@ -123,7 +123,7 @@ func LoadArch(paths Paths, arch string) (ArchConfig, error) {
 		CDROMBus: "virtio-scsi",
 	}
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return ArchConfig{}, fmt.Errorf("parsing %s: %w", confPath, err)
+		return ArchConfig{}, fmt.Errorf("parse %s: %w", confPath, err)
 	}
 	if cfg.HostArch != "" {
 		cfg.HostArch = NormalizeArch(cfg.HostArch)

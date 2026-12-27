@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// Target identifica il binario per cui generare o installare gli script di autocompletion.
+// Target identifies the binary for which autocompletion scripts are generated or installed.
 type Target string
 
 const (
@@ -27,7 +27,7 @@ const (
 	FishCompletionDir      = "/usr/share/fish/vendor_completions.d"
 )
 
-// InstallOptions configura l'installazione su filesystem delle completion di sistema.
+// InstallOptions configures system-wide completion installation on the filesystem.
 type InstallOptions struct {
 	Target  Target
 	Shell   string // "", "all", "bash", "zsh", "fish"
@@ -35,8 +35,8 @@ type InstallOptions struct {
 	Geteuid func() int
 }
 
-// Run gestisce il sottocomando `<prog> completion [bash|zsh|fish] [--install] [--root <dir>]`,
-// modellato su `penguins-eggs/src/cmd/completion.go`.
+// Run handles `<prog> completion [bash|zsh|fish] [--install] [--root <dir>]`,
+// modeled after `penguins-eggs/src/cmd/completion.go`.
 func Run(progName string, target Target, args []string, geteuid func() int, out, errOut io.Writer) error {
 	if progName == "" {
 		progName = string(target)
@@ -45,8 +45,8 @@ func Run(progName string, target Target, args []string, geteuid func() int, out,
 		geteuid = os.Geteuid
 	}
 
-	// Accetta la shell sia prima dei flag (`lab completion bash --install`)
-	// sia dopo i flag (`lab completion --install --root /tmp bash`).
+	// Accept shell either before flags (`lab completion bash --install`)
+	// or after flags (`lab completion --install --root /tmp bash`).
 	shellArg := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		if args[0] == "help" {
@@ -59,8 +59,8 @@ func Run(progName string, target Target, args []string, geteuid func() int, out,
 
 	fs := flag.NewFlagSet("completion", flag.ContinueOnError)
 	fs.SetOutput(errOut)
-	installSys := fs.Bool("install", false, "Installa gli script di completion a livello di sistema")
-	rootDir := fs.String("root", "/", "Directory radice target per --install")
+	installSys := fs.Bool("install", false, "Install completion scripts system-wide")
+	rootDir := fs.String("root", "/", "Target root directory for --install")
 	fs.Usage = func() {
 		PrintUsage(out, progName)
 	}
@@ -75,7 +75,7 @@ func Run(progName string, target Target, args []string, geteuid func() int, out,
 	if shellArg == "" && fs.NArg() > 0 {
 		shellArg = strings.ToLower(strings.TrimSpace(fs.Arg(0)))
 		if fs.NArg() > 1 {
-			return fmt.Errorf("argomento non supportato per 'completion': %s", fs.Arg(1))
+			return fmt.Errorf("unsupported argument for 'completion': %s", fs.Arg(1))
 		}
 	}
 	if shellArg == "help" {
@@ -106,32 +106,32 @@ func Run(progName string, target Target, args []string, geteuid func() int, out,
 	return err
 }
 
-// PrintUsage stampa il messaggio di aiuto per `<prog> completion`.
+// PrintUsage prints the help message for `<prog> completion`.
 func PrintUsage(out io.Writer, progName string) {
 	if progName == "" {
 		progName = "lab"
 	}
-	fmt.Fprintf(out, `Genera o installa gli script di autocompletion della shell per %s
+	fmt.Fprintf(out, `Generate or install shell autocompletion scripts for %s
 
-Uso:
+Usage:
   %s completion [bash|zsh|fish]
   sudo %s completion --install [bash|zsh|fish]
 
-Esempi:
-  # Attiva subito nella sessione Bash corrente:
+Examples:
+  # Enable immediately in the current Bash session:
   source <(%s completion bash)
 
-  # Installa a livello di sistema (Bash, Zsh, Fish):
+  # Install system-wide (Bash, Zsh, Fish):
   sudo %s completion --install
 
-Opzioni:
-  --install        Installa i file di completion a livello di sistema
-  --root <dir>     Directory radice target per --install (default "/")
-  -h, --help       Mostra questo messaggio di aiuto
+Options:
+  --install        Install completion files system-wide
+  --root <dir>     Target root directory for --install (default "/")
+  -h, --help       Show this help message
 `, progName, progName, progName, progName, progName)
 }
 
-// ScriptFor restituisce lo script di completion per il target (`lab` o `lab-setup`) e la shell richiesta.
+// ScriptFor returns the completion script for the target (`lab` or `lab-setup`) and requested shell.
 func ScriptFor(target Target, shell string) (string, error) {
 	sh := strings.ToLower(strings.TrimSpace(shell))
 	switch target {
@@ -154,15 +154,15 @@ func ScriptFor(target Target, shell string) (string, error) {
 			return SetupFishCompletionScript(), nil
 		}
 	default:
-		return "", fmt.Errorf("target completion sconosciuto: %q", target)
+		return "", fmt.Errorf("unknown completion target: %q", target)
 	}
-	return "", fmt.Errorf("shell sconosciuta %q (supportate: bash, zsh, fish)", shell)
+	return "", fmt.Errorf("unknown shell %q (supported: bash, zsh, fish)", shell)
 }
 
-// InstallSystemCompletions installa gli script di completion nel filesystem radice (`/` o `opts.RootDir`):
-//   - Bash: `/usr/share/bash-completion/completions/<bin>` (o `/etc/bash_completion.d/<bin>` se è l'unica presente)
-//   - Zsh:  `/usr/local/share/zsh/site-functions/_<bin>` (creando la directory se non esiste)
-//   - Fish: `/usr/share/fish/vendor_completions.d/<bin>.fish` (se `/usr/share/fish` esiste o se `fish` è richiesta esplicitamente)
+// InstallSystemCompletions installs completion scripts into the target root filesystem (`/` or `opts.RootDir`):
+//   - Bash: `/usr/share/bash-completion/completions/<bin>` (or `/etc/bash_completion.d/<bin>` if only that exists)
+//   - Zsh:  `/usr/local/share/zsh/site-functions/_<bin>` (creating the directory if missing)
+//   - Fish: `/usr/share/fish/vendor_completions.d/<bin>.fish` (if `/usr/share/fish` exists or `fish` is explicitly requested)
 func InstallSystemCompletions(opts InstallOptions, out io.Writer) ([]string, error) {
 	target := opts.Target
 	if target == "" {
@@ -181,14 +181,14 @@ func InstallSystemCompletions(opts InstallOptions, out io.Writer) ([]string, err
 		geteuid = os.Geteuid
 	}
 	if cleanRoot == "/" && geteuid() != 0 {
-		return nil, fmt.Errorf("'completion --install' richiede privilegi di root. Esegui: sudo %s completion --install", binName)
+		return nil, fmt.Errorf("'completion --install' requires root privileges. Run: sudo %s completion --install", binName)
 	}
 
 	shell := strings.ToLower(strings.TrimSpace(opts.Shell))
 	switch shell {
 	case "", "all", "bash", "zsh", "fish":
 	default:
-		return nil, fmt.Errorf("shell non supportata: %q (valori validi: bash, zsh, fish)", opts.Shell)
+		return nil, fmt.Errorf("unsupported shell: %q (valid values: bash, zsh, fish)", opts.Shell)
 	}
 
 	type item struct {
@@ -229,20 +229,20 @@ func InstallSystemCompletions(opts InstallOptions, out io.Writer) ([]string, err
 	installed := make([]string, 0, len(items))
 	for _, it := range items {
 		if err := os.MkdirAll(filepath.Dir(it.destPath), 0o755); err != nil {
-			return installed, fmt.Errorf("creazione directory %s fallita: %w", filepath.Dir(it.destPath), err)
+			return installed, fmt.Errorf("failed to create directory %s: %w", filepath.Dir(it.destPath), err)
 		}
 		if err := os.WriteFile(it.destPath, []byte(it.content), 0o644); err != nil {
-			return installed, fmt.Errorf("scrittura %s fallita: %w", it.destPath, err)
+			return installed, fmt.Errorf("failed to write %s: %w", it.destPath, err)
 		}
 		installed = append(installed, it.destPath)
 		if out != nil {
-			fmt.Fprintf(out, "  [OK] Completion %s installata in %s\n", it.shellName, it.destPath)
+			fmt.Fprintf(out, "  [OK] Installed %s completion at %s\n", it.shellName, it.destPath)
 		}
 	}
 	return installed, nil
 }
 
-// CandidateSystemPaths restituisce tutti i possibili percorsi di completion installati per `lab` e `lab-setup`.
+// CandidateSystemPaths returns all candidate system completion paths for `lab` and `lab-setup`.
 func CandidateSystemPaths(rootDir string) []string {
 	cleanRoot := strings.TrimSpace(rootDir)
 	if cleanRoot == "" {
@@ -265,7 +265,7 @@ func CandidateSystemPaths(rootDir string) []string {
 	return paths
 }
 
-// RemoveSystemCompletions rimuove tutti i file di completion installati per `lab` e `lab-setup` sotto `rootDir`.
+// RemoveSystemCompletions removes all installed completion files for `lab` and `lab-setup` under `rootDir`.
 func RemoveSystemCompletions(rootDir string, out io.Writer) ([]string, error) {
 	var removed []string
 	for _, p := range CandidateSystemPaths(rootDir) {
@@ -278,7 +278,7 @@ func RemoveSystemCompletions(rootDir string, out io.Writer) ([]string, error) {
 			continue
 		}
 		if !errors.Is(err, os.ErrNotExist) {
-			return removed, fmt.Errorf("rimozione completion %s fallita: %w", p, err)
+			return removed, fmt.Errorf("failed to remove completion %s: %w", p, err)
 		}
 	}
 	return removed, nil
@@ -308,8 +308,8 @@ func isDir(p string) bool {
 	return err == nil && st.IsDir()
 }
 
-// BashCompletionScript restituisce lo script completo di autocompletion Bash per `lab`,
-// incluso il completamento dinamico dei `<vmid>` e dei profili da `<data_dir>/qemu-server/*.conf`.
+// BashCompletionScript returns the full Bash autocompletion script for `lab`,
+// including dynamic `<vmid>` and profile completion from `<data_dir>/qemu-server/*.conf`.
 func BashCompletionScript() string {
 	return `# bash completion for penguins-lab (lab)
 # Load dynamically with: source <(lab completion bash)
@@ -661,7 +661,7 @@ complete -F _lab_completions lab
 `
 }
 
-// ZshCompletionScript restituisce lo script di completion Zsh per `lab`.
+// ZshCompletionScript returns the Zsh completion script for `lab`.
 func ZshCompletionScript() string {
 	return `#compdef lab
 
@@ -707,10 +707,10 @@ _lab_targets() {
         done
     done
     archs=(
-        'amd64:Architettura x86_64 / amd64'
-        'arm64:Architettura AArch64 / arm64'
-        'loong64:Architettura LoongArch64 / loong64'
-        'riscv64:Architettura RISC-V 64-bit / riscv64'
+        'amd64:x86_64 / amd64 architecture'
+        'arm64:AArch64 / arm64 architecture'
+        'loong64:LoongArch64 / loong64 architecture'
+        'riscv64:RISC-V 64-bit / riscv64 architecture'
     )
     _describe 'vmid' targets
     _describe 'arch' archs
@@ -719,31 +719,31 @@ _lab_targets() {
 _lab() {
     local -a commands
     commands=(
-        'completion:Genera o installa script di autocompletion (bash, zsh, fish)'
-        'connect:Apre il viewer grafico SPICE o una sessione SSH verso una VM'
-        'create:Crea una nuova VM multi-architettura'
-        'destroy:Elimina definitivamente una VM e il relativo <vmid>.conf'
-        'help:Mostra aiuto sui comandi'
-        'list:Elenca tutte le VM configurate e il loro stato'
-        'reboot:Riavvia a caldo una VM attiva via QMP'
-        'setup:Verifica o prepara pacchetti QEMU/UEFI e runtime isolato'
-        'ssh:Apre una sessione SSH verso una VM'
-        'start:Avvia una VM o il demone Web UI in background'
-        'status:Alias di list'
-        'stop:Arresta una VM o il demone Web UI'
-        'uninstall:Disinstalla lab e gli asset di sistema'
-        'version:Mostra la versione di penguins-lab'
-        'web:Avvia la Web UI in foreground'
+        'completion:Generate or install shell autocompletion scripts (bash, zsh, fish)'
+        'connect:Open the SPICE graphical viewer or an SSH session to a VM'
+        'create:Create a new multi-architecture VM'
+        'destroy:Permanently delete a VM and its <vmid>.conf'
+        'help:Show command help'
+        'list:List all configured VMs and their status'
+        'reboot:Warm-reboot a running VM via QMP'
+        'setup:Check or prepare QEMU/UEFI packages and isolated runtime'
+        'ssh:Open an SSH session to a VM'
+        'start:Start a VM or the background Web UI daemon'
+        'status:Alias for list'
+        'stop:Stop a VM or the Web UI daemon'
+        'uninstall:Uninstall lab and system assets'
+        'version:Show penguins-lab version'
+        'web:Run the Web UI in the foreground'
     )
 
     if (( CURRENT == 2 )); then
         if [[ "${words[CURRENT]}" == -* ]]; then
             _arguments \
-                '--home[Directory radice dei dati]:dir:_files -/' \
-                '--help[Mostra aiuto]' \
-                '-h[Mostra aiuto]' \
-                '--version[Mostra versione]' \
-                '-v[Mostra versione]'
+                '--home[Data root directory]:dir:_files -/' \
+                '--help[Show help]' \
+                '-h[Show help]' \
+                '--version[Show version]' \
+                '-v[Show version]'
         else
             _describe 'command' commands
         fi
@@ -768,104 +768,104 @@ _lab() {
     case "${subcmd}" in
         completion)
             _arguments \
-                '--install[Installa i file di completion a livello di sistema]' \
-                '--root[Directory radice target per --install]:dir:_files -/' \
-                '--help[Mostra aiuto]' \
-                '-h[Mostra aiuto]' \
+                '--install[Install completion files system-wide]' \
+                '--root[Target root directory for --install]:dir:_files -/' \
+                '--help[Show help]' \
+                '-h[Show help]' \
                 '1:shell:(bash zsh fish)'
             ;;
         create|init)
             _arguments \
-                '--vmid[VMID esplicito (01-99)]:vmid:' \
-                '--size[Dimensione disco qcow2 (es. 32G)]:size:(16G 32G 64G 128G)' \
-                '-s[Dimensione disco qcow2]:size:(16G 32G 64G 128G)' \
-                '--ram[Memoria RAM (es. 4G)]:ram:(1G 2G 4G 8G 16G)' \
-                '--smp[Numero vCPU]:smp:(1 2 4 8)' \
-                '--iso[Immagine ISO di boot]:iso:_files -g "*.iso"' \
-                '--help[Mostra aiuto]' \
-                '-h[Mostra aiuto]' \
+                '--vmid[Explicit VMID (01-99)]:vmid:' \
+                '--size[qcow2 disk size (e.g. 32G)]:size:(16G 32G 64G 128G)' \
+                '-s[qcow2 disk size]:size:(16G 32G 64G 128G)' \
+                '--ram[RAM size (e.g. 4G)]:ram:(1G 2G 4G 8G 16G)' \
+                '--smp[Number of vCPUs]:smp:(1 2 4 8)' \
+                '--iso[Boot ISO image]:iso:_files -g "*.iso"' \
+                '--help[Show help]' \
+                '-h[Show help]' \
                 '1:arch:(amd64 arm64 loong64 riscv64)' \
                 '2:profile:'
             ;;
         start|up)
             _arguments \
-                '--addr[Indirizzo ascolto demone Web UI]:addr:(127.0.0.1:7006 0.0.0.0:7006)' \
-                '-d[Avvia in modalità demone]' \
-                '--daemon[Avvia in modalità demone]' \
-                '--foreground[Avvia QEMU in foreground]' \
-                '--iso[Immagine ISO di boot]:iso:_files -g "*.iso"' \
-                '--ram[Override RAM]:ram:(1G 2G 4G 8G 16G)' \
-                '--smp[Override vCPU]:smp:(1 2 4 8)' \
-                '--help[Mostra aiuto]' \
-                '-h[Mostra aiuto]' \
+                '--addr[Web UI daemon listen address]:addr:(127.0.0.1:7006 0.0.0.0:7006)' \
+                '-d[Run in daemon mode]' \
+                '--daemon[Run in daemon mode]' \
+                '--foreground[Run QEMU in the foreground]' \
+                '--iso[Boot ISO image]:iso:_files -g "*.iso"' \
+                '--ram[RAM override]:ram:(1G 2G 4G 8G 16G)' \
+                '--smp[vCPU override]:smp:(1 2 4 8)' \
+                '--help[Show help]' \
+                '-h[Show help]' \
                 '1:target:_lab_targets'
             ;;
         stop)
             _arguments \
-                '-f[Arresto forzato]' \
-                '--force[Arresto forzato]' \
-                '--all[Arresta tutte le VM]' \
-                '--timeout[Timeout spegnimento in secondi]:sec:(3 5 10 30)' \
-                '--help[Mostra aiuto]' \
-                '-h[Mostra aiuto]' \
+                '-f[Force stop]' \
+                '--force[Force stop]' \
+                '--all[Stop all VMs]' \
+                '--timeout[Shutdown timeout in seconds]:sec:(3 5 10 30)' \
+                '--help[Show help]' \
+                '-h[Show help]' \
                 '1:target:_lab_targets'
             ;;
         reboot)
             _arguments \
-                '--help[Mostra aiuto]' \
-                '-h[Mostra aiuto]' \
+                '--help[Show help]' \
+                '-h[Show help]' \
                 '1:target:_lab_targets'
             ;;
         destroy)
             _arguments \
-                '-y[Conferma automatica]' \
-                '--yes[Conferma automatica]' \
-                '--help[Mostra aiuto]' \
-                '-h[Mostra aiuto]' \
+                '-y[Automatic confirmation]' \
+                '--yes[Automatic confirmation]' \
+                '--help[Show help]' \
+                '-h[Show help]' \
                 '1:target:_lab_targets'
             ;;
         connect)
             _arguments \
-                '--help[Mostra aiuto]' \
-                '-h[Mostra aiuto]' \
+                '--help[Show help]' \
+                '-h[Show help]' \
                 '1:mode or target:_lab_targets'
             ;;
         ssh)
             _arguments \
-                '--help[Mostra aiuto]' \
-                '-h[Mostra aiuto]' \
+                '--help[Show help]' \
+                '-h[Show help]' \
                 '1:target:_lab_targets' \
                 '2:user:(artisan root)'
             ;;
         setup|deps)
             _arguments \
-                '--check[Solo verifica non distruttiva]' \
-                '-y[Conferma automatica]' \
-                '--yes[Conferma automatica]' \
-                '--no-gui[Esclude pacchetti client grafici]' \
-                '--help[Mostra aiuto]' \
-                '-h[Mostra aiuto]' \
+                '--check[Non-destructive check only]' \
+                '-y[Automatic confirmation]' \
+                '--yes[Automatic confirmation]' \
+                '--no-gui[Exclude graphical client packages]' \
+                '--help[Show help]' \
+                '-h[Show help]' \
                 '*:arch:(amd64 arm64 loong64 riscv64 host native all)'
             ;;
         uninstall)
             _arguments \
-                '--purge[Rimuove anche VM, dischi qcow2 e dati]' \
-                '-y[Conferma automatica]' \
-                '--yes[Conferma automatica]' \
-                '--prefix[Directory installazione binario]:dir:_files -/' \
-                '--usr-bin[Usa /usr/bin esplicitamente]' \
-                '--root[Directory radice target]:dir:_files -/' \
-                '--help[Mostra aiuto]' \
-                '-h[Mostra aiuto]'
+                '--purge[Also remove VMs, qcow2 disks, and data]' \
+                '-y[Automatic confirmation]' \
+                '--yes[Automatic confirmation]' \
+                '--prefix[Binary installation directory]:dir:_files -/' \
+                '--usr-bin[Explicitly use /usr/bin]' \
+                '--root[Target root directory]:dir:_files -/' \
+                '--help[Show help]' \
+                '-h[Show help]'
             ;;
         web)
             _arguments \
-                '--addr[Indirizzo HTTP]:addr:(127.0.0.1:7006 0.0.0.0:7006)' \
-                '--help[Mostra aiuto]' \
-                '-h[Mostra aiuto]'
+                '--addr[HTTP listen address]:addr:(127.0.0.1:7006 0.0.0.0:7006)' \
+                '--help[Show help]' \
+                '-h[Show help]'
             ;;
         list|status|version)
-            _arguments '--help[Mostra aiuto]' '-h[Mostra aiuto]'
+            _arguments '--help[Show help]' '-h[Show help]'
             ;;
     esac
 }
@@ -874,7 +874,7 @@ _lab "$@"
 `
 }
 
-// FishCompletionScript restituisce lo script di completion Fish per `lab`.
+// FishCompletionScript returns the Fish completion script for `lab`.
 func FishCompletionScript() string {
 	return `# fish completion for penguins-lab (lab)
 complete -c lab -f
@@ -903,75 +903,75 @@ function __lab_vmids
 end
 
 # Global flags
-complete -c lab -l home -r -a "(__fish_complete_directories)" -d "Sovrascrive la directory radice dei dati"
-complete -c lab -s h -l help -d "Mostra aiuto"
-complete -c lab -s v -l version -d "Mostra versione"
+complete -c lab -l home -r -a "(__fish_complete_directories)" -d "Override data root directory"
+complete -c lab -s h -l help -d "Show help"
+complete -c lab -s v -l version -d "Show version"
 
 # Top-level commands
-complete -c lab -n "__fish_use_subcommand" -a "list" -d "Elenca tutte le VM"
-complete -c lab -n "__fish_use_subcommand" -a "status" -d "Elenca tutte le VM (alias di list)"
-complete -c lab -n "__fish_use_subcommand" -a "create" -d "Crea una nuova VM"
-complete -c lab -n "__fish_use_subcommand" -a "start" -d "Avvia una VM o il demone Web UI"
-complete -c lab -n "__fish_use_subcommand" -a "stop" -d "Arresta una VM o il demone Web UI"
-complete -c lab -n "__fish_use_subcommand" -a "reboot" -d "Riavvia a caldo una VM via QMP"
-complete -c lab -n "__fish_use_subcommand" -a "connect" -d "Apre viewer SPICE o sessione SSH"
-complete -c lab -n "__fish_use_subcommand" -a "ssh" -d "Apre sessione SSH verso una VM"
-complete -c lab -n "__fish_use_subcommand" -a "destroy" -d "Elimina definitivamente una VM"
-complete -c lab -n "__fish_use_subcommand" -a "setup" -d "Verifica/prepara pacchetti QEMU/UEFI e runtime isolato"
-complete -c lab -n "__fish_use_subcommand" -a "uninstall" -d "Disinstalla lab e asset statici"
-complete -c lab -n "__fish_use_subcommand" -a "web" -d "Avvia la Web UI in foreground"
-complete -c lab -n "__fish_use_subcommand" -a "completion" -d "Genera o installa autocompletion shell"
-complete -c lab -n "__fish_use_subcommand" -a "version" -d "Mostra versione"
-complete -c lab -n "__fish_use_subcommand" -a "help" -d "Mostra aiuto"
+complete -c lab -n "__fish_use_subcommand" -a "list" -d "List all VMs"
+complete -c lab -n "__fish_use_subcommand" -a "status" -d "List all VMs (alias for list)"
+complete -c lab -n "__fish_use_subcommand" -a "create" -d "Create a new VM"
+complete -c lab -n "__fish_use_subcommand" -a "start" -d "Start a VM or the Web UI daemon"
+complete -c lab -n "__fish_use_subcommand" -a "stop" -d "Stop a VM or the Web UI daemon"
+complete -c lab -n "__fish_use_subcommand" -a "reboot" -d "Warm-reboot a VM via QMP"
+complete -c lab -n "__fish_use_subcommand" -a "connect" -d "Open SPICE viewer or SSH session"
+complete -c lab -n "__fish_use_subcommand" -a "ssh" -d "Open SSH session to a VM"
+complete -c lab -n "__fish_use_subcommand" -a "destroy" -d "Permanently delete a VM"
+complete -c lab -n "__fish_use_subcommand" -a "setup" -d "Check/prepare QEMU/UEFI packages and isolated runtime"
+complete -c lab -n "__fish_use_subcommand" -a "uninstall" -d "Uninstall lab and static assets"
+complete -c lab -n "__fish_use_subcommand" -a "web" -d "Run Web UI in the foreground"
+complete -c lab -n "__fish_use_subcommand" -a "completion" -d "Generate or install shell autocompletion"
+complete -c lab -n "__fish_use_subcommand" -a "version" -d "Show version"
+complete -c lab -n "__fish_use_subcommand" -a "help" -d "Show help"
 
 # completion
-complete -c lab -n "__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from bash zsh fish" -a "bash zsh fish" -d "Shell target"
-complete -c lab -n "__fish_seen_subcommand_from completion" -l install -d "Installa gli script di completion a livello di sistema"
-complete -c lab -n "__fish_seen_subcommand_from completion" -l root -r -a "(__fish_complete_directories)" -d "Directory radice target per --install"
+complete -c lab -n "__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from bash zsh fish" -a "bash zsh fish" -d "Target shell"
+complete -c lab -n "__fish_seen_subcommand_from completion" -l install -d "Install completion scripts system-wide"
+complete -c lab -n "__fish_seen_subcommand_from completion" -l root -r -a "(__fish_complete_directories)" -d "Target root directory for --install"
 
 # create / init
-complete -c lab -n "__fish_seen_subcommand_from create init; and not __fish_seen_subcommand_from amd64 arm64 loong64 riscv64" -a "amd64 arm64 loong64 riscv64" -d "Architettura"
-complete -c lab -n "__fish_seen_subcommand_from create init" -l vmid -r -d "VMID esplicito (01-99)"
-complete -c lab -n "__fish_seen_subcommand_from create init" -s s -l size -xa "16G 32G 64G 128G" -d "Dimensione disco qcow2"
-complete -c lab -n "__fish_seen_subcommand_from create init" -l ram -xa "1G 2G 4G 8G 16G" -d "Memoria RAM"
-complete -c lab -n "__fish_seen_subcommand_from create init" -l smp -xa "1 2 4 8" -d "Numero vCPU"
-complete -c lab -n "__fish_seen_subcommand_from create init" -l iso -r -F -d "Immagine ISO"
+complete -c lab -n "__fish_seen_subcommand_from create init; and not __fish_seen_subcommand_from amd64 arm64 loong64 riscv64" -a "amd64 arm64 loong64 riscv64" -d "Architecture"
+complete -c lab -n "__fish_seen_subcommand_from create init" -l vmid -r -d "Explicit VMID (01-99)"
+complete -c lab -n "__fish_seen_subcommand_from create init" -s s -l size -xa "16G 32G 64G 128G" -d "qcow2 disk size"
+complete -c lab -n "__fish_seen_subcommand_from create init" -l ram -xa "1G 2G 4G 8G 16G" -d "RAM size"
+complete -c lab -n "__fish_seen_subcommand_from create init" -l smp -xa "1 2 4 8" -d "Number of vCPUs"
+complete -c lab -n "__fish_seen_subcommand_from create init" -l iso -r -F -d "ISO image"
 
 # Dynamic <vmid> targets for start / stop / reboot / destroy / connect / ssh
 complete -c lab -n "__fish_seen_subcommand_from start up stop reboot destroy connect ssh" -a "(__lab_vmids)"
-complete -c lab -n "__fish_seen_subcommand_from start up" -l addr -xa "127.0.0.1:7006 0.0.0.0:7006" -d "Indirizzo demone Web UI"
-complete -c lab -n "__fish_seen_subcommand_from start up" -l foreground -d "Avvia QEMU in foreground"
-complete -c lab -n "__fish_seen_subcommand_from start up" -s d -l daemon -d "Avvia QEMU in background"
-complete -c lab -n "__fish_seen_subcommand_from start up" -l iso -r -F -d "Immagine ISO"
-complete -c lab -n "__fish_seen_subcommand_from start up" -l ram -xa "1G 2G 4G 8G 16G" -d "Override RAM"
-complete -c lab -n "__fish_seen_subcommand_from start up" -l smp -xa "1 2 4 8" -d "Override vCPU"
+complete -c lab -n "__fish_seen_subcommand_from start up" -l addr -xa "127.0.0.1:7006 0.0.0.0:7006" -d "Web UI daemon address"
+complete -c lab -n "__fish_seen_subcommand_from start up" -l foreground -d "Run QEMU in the foreground"
+complete -c lab -n "__fish_seen_subcommand_from start up" -s d -l daemon -d "Run QEMU in the background"
+complete -c lab -n "__fish_seen_subcommand_from start up" -l iso -r -F -d "ISO image"
+complete -c lab -n "__fish_seen_subcommand_from start up" -l ram -xa "1G 2G 4G 8G 16G" -d "RAM override"
+complete -c lab -n "__fish_seen_subcommand_from start up" -l smp -xa "1 2 4 8" -d "vCPU override"
 
-complete -c lab -n "__fish_seen_subcommand_from stop" -s f -l force -d "Arresto forzato"
-complete -c lab -n "__fish_seen_subcommand_from stop" -l all -d "Arresta tutte le VM"
-complete -c lab -n "__fish_seen_subcommand_from stop" -l timeout -xa "3 5 10 30" -d "Timeout in secondi"
+complete -c lab -n "__fish_seen_subcommand_from stop" -s f -l force -d "Force stop"
+complete -c lab -n "__fish_seen_subcommand_from stop" -l all -d "Stop all VMs"
+complete -c lab -n "__fish_seen_subcommand_from stop" -l timeout -xa "3 5 10 30" -d "Timeout in seconds"
 
-complete -c lab -n "__fish_seen_subcommand_from connect; and not __fish_seen_subcommand_from ssh viewer spice" -a "ssh viewer spice" -d "Modalità connessione"
-complete -c lab -n "__fish_seen_subcommand_from destroy" -s y -l yes -d "Conferma automatica"
+complete -c lab -n "__fish_seen_subcommand_from connect; and not __fish_seen_subcommand_from ssh viewer spice" -a "ssh viewer spice" -d "Connection mode"
+complete -c lab -n "__fish_seen_subcommand_from destroy" -s y -l yes -d "Automatic confirmation"
 
 # setup / deps
-complete -c lab -n "__fish_seen_subcommand_from setup deps" -a "amd64 arm64 loong64 riscv64 host native all" -d "Architettura"
-complete -c lab -n "__fish_seen_subcommand_from setup deps" -l check -d "Solo verifica non distruttiva"
-complete -c lab -n "__fish_seen_subcommand_from setup deps" -s y -l yes -d "Conferma automatica"
-complete -c lab -n "__fish_seen_subcommand_from setup deps" -l no-gui -d "Esclude pacchetti client grafici"
+complete -c lab -n "__fish_seen_subcommand_from setup deps" -a "amd64 arm64 loong64 riscv64 host native all" -d "Architecture"
+complete -c lab -n "__fish_seen_subcommand_from setup deps" -l check -d "Non-destructive check only"
+complete -c lab -n "__fish_seen_subcommand_from setup deps" -s y -l yes -d "Automatic confirmation"
+complete -c lab -n "__fish_seen_subcommand_from setup deps" -l no-gui -d "Exclude graphical client packages"
 
 # uninstall
-complete -c lab -n "__fish_seen_subcommand_from uninstall" -l purge -d "Rimuove anche VM e dati"
-complete -c lab -n "__fish_seen_subcommand_from uninstall" -s y -l yes -d "Conferma automatica"
-complete -c lab -n "__fish_seen_subcommand_from uninstall" -l prefix -r -a "(__fish_complete_directories)" -d "Directory installazione binario"
-complete -c lab -n "__fish_seen_subcommand_from uninstall" -l usr-bin -d "Punta a /usr/bin"
-complete -c lab -n "__fish_seen_subcommand_from uninstall" -l root -r -a "(__fish_complete_directories)" -d "Filesystem radice target"
+complete -c lab -n "__fish_seen_subcommand_from uninstall" -l purge -d "Also remove VMs and data"
+complete -c lab -n "__fish_seen_subcommand_from uninstall" -s y -l yes -d "Automatic confirmation"
+complete -c lab -n "__fish_seen_subcommand_from uninstall" -l prefix -r -a "(__fish_complete_directories)" -d "Binary installation directory"
+complete -c lab -n "__fish_seen_subcommand_from uninstall" -l usr-bin -d "Target /usr/bin"
+complete -c lab -n "__fish_seen_subcommand_from uninstall" -l root -r -a "(__fish_complete_directories)" -d "Target root filesystem"
 
 # web
-complete -c lab -n "__fish_seen_subcommand_from web" -l addr -xa "127.0.0.1:7006 0.0.0.0:7006" -d "Indirizzo HTTP"
+complete -c lab -n "__fish_seen_subcommand_from web" -l addr -xa "127.0.0.1:7006 0.0.0.0:7006" -d "HTTP listen address"
 `
 }
 
-// SetupBashCompletionScript restituisce lo script Bash per l'installer `lab-setup` / `lab-setup-<arch>`.
+// SetupBashCompletionScript returns the Bash completion script for `lab-setup` / `lab-setup-<arch>`.
 func SetupBashCompletionScript() string {
 	return `# bash completion for penguins-lab installer (lab-setup)
 # Load dynamically with: source <(lab-setup completion bash)
@@ -1025,34 +1025,34 @@ complete -F _lab_setup_completions lab-setup lab-setup-amd64 lab-setup-arm64 lab
 `
 }
 
-// SetupZshCompletionScript restituisce lo script Zsh per `lab-setup`.
+// SetupZshCompletionScript returns the Zsh completion script for `lab-setup`.
 func SetupZshCompletionScript() string {
 	return `#compdef lab-setup lab-setup-amd64 lab-setup-arm64 lab-setup-riscv64 lab-setup-loong64
 
 _lab_setup() {
     if (( CURRENT > 2 )) && [[ "${words[2]}" == "completion" ]]; then
         _arguments \
-            '--install[Installa i file di completion a livello di sistema]' \
-            '--root[Directory radice target per --install]:dir:_files -/' \
-            '--help[Mostra aiuto]' \
-            '-h[Mostra aiuto]' \
+            '--install[Install completion files system-wide]' \
+            '--root[Target root directory for --install]:dir:_files -/' \
+            '--help[Show help]' \
+            '-h[Show help]' \
             '1:shell:(bash zsh fish)'
         return
     fi
 
     _arguments \
-        '--prefix[Directory di destinazione per il binario lab]:dir:_files -/' \
-        '--usr-bin[Forza installazione in /usr/bin]' \
-        '--root[Filesystem radice target]:dir:_files -/' \
-        '-y[Conferma automatica]' \
-        '--yes[Conferma automatica]' \
-        '--no-prerequisites[Salta verifica prerequisiti host]' \
-        '--uninstall[Disinstalla binario e /usr/lib/penguins-lab/]' \
-        '--purge[Rimuove anche VM e dati utente]' \
-        '-v[Mostra versione]' \
-        '--version[Mostra versione]' \
-        '-h[Mostra aiuto]' \
-        '--help[Mostra aiuto]' \
+        '--prefix[Destination directory for the lab binary]:dir:_files -/' \
+        '--usr-bin[Force installation into /usr/bin]' \
+        '--root[Target root filesystem]:dir:_files -/' \
+        '-y[Automatic confirmation]' \
+        '--yes[Automatic confirmation]' \
+        '--no-prerequisites[Skip host prerequisite check]' \
+        '--uninstall[Uninstall binary and /usr/lib/penguins-lab/]' \
+        '--purge[Also remove VMs and user data]' \
+        '-v[Show version]' \
+        '--version[Show version]' \
+        '-h[Show help]' \
+        '--help[Show help]' \
         '1:subcommand:(install uninstall completion version help)'
 }
 
@@ -1060,28 +1060,28 @@ _lab_setup "$@"
 `
 }
 
-// SetupFishCompletionScript restituisce lo script Fish per `lab-setup`.
+// SetupFishCompletionScript returns the Fish completion script for `lab-setup`.
 func SetupFishCompletionScript() string {
 	return `# fish completion for penguins-lab installer (lab-setup)
 for cmd in lab-setup lab-setup-amd64 lab-setup-arm64 lab-setup-riscv64 lab-setup-loong64
     complete -c $cmd -f
-    complete -c $cmd -n "__fish_use_subcommand" -a "install" -d "Installa lab, profili archs e completion"
-    complete -c $cmd -n "__fish_use_subcommand" -a "uninstall" -d "Disinstalla lab, completion e /usr/lib/penguins-lab/"
-    complete -c $cmd -n "__fish_use_subcommand" -a "completion" -d "Genera o installa autocompletion shell"
-    complete -c $cmd -n "__fish_use_subcommand" -a "version" -d "Mostra versione"
-    complete -c $cmd -n "__fish_use_subcommand" -a "help" -d "Mostra aiuto"
+    complete -c $cmd -n "__fish_use_subcommand" -a "install" -d "Install lab, arch profiles, and completions"
+    complete -c $cmd -n "__fish_use_subcommand" -a "uninstall" -d "Uninstall lab, completions, and /usr/lib/penguins-lab/"
+    complete -c $cmd -n "__fish_use_subcommand" -a "completion" -d "Generate or install shell autocompletion"
+    complete -c $cmd -n "__fish_use_subcommand" -a "version" -d "Show version"
+    complete -c $cmd -n "__fish_use_subcommand" -a "help" -d "Show help"
     complete -c $cmd -n "__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from bash zsh fish" -a "bash zsh fish"
-    complete -c $cmd -n "__fish_seen_subcommand_from completion" -l install -d "Installa completion di sistema"
+    complete -c $cmd -n "__fish_seen_subcommand_from completion" -l install -d "Install system completions"
     complete -c $cmd -n "__fish_seen_subcommand_from completion" -l root -r -a "(__fish_complete_directories)"
-    complete -c $cmd -l prefix -r -a "(__fish_complete_directories)" -d "Directory destinazione binario"
-    complete -c $cmd -l usr-bin -d "Forza installazione in /usr/bin"
-    complete -c $cmd -l root -r -a "(__fish_complete_directories)" -d "Filesystem radice target"
-    complete -c $cmd -s y -l yes -d "Conferma automatica"
-    complete -c $cmd -l no-prerequisites -d "Salta verifica prerequisiti host"
-    complete -c $cmd -l uninstall -d "Disinstalla lab"
-    complete -c $cmd -l purge -d "Rimuove anche VM e dati"
-    complete -c $cmd -s v -l version -d "Mostra versione"
-    complete -c $cmd -s h -l help -d "Mostra aiuto"
+    complete -c $cmd -l prefix -r -a "(__fish_complete_directories)" -d "Binary destination directory"
+    complete -c $cmd -l usr-bin -d "Force installation into /usr/bin"
+    complete -c $cmd -l root -r -a "(__fish_complete_directories)" -d "Target root filesystem"
+    complete -c $cmd -s y -l yes -d "Automatic confirmation"
+    complete -c $cmd -l no-prerequisites -d "Skip host prerequisite check"
+    complete -c $cmd -l uninstall -d "Uninstall lab"
+    complete -c $cmd -l purge -d "Also remove VMs and data"
+    complete -c $cmd -s v -l version -d "Show version"
+    complete -c $cmd -s h -l help -d "Show help"
 end
 `
 }

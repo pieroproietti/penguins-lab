@@ -19,7 +19,7 @@ import (
 	"github.com/pieroproietti/penguins-lab/internal/vm"
 )
 
-// PackageRequirement descrive un pacchetto Debian controllato da `lab setup`.
+// PackageRequirement describes a Debian package checked by `lab setup`.
 type PackageRequirement struct {
 	Name              string
 	Scope             string
@@ -29,7 +29,7 @@ type PackageRequirement struct {
 	HostClient        bool
 }
 
-// KVMStatus raccoglie lo stato di /dev/kvm e dell'appartenenza al gruppo 'kvm'.
+// KVMStatus summarizes the status of /dev/kvm and 'kvm' group membership.
 type KVMStatus struct {
 	DevicePath  string
 	Exists      bool
@@ -39,7 +39,7 @@ type KVMStatus struct {
 	InKVMGroup  bool
 }
 
-// Report sintetizza l'ispezione non distruttiva dell'ambiente Debian/Proxmox/KVM.
+// Report summarizes the non-destructive inspection of the Debian/Proxmox/KVM environment.
 type Report struct {
 	OSPrettyName       string
 	IsDebianLike       bool
@@ -52,7 +52,7 @@ type Report struct {
 	KVM                KVMStatus
 }
 
-// Options configura `lab setup` (alias `deps`) e fornisce hook iniettabili per i test.
+// Options configures `lab setup` (alias `deps`) and provides injectable hooks for testing.
 type Options struct {
 	Archs     []string
 	CheckOnly bool
@@ -78,20 +78,20 @@ type basePkg struct {
 }
 
 var baseDebianPackages = []basePkg{
-	{Name: "qemu-utils", Description: "qemu-img per creazione e gestione dischi qcow2"},
-	{Name: "qemu-system-data", Description: "dati condivisi, keymap e ROM per QEMU"},
-	{Name: "qemu-system-modules-spice", Description: "moduli grafici SPICE e canale clipboard vdagent"},
-	{Name: "openssh-client", Description: "client ssh per accesso alle VM", HostClient: true},
-	{Name: "virt-viewer", Description: "client grafico remote-viewer per console SPICE", GUIOnly: true, HostClient: true},
+	{Name: "qemu-utils", Description: "qemu-img for creating and managing qcow2 disks"},
+	{Name: "qemu-system-data", Description: "shared data, keymaps, and ROMs for QEMU"},
+	{Name: "qemu-system-modules-spice", Description: "SPICE graphics modules and vdagent clipboard channel"},
+	{Name: "openssh-client", Description: "ssh client for VM access", HostClient: true},
+	{Name: "virt-viewer", Description: "remote-viewer graphical client for SPICE consoles", GUIOnly: true, HostClient: true},
 }
 
-// Pacchetti ROM raccomandati da QEMU in Debian (necessari nel runtime isolato per virtio-net-pci e bochs-display).
+// Recommended QEMU ROM packages in Debian (needed in the isolated runtime for virtio-net-pci and bochs-display).
 var proxmoxRecommendedROMPackages = []string{
 	"ipxe-qemu",
 	"seabios",
 }
 
-// Pacchetti di sistema/PVE che non devono mai essere estratti nel runtime isolato.
+// System/PVE packages that must never be extracted into the isolated runtime.
 var neverExtractProxmoxPkgs = map[string]bool{
 	"libc6":        true,
 	"pve-qemu-kvm": true,
@@ -100,19 +100,19 @@ var neverExtractProxmoxPkgs = map[string]bool{
 }
 
 var archPkgDescriptions = map[string]string{
-	"qemu-system-x86":      "emulatore QEMU x86_64 / amd64",
-	"ovmf":                 "firmware UEFI EDK2 (OVMF) per amd64",
-	"qemu-system-arm":      "emulatore QEMU AArch64 / arm64",
-	"qemu-efi-aarch64":     "firmware UEFI EDK2 (AAVMF) per arm64",
-	"qemu-system-misc":     "emulatori QEMU aggiuntivi (include qemu-system-loongarch64)",
-	"qemu-efi-loongarch64": "firmware UEFI EDK2 per loong64 (loongarch64)",
-	"qemu-system-riscv":    "emulatore QEMU RISC-V 64-bit",
-	"qemu-efi-riscv64":     "firmware UEFI EDK2 per riscv64",
-	"opensbi":              "firmware OpenSBI per boot riscv64",
+	"qemu-system-x86":      "QEMU x86_64 / amd64 emulator",
+	"ovmf":                 "EDK2 UEFI firmware (OVMF) for amd64",
+	"qemu-system-arm":      "QEMU AArch64 / arm64 emulator",
+	"qemu-efi-aarch64":     "EDK2 UEFI firmware (AAVMF) for arm64",
+	"qemu-system-misc":     "additional QEMU emulators (includes qemu-system-loongarch64)",
+	"qemu-efi-loongarch64": "EDK2 UEFI firmware for loong64 (loongarch64)",
+	"qemu-system-riscv":    "QEMU RISC-V 64-bit emulator",
+	"qemu-efi-riscv64":     "EDK2 UEFI firmware for riscv64",
+	"opensbi":              "OpenSBI boot firmware for riscv64",
 }
 
-// Inspect verifica pacchetti Debian (dpkg-query e runtime isolato su Proxmox VE),
-// presenza della guardia Proxmox VE e accesso a /dev/kvm.
+// Inspect checks Debian packages (via dpkg-query and isolated runtime on Proxmox VE),
+// Proxmox VE guard status, and /dev/kvm access.
 func Inspect(paths config.Paths, opts Options) (Report, error) {
 	pkgCheck := opts.PkgChecker
 	if pkgCheck == nil {
@@ -180,13 +180,13 @@ func Inspect(paths config.Paths, opts Options) (Report, error) {
 		for _, pkg := range archCfg.DebPackages {
 			desc := archPkgDescriptions[pkg]
 			if desc == "" {
-				desc = "dipendenza architettura " + archCfg.Name
+				desc = "architecture dependency for " + archCfg.Name
 			}
 			if strings.HasPrefix(pkg, "qemu-system-") {
 				if config.NormalizeArch(archCfg.HostArch) == hostArch {
-					desc += fmt.Sprintf(" (KVM nativo su %s)", hostArch)
+					desc += fmt.Sprintf(" (native KVM on %s)", hostArch)
 				} else {
-					desc += " (emulazione TCG)"
+					desc += " (TCG emulation)"
 				}
 			}
 			addReq(pkg, archCfg.Name, desc, false)
@@ -217,10 +217,10 @@ func Inspect(paths config.Paths, opts Options) (Report, error) {
 	}, nil
 }
 
-// Run esegue la diagnostica e:
-//   - su host Proxmox VE (guardia PVE attiva): non invoca MAI `apt-get install`, ma scarica i `.deb`
-//     mancanti in una directory temporanea ed estrae binari, librerie e firmware nel runtime isolato;
-//   - su Debian standard: propone o avvia `apt-get update && apt-get install -y` per i pacchetti mancanti.
+// Run performs diagnostics and:
+//   - on Proxmox VE hosts (PVE guard active): NEVER calls `apt-get install`, instead downloading missing
+//     `.deb` archives into a temporary directory and extracting binaries, libraries, and firmware into the isolated runtime;
+//   - on standard Debian hosts: proposes or runs `apt-get update && apt-get install -y` for missing packages.
 func Run(paths config.Paths, opts Options, in io.Reader, out, errOut io.Writer) error {
 	rep, err := Inspect(paths, opts)
 	if err != nil {
@@ -251,7 +251,7 @@ func Run(paths config.Paths, opts Options, in io.Reader, out, errOut io.Writer) 
 	printReport(rep, out)
 
 	if !rep.IsDebianLike {
-		fmt.Fprintln(out, "\n==> Sistema non Debian/derivata: installa manualmente i pacchetti QEMU/UEFI equivalenti.")
+		fmt.Fprintln(out, "\n==> Non-Debian system detected: install the equivalent QEMU/UEFI packages manually.")
 		return nil
 	}
 
@@ -260,13 +260,13 @@ func Run(paths config.Paths, opts Options, in io.Reader, out, errOut io.Writer) 
 	}
 
 	if len(rep.MissingPkgs) == 0 {
-		fmt.Fprintln(out, "\n==> Tutti i pacchetti Debian richiesti sono installati.")
+		fmt.Fprintln(out, "\n==> All required Debian packages are installed.")
 		return nil
 	}
 
 	preview := formatAptPreview(rep.MissingPkgs, euid, lookPath)
-	fmt.Fprintf(out, "\n==> Pacchetti mancanti (%d): %s\n", len(rep.MissingPkgs), strings.Join(rep.MissingPkgs, " "))
-	fmt.Fprintf(out, "    Comando: %s\n", preview)
+	fmt.Fprintf(out, "\n==> Missing packages (%d): %s\n", len(rep.MissingPkgs), strings.Join(rep.MissingPkgs, " "))
+	fmt.Fprintf(out, "    Command: %s\n", preview)
 
 	if opts.CheckOnly {
 		return nil
@@ -274,36 +274,36 @@ func Run(paths config.Paths, opts Options, in io.Reader, out, errOut io.Writer) 
 
 	proceed := opts.AssumeYes
 	if !proceed {
-		fmt.Fprintf(out, "\nInstallare ora i %d pacchetti mancanti tramite apt-get? [y/N] ", len(rep.MissingPkgs))
+		fmt.Fprintf(out, "\nInstall the %d missing packages now via apt-get? [y/N] ", len(rep.MissingPkgs))
 		proceed = Confirm(in)
 	}
 	if !proceed {
-		fmt.Fprintln(out, "==> Installazione annullata.")
+		fmt.Fprintln(out, "==> Installation canceled.")
 		return nil
 	}
 
 	if err := runAptInstall(rep.MissingPkgs, euid, lookPath, runCmd, in, out, errOut); err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "==> Installazione completata con successo.")
+	fmt.Fprintln(out, "==> Installation completed successfully.")
 	return nil
 }
 
-// Confirm legge una conferma interattiva [y/N] da un io.Reader.
+// Confirm reads an interactive [y/N] confirmation from an io.Reader.
 func Confirm(in io.Reader) bool {
 	if in == nil {
 		return false
 	}
 	line, _ := bufio.NewReader(in).ReadString('\n')
 	switch strings.ToLower(strings.TrimSpace(line)) {
-	case "y", "yes", "s", "si", "sì":
+	case "y", "yes":
 		return true
 	default:
 		return false
 	}
 }
 
-// IsDebInstalled verifica tramite dpkg-query se un pacchetto Debian risulta installato nel sistema.
+// IsDebInstalled checks via dpkg-query whether a Debian package is installed on the host.
 func IsDebInstalled(pkg string) bool {
 	out, err := exec.Command("dpkg-query", "-W", "-f=${db:Status-Status}\n", pkg).Output()
 	if err != nil {
@@ -317,7 +317,7 @@ func IsDebInstalled(pkg string) bool {
 	return false
 }
 
-// IsExtractedInRuntime verifica se un pacchetto .deb è già stato estratto nel runtime isolato.
+// IsExtractedInRuntime checks whether a .deb package has already been extracted into the isolated runtime.
 func IsExtractedInRuntime(runtimeDir, pkg string) bool {
 	cleanPkg := cleanPkgToken(pkg)
 	if cleanPkg == "" || strings.TrimSpace(runtimeDir) == "" {
@@ -327,7 +327,7 @@ func IsExtractedInRuntime(runtimeDir, pkg string) bool {
 	if st, err := os.Stat(marker); err == nil && !st.IsDir() {
 		return true
 	}
-	// Fallback compatibile con estrazioni manuali preesistenti (solo se la directory .packages non esiste ancora).
+	// Compatible fallback for pre-existing manual extractions (only when .packages does not exist yet).
 	if _, err := os.Stat(filepath.Join(runtimeDir, ".packages")); os.IsNotExist(err) {
 		if _, docErr := os.Lstat(filepath.Join(runtimeDir, "usr", "share", "doc", cleanPkg)); docErr == nil {
 			return true
@@ -364,9 +364,9 @@ func runProxmoxIsolatedSetup(
 	in io.Reader,
 	out, errOut io.Writer,
 ) error {
-	fmt.Fprintln(out, "\n==> Host Proxmox VE rilevato (pve-qemu-kvm / qemu-server): guardia Proxmox VE attiva.")
-	fmt.Fprintln(out, "    apt-get install è disabilitato per non alterare pve-qemu-kvm né i pacchetti di sistema.")
-	fmt.Fprintf(out, "    Runtime isolato: %s\n", paths.RuntimeDir)
+	fmt.Fprintln(out, "\n==> Proxmox VE host detected (pve-qemu-kvm / qemu-server): Proxmox VE guard active.")
+	fmt.Fprintln(out, "    apt-get install is disabled to protect pve-qemu-kvm and host system packages.")
+	fmt.Fprintf(out, "    Isolated runtime: %s\n", paths.RuntimeDir)
 
 	pkgCheck := opts.PkgChecker
 	if pkgCheck == nil {
@@ -384,8 +384,8 @@ func runProxmoxIsolatedSetup(
 
 	seeds := append([]string(nil), rep.RuntimeMissingPkgs...)
 
-	// Se i marker risultano presenti ma i binari/firmware effettivi per una delle architetture richieste
-	// mancano nel runtime (es. estrazione precedente interrotta), riaccoda i pacchetti non installati a sistema.
+	// If markers exist but actual binaries/firmware for any requested architecture are missing
+	// in the runtime (e.g. interrupted previous extraction), re-queue packages not installed system-wide.
 	if len(seeds) == 0 && !isMockCmd {
 		for _, a := range rep.Archs {
 			archCfg, err := config.LoadArch(paths, a)
@@ -408,7 +408,7 @@ func runProxmoxIsolatedSetup(
 	}
 
 	if len(seeds) == 0 {
-		fmt.Fprintf(out, "\n==> Tutti i pacchetti QEMU/UEFI richiesti sono già disponibili per %s.\n",
+		fmt.Fprintf(out, "\n==> All required QEMU/UEFI packages are already available for %s.\n",
 			strings.Join(rep.Archs, ", "))
 		return nil
 	}
@@ -418,7 +418,7 @@ func runProxmoxIsolatedSetup(
 	case opts.DepResolver != nil:
 		resolved, err := opts.DepResolver(seeds, isSatisfied)
 		if err != nil {
-			return fmt.Errorf("risoluzione dipendenze .deb fallita: %w", err)
+			return fmt.Errorf(".deb dependency resolution failed: %w", err)
 		}
 		pkgsToExtract = deduplicatePackages(resolved)
 	case !isMockCmd:
@@ -435,19 +435,19 @@ func runProxmoxIsolatedSetup(
 		pkgsToExtract = deduplicatePackages(seeds)
 	}
 
-	fmt.Fprintf(out, "\n==> Pacchetti .deb per il runtime isolato (%d): %s\n",
+	fmt.Fprintf(out, "\n==> .deb packages for the isolated runtime (%d): %s\n",
 		len(pkgsToExtract), strings.Join(pkgsToExtract, " "))
 
 	if opts.CheckOnly {
-		fmt.Fprintf(out, "    Modalità --check: nessun download o modifica eseguita in %s.\n", paths.RuntimeDir)
+		fmt.Fprintf(out, "    --check mode: no downloads or changes performed in %s.\n", paths.RuntimeDir)
 		return nil
 	}
 
 	if _, err := lookPath("apt-get"); err != nil {
-		return fmt.Errorf("'apt-get' non trovato nel PATH: %w", err)
+		return fmt.Errorf("'apt-get' not found in PATH: %w", err)
 	}
 	if _, err := lookPath("dpkg-deb"); err != nil {
-		return fmt.Errorf("'dpkg-deb' non trovato nel PATH: %w", err)
+		return fmt.Errorf("'dpkg-deb' not found in PATH: %w", err)
 	}
 
 	if err := ensureWritableRuntimeDir(paths.RuntimeDir, euid, rep.Archs); err != nil {
@@ -456,47 +456,47 @@ func runProxmoxIsolatedSetup(
 
 	tmpDir, err := os.MkdirTemp("", "penguins-lab-debs-*")
 	if err != nil {
-		return fmt.Errorf("creazione directory temporanea .deb: %w", err)
+		return fmt.Errorf("create temporary .deb directory: %w", err)
 	}
 	defer os.RemoveAll(tmpDir)
 	prepareAptTempDir(tmpDir, euid)
 
 	aptUpdated := false
 	for i, pkg := range pkgsToExtract {
-		fmt.Fprintf(out, "==> [%d/%d] Download ed estrazione %s...\n", i+1, len(pkgsToExtract), pkg)
+		fmt.Fprintf(out, "==> [%d/%d] Downloading and extracting %s...\n", i+1, len(pkgsToExtract), pkg)
 
 		before := listDebFiles(tmpDir)
 		dlErr := runInDir(tmpDir, "apt-get", []string{"download", pkg}, in, out, errOut)
 		if dlErr != nil && !aptUpdated && euid == 0 && !isMockCmd {
-			fmt.Fprintln(out, "    Aggiornamento indici APT (apt-get update) e nuovo tentativo di download...")
+			fmt.Fprintln(out, "    Updating APT package lists (apt-get update) and retrying download...")
 			aptUpdated = true
 			if upErr := runCmd("apt-get", []string{"update"}, in, out, errOut); upErr == nil {
 				dlErr = runInDir(tmpDir, "apt-get", []string{"download", pkg}, in, out, errOut)
 			}
 		}
 		if dlErr != nil {
-			return fmt.Errorf("apt-get download %s fallito: %w", pkg, dlErr)
+			return fmt.Errorf("apt-get download %s failed: %w", pkg, dlErr)
 		}
 
 		debPath, found := findDownloadedDeb(tmpDir, pkg, before)
 		if !found {
 			if !isMockCmd {
-				return fmt.Errorf("nessun file .deb prodotto da 'apt-get download %s' in %s", pkg, tmpDir)
+				return fmt.Errorf("no .deb file produced by 'apt-get download %s' in %s", pkg, tmpDir)
 			}
 			debPath = filepath.Join(tmpDir, pkg+".deb")
 		}
 
 		if err := runCmd("dpkg-deb", []string{"-x", debPath, paths.RuntimeDir}, in, out, errOut); err != nil {
-			return fmt.Errorf("dpkg-deb -x %s fallito: %w", filepath.Base(debPath), err)
+			return fmt.Errorf("dpkg-deb -x %s failed: %w", filepath.Base(debPath), err)
 		}
 
 		if err := markRuntimePackageExtracted(paths.RuntimeDir, pkg, debPath); err != nil {
-			return fmt.Errorf("registrazione pacchetto estratto %s: %w", pkg, err)
+			return fmt.Errorf("record extracted package %s: %w", pkg, err)
 		}
 	}
 
 	if err := normalizeRuntimeTree(paths.RuntimeDir); err != nil {
-		return fmt.Errorf("normalizzazione permessi runtime %s: %w", paths.RuntimeDir, err)
+		return fmt.Errorf("normalize runtime permissions %s: %w", paths.RuntimeDir, err)
 	}
 
 	for _, a := range rep.Archs {
@@ -509,13 +509,13 @@ func runProxmoxIsolatedSetup(
 			if isMockCmd {
 				continue
 			}
-			return fmt.Errorf("verifica runtime isolato fallita per '%s' in %s (binario %s o firmware UEFI mancante)",
+			return fmt.Errorf("isolated runtime verification failed for '%s' in %s (missing %s binary or UEFI firmware)",
 				archCfg.Name, paths.RuntimeDir, archCfg.QemuBin)
 		}
-		fmt.Fprintf(out, "  [OK] Runtime '%s' pronto (%s): %s\n", archCfg.Name, rt.Source, rt.QemuBinPath)
+		fmt.Fprintf(out, "  [OK] Runtime '%s' ready (%s): %s\n", archCfg.Name, rt.Source, rt.QemuBinPath)
 	}
 
-	fmt.Fprintf(out, "==> Runtime isolato aggiornato con successo in %s.\n", paths.RuntimeDir)
+	fmt.Fprintf(out, "==> Isolated runtime updated successfully in %s.\n", paths.RuntimeDir)
 	return nil
 }
 
@@ -526,16 +526,16 @@ func ensureWritableRuntimeDir(runtimeDir string, euid int, archs []string) error
 	}
 	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
 		if os.IsPermission(err) && euid != 0 {
-			return fmt.Errorf("permessi insufficienti per creare %s (euid=%d): esegui '%s'", runtimeDir, euid, suggestedCmd)
+			return fmt.Errorf("insufficient permissions to create %s (euid=%d): run '%s'", runtimeDir, euid, suggestedCmd)
 		}
-		return fmt.Errorf("creazione directory runtime %s: %w", runtimeDir, err)
+		return fmt.Errorf("create runtime directory %s: %w", runtimeDir, err)
 	}
 	probe, err := os.CreateTemp(runtimeDir, ".lab-runtime-probe-*")
 	if err != nil {
 		if os.IsPermission(err) && euid != 0 {
-			return fmt.Errorf("permessi insufficienti per scrivere in %s (euid=%d): esegui '%s'", runtimeDir, euid, suggestedCmd)
+			return fmt.Errorf("insufficient permissions to write to %s (euid=%d): run '%s'", runtimeDir, euid, suggestedCmd)
 		}
-		return fmt.Errorf("directory runtime %s non scrivibile: %w", runtimeDir, err)
+		return fmt.Errorf("runtime directory %s is not writable: %w", runtimeDir, err)
 	}
 	probeName := probe.Name()
 	_ = probe.Close()
@@ -577,7 +577,7 @@ func findDownloadedDeb(dir, pkg string, before map[string]bool) (string, bool) {
 	}
 	prefix := cleanPkgToken(pkg) + "_"
 
-	// 1. Preferisce il nuovo file .deb appena creato da apt-get download <pkg>.
+	// 1. Prefer the newly downloaded .deb file just created by apt-get download <pkg>.
 	var newMatches []string
 	var anyNew []string
 	var existingMatches []string
@@ -614,9 +614,9 @@ func findDownloadedDeb(dir, pkg string, before map[string]bool) (string, bool) {
 	return "", false
 }
 
-// resolveProxmoxDebClosure espande i pacchetti mancanti con i pacchetti ROM raccomandati (ipxe-qemu, seabios)
-// e con la chiusura transitiva delle sole dipendenze Debian (Depends/PreDepends) non ancora installate
-// sull'host né già estratte nel runtime isolato.
+// resolveProxmoxDebClosure expands missing packages with recommended ROM packages (ipxe-qemu, seabios)
+// and the transitive closure of Debian dependencies (Depends/PreDepends) not yet installed on the host
+// nor extracted into the isolated runtime.
 func resolveProxmoxDebClosure(seeds []string, isSatisfied func(string) bool) ([]string, error) {
 	initial := append([]string(nil), seeds...)
 	for _, romPkg := range proxmoxRecommendedROMPackages {
@@ -710,9 +710,9 @@ func expandMissingDepsBFS(
 	return ordered, nil
 }
 
-// parseAptCacheDepends analizza l'output di `LC_ALL=C apt-cache depends` restituendo i gruppi
-// di alternative OR (ogni gruppo con 1 elemento per Depends semplici, o N elementi per `|Depends:`
-// e pacchetti virtuali `<virtual>` seguiti dai relativi provider indentati di 4 spazi).
+// parseAptCacheDepends parses `LC_ALL=C apt-cache depends` output into OR alternative groups
+// (1 element for simple Depends, or N elements for `|Depends:` and `<virtual>` packages followed
+// by 4-space indented providers).
 func parseAptCacheDepends(raw string) [][]string {
 	var groups [][]string
 	var current []string
@@ -809,9 +809,9 @@ func deduplicatePackages(pkgs []string) []string {
 	return out
 }
 
-// normalizeRuntimeTree assicura che tutte le directory, i binari, le librerie condivise e i firmware
-// estratti nel runtime isolato siano leggibili/eseguibili anche dall'utente non-root (es. SUDO_USER),
-// e converte eventuali symlink assoluti interni (/usr/..., /lib/...) in symlink relativi al runtime.
+// normalizeRuntimeTree ensures all directories, binaries, shared libraries, and firmware
+// extracted into the isolated runtime are readable/executable by non-root users (e.g. SUDO_USER),
+// and converts internal absolute symlinks (/usr/..., /lib/...) into runtime-relative symlinks.
 func normalizeRuntimeTree(runtimeDir string) error {
 	cleanRoot := filepath.Clean(runtimeDir)
 	if err := os.Chmod(cleanRoot, 0o755); err != nil {
@@ -897,31 +897,31 @@ func printReport(rep Report, out io.Writer) {
 	if osName == "" {
 		osName = "Linux"
 	}
-	fmt.Fprintf(out, "==> Penguins Lab Setup — %s (host %s)\n", osName, rep.HostArch)
-	fmt.Fprintf(out, "==> Architetture verificate: %s\n\n", strings.Join(rep.Archs, ", "))
+	fmt.Fprintf(out, "==> Penguins Lab Setup — %s (%s host)\n", osName, rep.HostArch)
+	fmt.Fprintf(out, "==> Checked architectures: %s\n\n", strings.Join(rep.Archs, ", "))
 
-	fmt.Fprintln(out, "[Pacchetti Debian]")
+	fmt.Fprintln(out, "[Debian Packages]")
 	for _, p := range rep.Packages {
 		tag := "[OK]"
 		if !p.Installed {
-			tag = "[MANCANTE]"
+			tag = "[MISSING]"
 		}
 		desc := p.Description
 		if p.InIsolatedRuntime {
-			desc += " [runtime isolato]"
+			desc += " [isolated runtime]"
 		}
 		fmt.Fprintf(out, "  %-10s %-26s (%-10s) %s\n", tag, p.Name, p.Scope, desc)
 	}
 
-	fmt.Fprintln(out, "\n[Accelerazione Hardware KVM]")
+	fmt.Fprintln(out, "\n[KVM Hardware Acceleration]")
 	switch {
 	case !rep.KVM.Exists:
-		fmt.Fprintf(out, "  [AVVISO]   %s non presente (fallback TCG attivo)\n", rep.KVM.DevicePath)
+		fmt.Fprintf(out, "  [WARN]     %s not found (TCG fallback active)\n", rep.KVM.DevicePath)
 	case rep.KVM.ReadWrite:
-		fmt.Fprintf(out, "  [OK]       %s accessibile R/W (KVM attivo per guest '%s', TCG per le altre architetture)\n",
+		fmt.Fprintf(out, "  [OK]       %s accessible R/W (KVM active for '%s' guests, TCG for other architectures)\n",
 			rep.KVM.DevicePath, rep.HostArch)
 	default:
-		fmt.Fprintf(out, "  [MANCANTE] %s presente ma non accessibile R/W per '%s' (esegui: sudo usermod -aG kvm %s)\n",
+		fmt.Fprintf(out, "  [MISSING]  %s present but not R/W accessible for '%s' (run: sudo usermod -aG kvm %s)\n",
 			rep.KVM.DevicePath, rep.KVM.TargetUser, rep.KVM.TargetUser)
 	}
 }
@@ -1031,13 +1031,13 @@ func runAptInstall(
 	out, errOut io.Writer,
 ) error {
 	if _, err := lookPath("apt-get"); err != nil {
-		return fmt.Errorf("'apt-get' non trovato nel PATH: %w", err)
+		return fmt.Errorf("'apt-get' not found in PATH: %w", err)
 	}
 	bin := "apt-get"
 	var prefix []string
 	if euid != 0 {
 		if _, err := lookPath("sudo"); err != nil {
-			return fmt.Errorf("privilegi root richiesti e 'sudo' non disponibile")
+			return fmt.Errorf("root privileges required and 'sudo' is unavailable")
 		}
 		bin = "sudo"
 		prefix = []string{"apt-get"}
@@ -1045,13 +1045,13 @@ func runAptInstall(
 
 	updateArgs := append(append([]string{}, prefix...), "update")
 	if err := runCmd(bin, updateArgs, in, out, errOut); err != nil {
-		return fmt.Errorf("apt-get update fallito: %w", err)
+		return fmt.Errorf("apt-get update failed: %w", err)
 	}
 
 	installArgs := append(append([]string{}, prefix...), "install", "-y")
 	installArgs = append(installArgs, missing...)
 	if err := runCmd(bin, installArgs, in, out, errOut); err != nil {
-		return fmt.Errorf("apt-get install fallito: %w", err)
+		return fmt.Errorf("apt-get install failed: %w", err)
 	}
 	return nil
 }

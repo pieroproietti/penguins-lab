@@ -40,22 +40,22 @@ func qmpCall(socketPath, command string, timeout time.Duration) (json.RawMessage
 
 	reader := bufio.NewReader(conn)
 
-	// 1. Leggi il banner QMP iniziale
+	// 1. Read the initial QMP greeting banner
 	if _, err := readQMPReply(reader, true); err != nil {
-		return nil, fmt.Errorf("lettura banner QMP: %w", err)
+		return nil, fmt.Errorf("read QMP banner: %w", err)
 	}
 
-	// 2. Negozia qmp_capabilities
+	// 2. Negotiate qmp_capabilities
 	if err := writeQMPCommand(conn, "qmp_capabilities"); err != nil {
-		return nil, fmt.Errorf("invio qmp_capabilities: %w", err)
+		return nil, fmt.Errorf("send qmp_capabilities: %w", err)
 	}
 	if _, err := readQMPReply(reader, false); err != nil {
-		return nil, fmt.Errorf("risposta qmp_capabilities: %w", err)
+		return nil, fmt.Errorf("qmp_capabilities reply: %w", err)
 	}
 
-	// 3. Invia il comando effettivo
+	// 3. Send the requested QMP command
 	if err := writeQMPCommand(conn, command); err != nil {
-		return nil, fmt.Errorf("invio %s: %w", command, err)
+		return nil, fmt.Errorf("send %s: %w", command, err)
 	}
 	return readQMPReply(reader, false)
 }
@@ -91,28 +91,28 @@ func readQMPReply(reader *bufio.Reader, expectBanner bool) (json.RawMessage, err
 			continue
 		}
 		if env.Error != nil {
-			return nil, fmt.Errorf("errore QMP (%s): %s", env.Error.Class, env.Error.Desc)
+			return nil, fmt.Errorf("QMP error (%s): %s", env.Error.Class, env.Error.Desc)
 		}
 		if len(env.Return) > 0 {
 			return env.Return, nil
 		}
-		// Ignora eventuali eventi asincroni QMP {"event": ...}
+		// Ignore asynchronous QMP events {"event": ...}
 	}
 }
 
-// QMPPowerdown invia system_powerdown (spegnimento ACPI pulito) al guest.
+// QMPPowerdown sends system_powerdown (graceful ACPI shutdown) to the guest.
 func QMPPowerdown(socketPath string, timeout time.Duration) error {
 	_, err := qmpCall(socketPath, "system_powerdown", timeout)
 	return err
 }
 
-// QMPReset invia system_reset (reboot hardware immediato) al guest.
+// QMPReset sends system_reset (immediate hardware reboot) to the guest.
 func QMPReset(socketPath string, timeout time.Duration) error {
 	_, err := qmpCall(socketPath, "system_reset", timeout)
 	return err
 }
 
-// QMPQueryStatus legge lo stato corrente della VM (es. "running", "paused", "shutdown").
+// QMPQueryStatus queries the current VM runstate (e.g. "running", "paused", "shutdown").
 func QMPQueryStatus(socketPath string, timeout time.Duration) (string, error) {
 	raw, err := qmpCall(socketPath, "query-status", timeout)
 	if err != nil {

@@ -16,7 +16,7 @@ func setupTempLab(t *testing.T) Paths {
 	for _, arch := range []string{"amd64", "arm64", "loong64", "riscv64"} {
 		data, err := os.ReadFile(filepath.Join(realArchs, arch, "arch.yaml"))
 		if err != nil {
-			t.Fatalf("lettura arch.yaml reale per %s: %v", arch, err)
+			t.Fatalf("read real arch.yaml for %s: %v", arch, err)
 		}
 		dstDir := filepath.Join(paths.ArchsDir, arch)
 		if err := os.MkdirAll(dstDir, 0o755); err != nil {
@@ -44,7 +44,7 @@ func TestNormalizeArchAndAliases(t *testing.T) {
 	}
 	for in, want := range cases {
 		if got := NormalizeArch(in); got != want {
-			t.Errorf("NormalizeArch(%q) = %q, atteso %q", in, got, want)
+			t.Errorf("NormalizeArch(%q) = %q, want %q", in, got, want)
 		}
 	}
 
@@ -57,10 +57,10 @@ func TestNormalizeArchAndAliases(t *testing.T) {
 	} {
 		cfg, err := LoadArch(paths, alias)
 		if err != nil {
-			t.Fatalf("LoadArch(%q) errore inatteso: %v", alias, err)
+			t.Fatalf("LoadArch(%q) unexpected error: %v", alias, err)
 		}
 		if cfg.Name != canonical {
-			t.Errorf("LoadArch(%q).Name = %q, atteso %q", alias, cfg.Name, canonical)
+			t.Errorf("LoadArch(%q).Name = %q, want %q", alias, cfg.Name, canonical)
 		}
 	}
 }
@@ -68,30 +68,30 @@ func TestNormalizeArchAndAliases(t *testing.T) {
 func TestVMIDValidationAndFormatting(t *testing.T) {
 	for _, valid := range []int{1, 9, 10, 49, 99} {
 		if err := ValidateVMID(valid); err != nil {
-			t.Errorf("ValidateVMID(%d) ha fallito: %v", valid, err)
+			t.Errorf("ValidateVMID(%d) failed: %v", valid, err)
 		}
 	}
 	for _, invalid := range []int{-10, 0, 100, 101, 999} {
 		if err := ValidateVMID(invalid); err == nil {
-			t.Errorf("ValidateVMID(%d) doveva fallire", invalid)
+			t.Errorf("ValidateVMID(%d) should have failed", invalid)
 		}
 	}
 
 	if got := FormatVMID(1); got != "01" {
-		t.Errorf("FormatVMID(1) = %q, atteso \"01\"", got)
+		t.Errorf("FormatVMID(1) = %q, want \"01\"", got)
 	}
 	if got := FormatVMID(42); got != "42" {
-		t.Errorf("FormatVMID(42) = %q, atteso \"42\"", got)
+		t.Errorf("FormatVMID(42) = %q, want \"42\"", got)
 	}
 
 	if id, isID, err := ParseVMIDArg("01"); err != nil || !isID || id != 1 {
-		t.Errorf("ParseVMIDArg(\"01\") = (%d, %v, %v), atteso (1, true, nil)", id, isID, err)
+		t.Errorf("ParseVMIDArg(\"01\") = (%d, %v, %v), want (1, true, nil)", id, isID, err)
 	}
 	if _, isID, err := ParseVMIDArg("amd64"); err != nil || isID {
-		t.Errorf("ParseVMIDArg(\"amd64\") doveva restituire isVMID=false, err=nil")
+		t.Errorf("ParseVMIDArg(\"amd64\") should return isVMID=false, err=nil")
 	}
 	if _, isID, err := ParseVMIDArg("100"); !isID || err == nil {
-		t.Errorf("ParseVMIDArg(\"100\") doveva restituire isVMID=true con errore fuori range")
+		t.Errorf("ParseVMIDArg(\"100\") should return isVMID=true with out-of-range error")
 	}
 }
 
@@ -113,10 +113,10 @@ func TestAutoAssignRangesAndDuplicates(t *testing.T) {
 	for _, tc := range expectedFirst {
 		id, err := AllocateVMID(paths, tc.arch, tc.profile, 0)
 		if err != nil {
-			t.Fatalf("AllocateVMID(%s, %s) fallito: %v", tc.arch, tc.profile, err)
+			t.Fatalf("AllocateVMID(%s, %s) failed: %v", tc.arch, tc.profile, err)
 		}
 		if id != tc.wantID {
-			t.Fatalf("AllocateVMID(%s, %s) = %d, atteso %d", tc.arch, tc.profile, id, tc.wantID)
+			t.Fatalf("AllocateVMID(%s, %s) = %d, want %d", tc.arch, tc.profile, id, tc.wantID)
 		}
 		canon := NormalizeArch(tc.arch)
 		cfgPath := VMConfPath(paths, id)
@@ -125,33 +125,33 @@ func TestAutoAssignRangesAndDuplicates(t *testing.T) {
 		}
 	}
 
-	// VMID esplicito già usato deve fallire
-	if _, err := AllocateVMID(paths, "amd64", "altro", 10); err == nil {
-		t.Fatalf("atteso errore per VMID esplicito duplicato 10")
+	// Already-used explicit VMID must fail
+	if _, err := AllocateVMID(paths, "amd64", "other", 10); err == nil {
+		t.Fatalf("expected error for duplicate explicit VMID 10")
 	}
 
-	// Stessa coppia arch/profilo già esistente deve fallire
+	// Existing arch/profile pair must fail
 	if _, err := AllocateVMID(paths, "x86_64", "eggs", 0); err == nil {
-		t.Fatalf("atteso errore per coppia arch/profilo duplicata")
+		t.Fatalf("expected error for duplicate arch/profile pair")
 	}
 
-	// Risoluzione target sia per <vmid> ("01"/"10") sia per <arch> <profilo> con alias
+	// Target resolution both by <vmid> ("01"/"10") and by <arch> <profile> with aliases
 	inst1, rem1, err := ResolveTarget(paths, []string{"30", "extra"})
 	if err != nil || inst1.Arch != "loong64" || inst1.Profile != "furnace" || len(rem1) != 1 {
-		t.Fatalf("ResolveTarget per vmid 30 non valido: inst=%+v rem=%v err=%v", inst1, rem1, err)
+		t.Fatalf("invalid ResolveTarget for vmid 30: inst=%+v rem=%v err=%v", inst1, rem1, err)
 	}
 	inst2, rem2, err := ResolveTarget(paths, []string{"loongarch64", "furnace"})
 	if err != nil || inst2.VMID != 30 || len(rem2) != 0 {
-		t.Fatalf("ResolveTarget per alias arch/profilo non valido: inst=%+v rem=%v err=%v", inst2, rem2, err)
+		t.Fatalf("invalid ResolveTarget for arch/profile alias: inst=%+v rem=%v err=%v", inst2, rem2, err)
 	}
 
-	// Verifica rilevamento VMID duplicati in qemu-server (es. 01.conf e 1.conf presenti insieme)
+	// Check duplicate VMID detection in qemu-server (e.g. 01.conf and 1.conf present together)
 	dupA := filepath.Join(paths.QemuServerDir, "1.conf")
 	dupB := filepath.Join(paths.QemuServerDir, "01.conf")
 	_ = os.WriteFile(dupA, []byte("arch: amd64\nname: one\n"), 0o644)
 	_ = os.WriteFile(dupB, []byte("arch: amd64\nname: one-dup\n"), 0o644)
-	if _, err := LoadAllVMs(paths); err == nil || !strings.Contains(err.Error(), "duplicato") {
-		t.Fatalf("LoadAllVMs doveva rilevare il VMID duplicato, ottenuto: %v", err)
+	if _, err := LoadAllVMs(paths); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("LoadAllVMs should detect duplicate VMID, got: %v", err)
 	}
 }
 
@@ -175,7 +175,7 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 		}
 	}
 
-	// 1. Modalità FHS standard senza /var/lib/vz/template/iso -> dati in /var/lib/penguins-lab, fallback ISO in /var/lib/penguins-lab/iso
+	// 1. Standard FHS mode without /var/lib/vz/template/iso -> data in /var/lib/penguins-lab, fallback ISO in /var/lib/penguins-lab/iso
 	p1, err := ResolvePathsWith(ResolveOptions{
 		CWD:             emptyCWD,
 		UserHomeDir:     userHome,
@@ -184,7 +184,7 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 		ProxmoxISODir:   pveISO,
 	})
 	if err != nil {
-		t.Fatalf("ResolvePathsWith FHS senza pveISO fallito: %v", err)
+		t.Fatalf("ResolvePathsWith FHS without pveISO failed: %v", err)
 	}
 	if p1.LabDir != sysData ||
 		p1.QemuServerDir != filepath.Join(sysData, "qemu-server") ||
@@ -193,10 +193,10 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 		p1.ArchsDir != filepath.Join(sysStatic, "archs") ||
 		p1.RuntimeDir != filepath.Join(sysStatic, "runtime") ||
 		p1.ISODir != filepath.Join(sysData, "iso") {
-		t.Fatalf("percorsi FHS iniziali inattesi: %+v", p1)
+		t.Fatalf("unexpected initial FHS paths: %+v", p1)
 	}
 
-	// 2. Modalità FHS con /var/lib/vz/template/iso leggibile -> usa sempre /var/lib/vz/template/iso e /var/lib/penguins-lab
+	// 2. FHS mode with readable /var/lib/vz/template/iso -> always uses /var/lib/vz/template/iso and /var/lib/penguins-lab
 	if err := os.MkdirAll(pveISO, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -215,13 +215,13 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 		ProxmoxISODir:   pveISO,
 	})
 	if err != nil {
-		t.Fatalf("ResolvePathsWith FHS completo fallito: %v", err)
+		t.Fatalf("ResolvePathsWith full FHS failed: %v", err)
 	}
 	if p2.LabDir != sysData || p2.ISODir != pveISO || p2.ArchsDir != filepath.Join(sysStatic, "archs") {
-		t.Fatalf("percorsi installati FHS inattesi: %+v", p2)
+		t.Fatalf("unexpected installed FHS paths: %+v", p2)
 	}
 
-	// 3. Anche se CWD contiene cartelle locali (archs/vms/iso), senza --home vale sempre lo schema FHS
+	// 3. Even if CWD has local folders (archs/vms/iso), without --home the FHS layout always takes precedence
 	cwdWithLocalDirs := filepath.Join(tmp, "some-repo-cwd")
 	for _, sub := range []string{"archs", "vms", "iso"} {
 		if err := os.MkdirAll(filepath.Join(cwdWithLocalDirs, sub), 0o755); err != nil {
@@ -241,10 +241,10 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 	if pFHSFromRepo.LabDir != sysData ||
 		pFHSFromRepo.ArchsDir != filepath.Join(sysStatic, "archs") ||
 		pFHSFromRepo.ISODir != pveISO {
-		t.Fatalf("senza --home deve valere sempre lo schema FHS, ottenuto: %+v", pFHSFromRepo)
+		t.Fatalf("without --home the FHS layout must always apply, got: %+v", pFHSFromRepo)
 	}
 
-	// 4. --home e PENGUINS_LAB_HOME (con precedenza --home > PENGUINS_LAB_HOME > FHS)
+	// 4. --home and PENGUINS_LAB_HOME (precedence: --home > PENGUINS_LAB_HOME > FHS)
 	envHome := filepath.Join(tmp, "env-home")
 	flagHome := filepath.Join(tmp, "flag-home")
 	if err := os.MkdirAll(envHome, 0o755); err != nil {
@@ -254,7 +254,7 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Senza archs/iso/runtime dentro flagHome -> dati in flagHome, statici in sysStatic, ISO in pveISO
+	// Without archs/iso/runtime inside flagHome -> data in flagHome, static assets in sysStatic, ISOs in pveISO
 	pHomeSplit, err := ResolvePathsWith(ResolveOptions{
 		HomeFlag:        flagHome,
 		EnvHome:         envHome,
@@ -271,10 +271,10 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 		pHomeSplit.ArchsDir != filepath.Join(sysStatic, "archs") ||
 		pHomeSplit.RuntimeDir != filepath.Join(sysStatic, "runtime") ||
 		pHomeSplit.ISODir != pveISO {
-		t.Fatalf("--home senza sottocartelle statiche inatteso: %+v", pHomeSplit)
+		t.Fatalf("unexpected --home without static subfolders: %+v", pHomeSplit)
 	}
 
-	// Con iso/, archs/, runtime/ presenti in envHome (e senza --home) -> sovrascrive anche quelli
+	// With iso/, archs/, runtime/ inside envHome (and without --home) -> overrides those as well
 	for _, sub := range []string{"iso", "archs", "runtime"} {
 		if err := os.MkdirAll(filepath.Join(envHome, sub), 0o755); err != nil {
 			t.Fatal(err)
@@ -295,10 +295,10 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 		pEnvFull.ArchsDir != filepath.Join(envHome, "archs") ||
 		pEnvFull.RuntimeDir != filepath.Join(envHome, "runtime") ||
 		pEnvFull.ISODir != filepath.Join(envHome, "iso") {
-		t.Fatalf("PENGUINS_LAB_HOME completo inatteso: %+v", pEnvFull)
+		t.Fatalf("unexpected full PENGUINS_LAB_HOME: %+v", pEnvFull)
 	}
 
-	// 5. PENGUINS_LAB_ISO_DIR forza sempre la directory delle ISO
+	// 5. PENGUINS_LAB_ISO_DIR always overrides the ISO directory
 	forcedISO := filepath.Join(tmp, "forced-iso")
 	pForcedISO, err := ResolvePathsWith(ResolveOptions{
 		EnvHome:         envHome,
@@ -313,7 +313,7 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	if pForcedISO.ISODir != forcedISO {
-		t.Fatalf("PENGUINS_LAB_ISO_DIR non applicato: ottenuto %q, atteso %q", pForcedISO.ISODir, forcedISO)
+		t.Fatalf("PENGUINS_LAB_ISO_DIR not applied: got %q, want %q", pForcedISO.ISODir, forcedISO)
 	}
 }
 
@@ -328,15 +328,15 @@ func TestPVEConfAlphabeticalSerializationAndParsing(t *testing.T) {
 	}
 	serialized, err := FormatPVEConf(cfg)
 	if err != nil {
-		t.Fatalf("FormatPVEConf fallito: %v", err)
+		t.Fatalf("FormatPVEConf failed: %v", err)
 	}
 
-	// Verifica ordine alfabetico rigoroso delle chiavi e assenza di ssh_port/spice_port di default
+	// Verify strict alphabetical key ordering and absence of default ssh_port/spice_port
 	var keys []string
 	for _, line := range strings.Split(strings.TrimSpace(serialized), "\n") {
 		k, _, ok := strings.Cut(line, ":")
 		if !ok {
-			t.Fatalf("riga priva di ':': %q", line)
+			t.Fatalf("line missing ':': %q", line)
 		}
 		keys = append(keys, strings.TrimSpace(k))
 	}
@@ -345,36 +345,36 @@ func TestPVEConfAlphabeticalSerializationAndParsing(t *testing.T) {
 		"name", "net0", "ostype", "scsi0", "scsihw", "sockets", "vga",
 	}
 	if strings.Join(keys, ",") != strings.Join(wantKeys, ",") {
-		t.Fatalf("chiavi <vmid>.conf non ordinate o inattese:\n got: %v\nwant: %v\nraw:\n%s", keys, wantKeys, serialized)
+		t.Fatalf("<vmid>.conf keys not sorted or unexpected:\n got: %v\nwant: %v\nraw:\n%s", keys, wantKeys, serialized)
 	}
 	if !strings.Contains(serialized, "ide2: none,media=cdrom\n") {
-		t.Errorf("atteso 'ide2: none,media=cdrom', ottenuto:\n%s", serialized)
+		t.Errorf("expected 'ide2: none,media=cdrom', got:\n%s", serialized)
 	}
 	if !strings.Contains(serialized, "memory: 4096\n") {
-		t.Errorf("atteso 'memory: 4096', ottenuto:\n%s", serialized)
+		t.Errorf("expected 'memory: 4096', got:\n%s", serialized)
 	}
 	if !strings.Contains(serialized, "scsi0: vms/30/disk.qcow2,size=32G\n") {
-		t.Errorf("atteso 'scsi0: vms/30/disk.qcow2,size=32G', ottenuto:\n%s", serialized)
+		t.Errorf("expected 'scsi0: vms/30/disk.qcow2,size=32G', got:\n%s", serialized)
 	}
 
-	// Con porte personalizzate e ISO collegata -> ssh_port, spice_port e ide2 con <iso>,media=cdrom
+	// With custom ports and attached ISO -> ssh_port, spice_port, and ide2 with <iso>,media=cdrom
 	cfgCustom := cfg
 	cfgCustom.ISO = "iso/egg-loong64.iso"
 	cfgCustom.SSHPort = 2299
 	cfgCustom.SpicePort = 5999
 	withCustom, err := FormatPVEConf(cfgCustom)
 	if err != nil {
-		t.Fatalf("FormatPVEConf custom fallito: %v", err)
+		t.Fatalf("FormatPVEConf custom failed: %v", err)
 	}
 	if !strings.Contains(withCustom, "ide2: iso/egg-loong64.iso,media=cdrom\n") ||
 		!strings.Contains(withCustom, "spice_port: 5999\n") ||
 		!strings.Contains(withCustom, "ssh_port: 2299\n") {
-		t.Fatalf("serializzazione porte/ISO custom inattesa:\n%s", withCustom)
+		t.Fatalf("unexpected custom port/ISO serialization:\n%s", withCustom)
 	}
 
-	// Parsing con commenti #, righe vuote, storage prefix Proxmox local: e sezione [PENDING]
+	// Parsing with # comments, empty lines, Proxmox local: storage prefix, and [PENDING] section
 	rawPVE := `
-# Configurazione VM RISC-V in stile Proxmox VE
+# Proxmox VE-style RISC-V VM configuration
 arch: riscv64
 bios: ovmf
 boot: order=scsi0;ide2
@@ -398,7 +398,7 @@ memory: 8192
 `
 	parsed, err := ParsePVEConf(42, []byte(rawPVE))
 	if err != nil {
-		t.Fatalf("ParsePVEConf fallito: %v", err)
+		t.Fatalf("ParsePVEConf failed: %v", err)
 	}
 	if parsed.Arch != "riscv64" ||
 		parsed.Profile != "trixie-rv" ||
@@ -413,6 +413,6 @@ memory: 8192
 		parsed.DisplayDevice != "virtio-gpu-pci" ||
 		parsed.SSHPort != 2288 ||
 		parsed.SpicePort != 5988 {
-		t.Fatalf("ParsePVEConf campi inattesi: %+v", parsed)
+		t.Fatalf("unexpected ParsePVEConf fields: %+v", parsed)
 	}
 }

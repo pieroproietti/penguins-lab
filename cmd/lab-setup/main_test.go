@@ -32,14 +32,14 @@ func TestVersionAndHelpDoNotRequireRoot(t *testing.T) {
 		var out, errOut bytes.Buffer
 		code := dispatch([]string{arg}, env, &out, &errOut)
 		if code != 0 {
-			t.Fatalf("arg %q: atteso codice 0, ottenuto %d (stderr: %s)", arg, code, errOut.String())
+			t.Fatalf("arg %q: expected exit code 0, got %d (stderr: %s)", arg, code, errOut.String())
 		}
 	}
 	for _, sh := range []string{"bash", "zsh", "fish"} {
 		var out, errOut bytes.Buffer
 		code := dispatch([]string{"completion", sh}, env, &out, &errOut)
 		if code != 0 || out.Len() == 0 {
-			t.Fatalf("completion %s su lab-setup: code=%d len=%d stderr=%s", sh, code, out.Len(), errOut.String())
+			t.Fatalf("completion %s on lab-setup: code=%d len=%d stderr=%s", sh, code, out.Len(), errOut.String())
 		}
 	}
 
@@ -47,7 +47,7 @@ func TestVersionAndHelpDoNotRequireRoot(t *testing.T) {
 	dispatch([]string{"--version"}, env, &out, &errOut)
 	expectedArch := runtime.GOOS + "/" + runtime.GOARCH
 	if !strings.Contains(out.String(), expectedArch) || !strings.Contains(out.String(), "complete") {
-		t.Fatalf("output version inatteso: %q", out.String())
+		t.Fatalf("unexpected version output: %q", out.String())
 	}
 }
 
@@ -67,10 +67,10 @@ func TestRequiresRootForInstallAndUninstall(t *testing.T) {
 		var out, errOut bytes.Buffer
 		code := dispatch(args, env, &out, &errOut)
 		if code != 1 {
-			t.Fatalf("args %v: atteso codice 1 da utente non-root, ottenuto %d", args, code)
+			t.Fatalf("args %v: expected exit code 1 for non-root user, got %d", args, code)
 		}
 		if !strings.Contains(errOut.String(), "sudo ./lab-setup-amd64") {
-			t.Fatalf("args %v: atteso suggerimento sudo ./lab-setup-amd64, ottenuto %q", args, errOut.String())
+			t.Fatalf("args %v: expected sudo ./lab-setup-amd64 suggestion, got %q", args, errOut.String())
 		}
 	}
 }
@@ -89,10 +89,10 @@ func TestMissingPayloadFailsCleanlyOnStub(t *testing.T) {
 	var out, errOut bytes.Buffer
 	code := dispatch(nil, env, &out, &errOut)
 	if code != 1 {
-		t.Fatalf("atteso codice 1 su payload incompleto, ottenuto %d", code)
+		t.Fatalf("expected exit code 1 on incomplete payload, got %d", code)
 	}
-	if !strings.Contains(errOut.String(), "payload incompleto") {
-		t.Fatalf("atteso messaggio payload incompleto, ottenuto %q", errOut.String())
+	if !strings.Contains(errOut.String(), "incomplete payload") {
+		t.Fatalf("expected incomplete payload message, got %q", errOut.String())
 	}
 }
 
@@ -143,20 +143,20 @@ func TestFullInstallUninstallAndPurgeSubcommandAndFlags(t *testing.T) {
 		hostGoarch:     "amd64",
 	}
 
-	// 1. Installazione FHS completa
+	// 1. Full FHS installation
 	var out, errOut bytes.Buffer
 	if code := dispatch([]string{"--no-prerequisites"}, env, &out, &errOut); code != 0 {
-		t.Fatalf("install fallito con codice %d: %s", code, errOut.String())
+		t.Fatalf("install failed with exit code %d: %s", code, errOut.String())
 	}
 
 	if _, err := os.Stat(filepath.Join(localBin, "lab")); err != nil {
-		t.Fatalf("binario lab non installato: %v", err)
+		t.Fatalf("lab binary not installed: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(tmpRoot, "usr/lib/penguins-lab/archs/riscv64/arch.yaml")); err != nil {
-		t.Fatalf("archs/riscv64/arch.yaml non installato: %v", err)
+		t.Fatalf("archs/riscv64/arch.yaml not installed: %v", err)
 	}
 
-	// Popola una VM fittizia in /var/lib/penguins-lab/vms
+	// Populate a dummy VM in /var/lib/penguins-lab/vms
 	vmDisk := filepath.Join(tmpRoot, "var/lib/penguins-lab/vms/amd64/dev/disk.qcow2")
 	if err := os.MkdirAll(filepath.Dir(vmDisk), 0o755); err != nil {
 		t.Fatal(err)
@@ -165,41 +165,41 @@ func TestFullInstallUninstallAndPurgeSubcommandAndFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. Sottocomando `lab-setup-amd64 uninstall` conserva /var/lib/penguins-lab e /var/lib/vz/template/iso
+	// 2. Subcommand `lab-setup-amd64 uninstall` preserves /var/lib/penguins-lab and /var/lib/vz/template/iso
 	out.Reset()
 	errOut.Reset()
 	if code := dispatch([]string{"uninstall"}, env, &out, &errOut); code != 0 {
-		t.Fatalf("uninstall fallito con codice %d: %s", code, errOut.String())
+		t.Fatalf("uninstall failed with exit code %d: %s", code, errOut.String())
 	}
 	if _, err := os.Stat(filepath.Join(localBin, "lab")); !os.IsNotExist(err) {
-		t.Fatalf("binario lab doveva essere rimosso")
+		t.Fatalf("lab binary should have been removed")
 	}
 	if _, err := os.Stat(vmDisk); err != nil {
-		t.Fatalf("uninstall senza --purge deve conservare %s: %v", vmDisk, err)
+		t.Fatalf("uninstall without --purge must preserve %s: %v", vmDisk, err)
 	}
 
-	// 3. `lab-setup-amd64 uninstall --purge` senza --yes chiede conferma: 'n' annulla
+	// 3. `lab-setup-amd64 uninstall --purge` without --yes prompts for confirmation: 'n' aborts
 	env.stdin = strings.NewReader("n\n")
 	out.Reset()
 	errOut.Reset()
 	if code := dispatch([]string{"uninstall", "--purge"}, env, &out, &errOut); code != 1 {
-		t.Fatalf("atteso codice 1 su --purge rifiutato, ottenuto %d", code)
+		t.Fatalf("expected exit code 1 on declined --purge, got %d", code)
 	}
 	if _, err := os.Stat(vmDisk); err != nil {
-		t.Fatalf("--purge rifiutato non deve cancellare %s", vmDisk)
+		t.Fatalf("declined --purge must not delete %s", vmDisk)
 	}
 
-	// 4. `lab-setup-amd64 uninstall --purge` con risposta 'y' rimuove /var/lib/penguins-lab ma MAI /var/lib/vz/template/iso
+	// 4. `lab-setup-amd64 uninstall --purge` with 'y' removes /var/lib/penguins-lab but NEVER /var/lib/vz/template/iso
 	env.stdin = strings.NewReader("y\n")
 	out.Reset()
 	errOut.Reset()
 	if code := dispatch([]string{"uninstall", "--purge"}, env, &out, &errOut); code != 0 {
-		t.Fatalf("uninstall --purge confermato fallito (%d): %s", code, errOut.String())
+		t.Fatalf("confirmed uninstall --purge failed (%d): %s", code, errOut.String())
 	}
 	if _, err := os.Stat(filepath.Join(tmpRoot, "var/lib/penguins-lab")); !os.IsNotExist(err) {
-		t.Fatalf("/var/lib/penguins-lab doveva essere rimosso")
+		t.Fatalf("/var/lib/penguins-lab should have been removed")
 	}
 	if _, err := os.Stat(sharedISO); err != nil {
-		t.Fatalf("/var/lib/vz/template/iso non deve mai essere toccata: %v", err)
+		t.Fatalf("/var/lib/vz/template/iso must never be touched: %v", err)
 	}
 }

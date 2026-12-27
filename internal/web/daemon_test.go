@@ -36,7 +36,7 @@ func freeLocalAddr(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatalf("allocazione porta libera: %v", err)
+		t.Fatalf("allocate free port: %v", err)
 	}
 	addr := ln.Addr().String()
 	_ = ln.Close()
@@ -47,23 +47,23 @@ func TestWebDaemonStartIdempotentAndStopLifecycle(t *testing.T) {
 	_, paths := setupWebTestServer(t)
 	var out bytes.Buffer
 
-	// 1. Stop quando non attivo -> nessun errore
+	// 1. Stop when not running -> no error
 	if err := StopDaemon(paths, time.Second, &out); err != nil {
-		t.Fatalf("StopDaemon iniziale fallito: %v", err)
+		t.Fatalf("initial StopDaemon failed: %v", err)
 	}
 
-	// 2. Stop su PID file stantio -> ripulisce run/web.pid senza errore
+	// 2. Stop on stale PID file -> cleans up run/web.pid without error
 	_ = os.MkdirAll(paths.RunDir, 0o755)
 	_ = os.WriteFile(PIDFilePath(paths), []byte("99999999\n"), 0o644)
 	out.Reset()
 	if err := StopDaemon(paths, time.Second, &out); err != nil {
-		t.Fatalf("StopDaemon su PID stantio fallito: %v", err)
+		t.Fatalf("StopDaemon on stale PID failed: %v", err)
 	}
 	if _, err := os.Stat(PIDFilePath(paths)); !os.IsNotExist(err) {
-		t.Fatalf("attesa rimozione run/web.pid stantio, err=%v", err)
+		t.Fatalf("expected removal of stale run/web.pid, err=%v", err)
 	}
 
-	// 3. StartDaemon reale tramite helper process
+	// 3. Real StartDaemon via helper process
 	addr := freeLocalAddr(t)
 	exe, err := os.Executable()
 	if err != nil {
@@ -79,7 +79,7 @@ func TestWebDaemonStartIdempotentAndStopLifecycle(t *testing.T) {
 
 	out.Reset()
 	if err := StartDaemon(paths, opts, &out); err != nil {
-		t.Fatalf("StartDaemon fallito: %v", err)
+		t.Fatalf("StartDaemon failed: %v", err)
 	}
 	t.Cleanup(func() {
 		var cleanBuf bytes.Buffer
@@ -87,55 +87,55 @@ func TestWebDaemonStartIdempotentAndStopLifecycle(t *testing.T) {
 	})
 
 	if !strings.Contains(out.String(), "http://"+addr) {
-		t.Errorf("messaggio avvio inatteso: %s", out.String())
+		t.Errorf("unexpected startup message: %s", out.String())
 	}
 
 	pid1, activeAddr, running := GetDaemonStatus(paths)
 	if !running || pid1 <= 0 || activeAddr != addr {
-		t.Fatalf("GetDaemonStatus = (pid=%d, addr=%q, running=%v), atteso attivo su %s", pid1, activeAddr, running, addr)
+		t.Fatalf("GetDaemonStatus = (pid=%d, addr=%q, running=%v), expected running on %s", pid1, activeAddr, running, addr)
 	}
 
-	// Verifica HTTP diretta (senza proxy d'ambiente)
+	// Direct HTTP verification (bypassing environment proxies)
 	client := &http.Client{
 		Timeout:   2 * time.Second,
 		Transport: &http.Transport{Proxy: nil},
 	}
 	resp, err := client.Get("http://" + addr + "/api/host")
 	if err != nil {
-		t.Fatalf("GET /api/host sul demone fallito: %v", err)
+		t.Fatalf("GET /api/host on daemon failed: %v", err)
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /api/host code=%d, atteso 200", resp.StatusCode)
+		t.Fatalf("GET /api/host code=%d, want 200", resp.StatusCode)
 	}
 
-	// Verifica che run/web.log sia stato creato e popolato
-	if logRaw, err := os.ReadFile(LogFilePath(paths)); err != nil || !strings.Contains(string(logRaw), "Penguins Lab Web UI attiva") {
-		t.Errorf("run/web.log inatteso: err=%v body=%q", err, string(logRaw))
+	// Verify run/web.log was created and populated
+	if logRaw, err := os.ReadFile(LogFilePath(paths)); err != nil || !strings.Contains(string(logRaw), "Penguins Lab Web UI listening") {
+		t.Errorf("unexpected run/web.log: err=%v body=%q", err, string(logRaw))
 	}
 
-	// 4. Secondo StartDaemon -> idempotente (exit 0, stesso PID)
+	// 4. Second StartDaemon -> idempotent (exit 0, same PID)
 	out.Reset()
 	if err := StartDaemon(paths, opts, &out); err != nil {
-		t.Fatalf("secondo StartDaemon fallito: %v", err)
+		t.Fatalf("second StartDaemon failed: %v", err)
 	}
-	if !strings.Contains(out.String(), "già attiva") {
-		t.Errorf("atteso messaggio 'già attiva', ottenuto: %s", out.String())
+	if !strings.Contains(out.String(), "already running") {
+		t.Errorf("expected 'already running' message, got: %s", out.String())
 	}
 	pid2, _, running2 := GetDaemonStatus(paths)
 	if !running2 || pid2 != pid1 {
-		t.Fatalf("PID cambiato dopo secondo StartDaemon: prima=%d dopo=%d running=%v", pid1, pid2, running2)
+		t.Fatalf("PID changed after second StartDaemon: before=%d after=%d running=%v", pid1, pid2, running2)
 	}
 
-	// 5. StopDaemon -> invia SIGTERM, attende chiusura e rimuove run/web.pid
+	// 5. StopDaemon -> sends SIGTERM, waits for shutdown, and removes run/web.pid
 	out.Reset()
 	if err := StopDaemon(paths, 3*time.Second, &out); err != nil {
-		t.Fatalf("StopDaemon sul demone attivo fallito: %v", err)
+		t.Fatalf("StopDaemon on active daemon failed: %v", err)
 	}
 	if _, _, stillRunning := GetDaemonStatus(paths); stillRunning {
-		t.Fatalf("il demone risulta ancora attivo dopo StopDaemon")
+		t.Fatalf("daemon is still running after StopDaemon")
 	}
 	if _, err := os.Stat(PIDFilePath(paths)); !os.IsNotExist(err) {
-		t.Fatalf("run/web.pid doveva essere rimosso dopo StopDaemon")
+		t.Fatalf("run/web.pid should have been removed after StopDaemon")
 	}
 }

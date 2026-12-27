@@ -18,14 +18,14 @@ func TestCLIListAndDestroyFlow(t *testing.T) {
 	for _, arch := range []string{"amd64", "arm64", "loong64", "riscv64"} {
 		data, err := os.ReadFile(filepath.Join(realArchs, arch, "arch.yaml"))
 		if err != nil {
-			t.Fatalf("lettura arch.yaml: %v", err)
+			t.Fatalf("read arch.yaml: %v", err)
 		}
 		dst := filepath.Join(paths.ArchsDir, arch)
 		_ = os.MkdirAll(dst, 0o755)
 		_ = os.WriteFile(filepath.Join(dst, "arch.yaml"), data, 0o644)
 	}
 
-	// Crea mock qemu-img nel runtime isolato <runtime>/usr/bin/qemu-img così 'lab create' funziona in isolamento
+	// Create mock qemu-img in the isolated runtime <runtime>/usr/bin/qemu-img so 'lab create' works in isolation
 	rtBin := filepath.Join(paths.RuntimeDir, "usr", "bin")
 	_ = os.MkdirAll(rtBin, 0o755)
 	mockQemuImg := "#!/bin/sh\n# args: create -f qcow2 <path> <size>\n: > \"$4\"\n"
@@ -54,17 +54,17 @@ func TestCLIListAndDestroyFlow(t *testing.T) {
 	table := out.String()
 	for _, want := range []string{"VMID", "ARCH", "PROFILE", "STATUS", "ACCEL", "SSH", "SPICE", "10", "amd64", "eggs", "35", "loong64", "test"} {
 		if !strings.Contains(table, want) {
-			t.Errorf("tabella 'lab list' priva di %q:\n%s", want, table)
+			t.Errorf("'lab list' table missing %q:\n%s", want, table)
 		}
 	}
 
-	// Verifica conferma interattiva rifiutata su destroy senza --yes
+	// Verify declined interactive confirmation on destroy without --yes
 	app.In = strings.NewReader("n\n")
 	if err := app.Run([]string{"destroy", "10"}); err == nil {
-		t.Fatalf("destroy senza conferma doveva annullare l'operazione")
+		t.Fatalf("destroy without confirmation should have canceled the operation")
 	}
 
-	// Destroy con --yes sia per <vmid> sia per <arch> <profilo>
+	// Destroy with --yes both by <vmid> and by <arch> <profile>
 	if err := app.Run([]string{"destroy", "10", "--yes"}); err != nil {
 		t.Fatalf("destroy 10 --yes: %v", err)
 	}
@@ -72,24 +72,24 @@ func TestCLIListAndDestroyFlow(t *testing.T) {
 		t.Fatalf("destroy loongarch64 test -y: %v", err)
 	}
 
-	// 'lab stop' senza argomenti gestisce il demone Web (anche con PID stantio) senza errori
+	// 'lab stop' without arguments handles the Web daemon (even with a stale PID) without errors
 	_ = os.MkdirAll(paths.RunDir, 0o755)
 	staleWebPID := filepath.Join(paths.RunDir, "web.pid")
 	_ = os.WriteFile(staleWebPID, []byte("99999998\n"), 0o644)
 	out.Reset()
 	if err := app.Run([]string{"stop"}); err != nil {
-		t.Fatalf("cli stop (demone web stantio): %v", err)
+		t.Fatalf("cli stop (stale web daemon): %v", err)
 	}
 	if _, err := os.Stat(staleWebPID); !os.IsNotExist(err) {
-		t.Fatalf("attesa pulizia %s da 'lab stop'", staleWebPID)
+		t.Fatalf("expected cleanup of %s by 'lab stop'", staleWebPID)
 	}
 
-	// Validazione conflitto flag tra modalità demone Web e modalità VM
+	// Validate flag conflicts between Web daemon mode and VM mode
 	if err := app.Run([]string{"start", "--iso", "test.iso"}); err == nil {
-		t.Fatalf("atteso errore per 'lab start --iso ...' senza target VM")
+		t.Fatalf("expected error for 'lab start --iso ...' without VM target")
 	}
 	if err := app.Run([]string{"start", "10", "--addr", "127.0.0.1:7006"}); err == nil {
-		t.Fatalf("atteso errore per 'lab start <vmid> --addr ...'")
+		t.Fatalf("expected error for 'lab start <vmid> --addr ...'")
 	}
 }
 
@@ -99,7 +99,7 @@ func TestCLIGlobalHomeFlag(t *testing.T) {
 	for _, arch := range []string{"amd64", "arm64", "loong64", "riscv64"} {
 		data, err := os.ReadFile(filepath.Join(realArchs, arch, "arch.yaml"))
 		if err != nil {
-			t.Fatalf("lettura arch.yaml: %v", err)
+			t.Fatalf("read arch.yaml: %v", err)
 		}
 		dst := filepath.Join(customHome, "archs", arch)
 		_ = os.MkdirAll(dst, 0o755)
@@ -118,25 +118,25 @@ func TestCLIGlobalHomeFlag(t *testing.T) {
 	}
 
 	if err := app.Run([]string{"--home", customHome, "create", "amd64", "fhs"}); err != nil {
-		t.Fatalf("create con --home fallito: %v", err)
+		t.Fatalf("create with --home failed: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(customHome, "qemu-server", "10.conf")); err != nil {
-		t.Fatalf("qemu-server/10.conf non creato in --home: %v", err)
+		t.Fatalf("qemu-server/10.conf not created in --home: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(customHome, "vms", "10", "disk.qcow2")); err != nil {
-		t.Fatalf("vms/10/disk.qcow2 non creato in --home: %v", err)
+		t.Fatalf("vms/10/disk.qcow2 not created in --home: %v", err)
 	}
 
 	out.Reset()
 	if err := app.Run([]string{"list", "--home=" + customHome}); err != nil {
-		t.Fatalf("list con --home= fallito: %v", err)
+		t.Fatalf("list with --home= failed: %v", err)
 	}
 	if !strings.Contains(out.String(), "fhs") {
-		t.Fatalf("VM creata non trovata in 'lab list --home=...':\n%s", out.String())
+		t.Fatalf("created VM not found in 'lab list --home=...':\n%s", out.String())
 	}
 
 	if err := app.Run([]string{"--home"}); err == nil {
-		t.Fatalf("atteso errore per --home senza valore")
+		t.Fatalf("expected error for --home without value")
 	}
 }
 
@@ -167,71 +167,71 @@ func TestCLIUninstallAndPurgeConfirmation(t *testing.T) {
 		Err:     &errBuf,
 	}
 
-	// Su root=/ senza privilegi root deve rifiutare e suggerire 'sudo lab uninstall'
+	// On root=/ without root privileges it must fail and suggest 'sudo lab uninstall'
 	if err := app.Run([]string{"uninstall"}); err == nil || !strings.Contains(err.Error(), "sudo lab uninstall") {
-		t.Fatalf("atteso errore permessi root con suggerimento sudo, ottenuto: %v", err)
+		t.Fatalf("expected root permission error with sudo suggestion, got: %v", err)
 	}
 
-	// Uninstall senza --purge su --root <tmpRoot>: rimuove lab e /usr/lib/penguins-lab, conserva VM e ISO
+	// Uninstall without --purge on --root <tmpRoot>: removes lab and /usr/lib/penguins-lab, keeps VMs and ISOs
 	app.Geteuid = func() int { return 0 }
 	if err := app.Run([]string{"uninstall", "--root", tmpRoot}); err != nil {
-		t.Fatalf("lab uninstall fallito: %v", err)
+		t.Fatalf("lab uninstall failed: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(binDir, "lab")); !os.IsNotExist(err) {
-		t.Fatalf("attesa rimozione binario lab")
+		t.Fatalf("expected lab binary removal")
 	}
 	if _, err := os.Stat(filepath.Join(tmpRoot, "usr/lib/penguins-lab")); !os.IsNotExist(err) {
-		t.Fatalf("attesa rimozione /usr/lib/penguins-lab")
+		t.Fatalf("expected /usr/lib/penguins-lab removal")
 	}
 	if _, err := os.Stat(vmDisk); err != nil {
-		t.Fatalf("lab uninstall senza --purge deve conservare %s: %v", vmDisk, err)
+		t.Fatalf("lab uninstall without --purge must preserve %s: %v", vmDisk, err)
 	}
 
-	// lab uninstall --purge senza --yes chiede conferma: 'n' annulla
+	// lab uninstall --purge without --yes prompts for confirmation: 'n' aborts
 	app.In = strings.NewReader("n\n")
 	if err := app.Run([]string{"uninstall", "--purge", "--root", tmpRoot}); err == nil {
-		t.Fatalf("atteso annullamento su --purge senza conferma")
+		t.Fatalf("expected abort on --purge without confirmation")
 	}
 	if _, err := os.Stat(vmDisk); err != nil {
-		t.Fatalf("VM non doveva essere eliminata dopo risposta 'n'")
+		t.Fatalf("VM should not have been deleted after 'n' response")
 	}
 
-	// lab uninstall --purge --yes rimuove /var/lib/penguins-lab ma conserva /var/lib/vz/template/iso
+	// lab uninstall --purge --yes removes /var/lib/penguins-lab while preserving /var/lib/vz/template/iso
 	app.In = strings.NewReader("")
 	if err := app.Run([]string{"uninstall", "--purge", "--yes", "--root", tmpRoot}); err != nil {
-		t.Fatalf("lab uninstall --purge --yes fallito: %v", err)
+		t.Fatalf("lab uninstall --purge --yes failed: %v", err)
 	}
 	if _, err := os.Stat(stateDir); !os.IsNotExist(err) {
-		t.Fatalf("attesa rimozione %s con --purge --yes", stateDir)
+		t.Fatalf("expected %s removal with --purge --yes", stateDir)
 	}
 	if _, err := os.Stat(sharedISO); err != nil {
-		t.Fatalf("/var/lib/vz/template/iso non deve mai essere toccata: %v", err)
+		t.Fatalf("/var/lib/vz/template/iso must never be touched: %v", err)
 	}
 
-	// Verifica sottocomando 'lab completion' (bash/zsh/fish e --install --root)
+	// Verify subcommand 'lab completion' (bash/zsh/fish and --install --root)
 	for _, sh := range []string{"bash", "zsh", "fish"} {
 		out.Reset()
 		if err := app.Run([]string{"completion", sh}); err != nil {
-			t.Fatalf("lab completion %s fallito: %v", sh, err)
+			t.Fatalf("lab completion %s failed: %v", sh, err)
 		}
 		if !strings.Contains(out.String(), "lab") {
-			t.Errorf("output completion %s inatteso", sh)
+			t.Errorf("unexpected completion %s output", sh)
 		}
 	}
 	compRoot := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(compRoot, "usr/share/fish"), 0o755)
 	out.Reset()
 	if err := app.Run([]string{"completion", "--install", "--root", compRoot}); err != nil {
-		t.Fatalf("lab completion --install --root fallito: %v", err)
+		t.Fatalf("lab completion --install --root failed: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(compRoot, "usr/share/bash-completion/completions/lab")); err != nil {
-		t.Fatalf("completion bash non installata: %v", err)
+		t.Fatalf("bash completion not installed: %v", err)
 	}
 	if err := app.Run([]string{"uninstall", "--root", compRoot}); err != nil {
-		t.Fatalf("lab uninstall pulizia completion fallito: %v", err)
+		t.Fatalf("lab uninstall completion cleanup failed: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(compRoot, "usr/share/bash-completion/completions/lab")); !os.IsNotExist(err) {
-		t.Fatalf("completion bash doveva essere rimossa da lab uninstall")
+		t.Fatalf("bash completion should have been removed by lab uninstall")
 	}
 }
 
@@ -258,29 +258,29 @@ func TestCLIRequireRootAndAnnotatedHelp(t *testing.T) {
 		Err:         &errBuf,
 	}
 
-	// 1. Comandi privilegiati devono fallire subito con requireRoot e suggerire 'sudo lab <cmd>'
+	// 1. Privileged commands must fail immediately with requireRoot and suggest 'sudo lab <cmd>'
 	privilegedCases := []struct {
 		args []string
 		want string
 	}{
-		{[]string{"setup", "riscv64"}, "'setup' richiede privilegi di root. Esegui: sudo lab setup riscv64"},
-		{[]string{"uninstall"}, "'uninstall' richiede privilegi di root. Esegui: sudo lab uninstall"},
-		{[]string{"create", "amd64", "test"}, "'create' richiede privilegi di root. Esegui: sudo lab create amd64 test"},
-		{[]string{"start", "10"}, "'start' richiede privilegi di root. Esegui: sudo lab start 10"},
-		{[]string{"start"}, "'start' richiede privilegi di root. Esegui: sudo lab start"},
-		{[]string{"stop", "10"}, "'stop' richiede privilegi di root. Esegui: sudo lab stop 10"},
-		{[]string{"stop"}, "'stop' richiede privilegi di root. Esegui: sudo lab stop"},
-		{[]string{"reboot", "10"}, "'reboot' richiede privilegi di root. Esegui: sudo lab reboot 10"},
-		{[]string{"destroy", "10"}, "'destroy' richiede privilegi di root. Esegui: sudo lab destroy 10"},
+		{[]string{"setup", "riscv64"}, "'setup' requires root privileges. Run: sudo lab setup riscv64"},
+		{[]string{"uninstall"}, "'uninstall' requires root privileges. Run: sudo lab uninstall"},
+		{[]string{"create", "amd64", "test"}, "'create' requires root privileges. Run: sudo lab create amd64 test"},
+		{[]string{"start", "10"}, "'start' requires root privileges. Run: sudo lab start 10"},
+		{[]string{"start"}, "'start' requires root privileges. Run: sudo lab start"},
+		{[]string{"stop", "10"}, "'stop' requires root privileges. Run: sudo lab stop 10"},
+		{[]string{"stop"}, "'stop' requires root privileges. Run: sudo lab stop"},
+		{[]string{"reboot", "10"}, "'reboot' requires root privileges. Run: sudo lab reboot 10"},
+		{[]string{"destroy", "10"}, "'destroy' requires root privileges. Run: sudo lab destroy 10"},
 	}
 	for _, tc := range privilegedCases {
 		err := app.Run(tc.args)
 		if err == nil || err.Error() != tc.want {
-			t.Errorf("Run(%v) da utente non-root = %v, atteso %q", tc.args, err, tc.want)
+			t.Errorf("Run(%v) as non-root = %v, want %q", tc.args, err, tc.want)
 		}
 	}
 
-	// 2. Comandi di sola lettura / help / completion devono restare liberi senza sudo
+	// 2. Read-only / help / completion commands must remain usable without sudo
 	unprivilegedCases := [][]string{
 		{"--help"},
 		{"help"},
@@ -297,27 +297,27 @@ func TestCLIRequireRootAndAnnotatedHelp(t *testing.T) {
 	for _, args := range unprivilegedCases {
 		out.Reset()
 		if err := app.Run(args); err != nil {
-			t.Errorf("Run(%v) senza sudo doveva riuscire, ottenuto errore: %v", args, err)
+			t.Errorf("Run(%v) without sudo should have succeeded, got error: %v", args, err)
 		}
 	}
 
-	// 3. Verifica raggruppamento, annotazioni [sudo] e percorsi FHS in 'lab --help'
+	// 3. Verify grouping, [sudo] annotations, and FHS paths in 'lab --help'
 	out.Reset()
 	if err := app.Run([]string{"--help"}); err != nil {
-		t.Fatalf("lab --help fallito: %v", err)
+		t.Fatalf("lab --help failed: %v", err)
 	}
 	helpText := out.String()
 	for _, want := range []string{
-		"Gestione VM",
-		"Demone Web",
-		"Sistema:",
+		"VM Management",
+		"Web Daemon",
+		"System:",
 		"[sudo]",
 		"/usr/lib/penguins-lab/",
 		"/var/lib/penguins-lab/",
 		"/var/lib/vz/template/iso/",
 	} {
 		if !strings.Contains(helpText, want) {
-			t.Errorf("output 'lab --help' privo di %q:\n%s", want, helpText)
+			t.Errorf("'lab --help' output missing %q:\n%s", want, helpText)
 		}
 	}
 }

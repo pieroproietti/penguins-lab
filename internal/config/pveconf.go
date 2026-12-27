@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-// VMConfPath restituisce il percorso canonico `<data_dir>/qemu-server/<vmid>.conf`
-// (preferendo il file senza zero iniziale es. `1.conf` se già esistente su disco).
+// VMConfPath returns the canonical `<data_dir>/qemu-server/<vmid>.conf` path
+// (preferring the unpadded file such as `1.conf` if it already exists on disk).
 func VMConfPath(paths Paths, vmid int) string {
 	baseDir := paths.QemuServerDir
 	if baseDir == "" && paths.LabDir != "" {
@@ -26,8 +26,8 @@ func VMConfPath(paths Paths, vmid int) string {
 	return plain
 }
 
-// VMStorageDir restituisce la directory `<data_dir>/vms/<vmid>` per dischi `.qcow2` e `nvram.fd`
-// (riconoscendo anche la variante `%02d` se già presente su disco per VMID 1–9).
+// VMStorageDir returns the `<data_dir>/vms/<vmid>` directory for `.qcow2` disks and `nvram.fd`
+// (also recognizing the `%02d` padded directory if already present on disk for VMIDs 1–9).
 func VMStorageDir(paths Paths, vmid int) string {
 	plain := filepath.Join(paths.VMsDir, strconv.Itoa(vmid))
 	if isExistingDir(plain) {
@@ -40,11 +40,11 @@ func VMStorageDir(paths Paths, vmid int) string {
 	return plain
 }
 
-// ParseMemoryMB converte un valore RAM stile Proxmox/QEMU ("4096", "4G", "512M", "4096M") in MiB interi.
+// ParseMemoryMB converts a Proxmox/QEMU-style RAM value ("4096", "4G", "512M", "4096M") to integer MiB.
 func ParseMemoryMB(raw string) (int, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return 0, fmt.Errorf("valore memoria vuoto")
+		return 0, fmt.Errorf("empty memory value")
 	}
 	upper := strings.ToUpper(s)
 	for _, suffix := range []struct {
@@ -65,7 +65,7 @@ func ParseMemoryMB(raw string) (int, error) {
 			numPart := strings.TrimSpace(upper[:len(upper)-len(suffix.tok)])
 			n, err := strconv.Atoi(numPart)
 			if err != nil || n <= 0 {
-				return 0, fmt.Errorf("valore memoria %q non valido", raw)
+				return 0, fmt.Errorf("invalid memory value %q", raw)
 			}
 			return n * suffix.mul, nil
 		}
@@ -74,7 +74,7 @@ func ParseMemoryMB(raw string) (int, error) {
 		numPart := strings.TrimRight(upper, "KIB")
 		n, err := strconv.Atoi(strings.TrimSpace(numPart))
 		if err != nil || n <= 0 {
-			return 0, fmt.Errorf("valore memoria %q non valido", raw)
+			return 0, fmt.Errorf("invalid memory value %q", raw)
 		}
 		mb := n / 1024
 		if mb <= 0 {
@@ -84,12 +84,12 @@ func ParseMemoryMB(raw string) (int, error) {
 	}
 	n, err := strconv.Atoi(s)
 	if err != nil || n <= 0 {
-		return 0, fmt.Errorf("valore memoria %q non valido", raw)
+		return 0, fmt.Errorf("invalid memory value %q", raw)
 	}
 	return n, nil
 }
 
-// FormatMemoryHuman formatta una quantità di memoria in MiB come stringa compatta QEMU ("4G", "512M").
+// FormatMemoryHuman formats a memory size in MiB as a compact QEMU string ("4G", "512M").
 func FormatMemoryHuman(mb int) string {
 	if mb <= 0 {
 		return DefaultRAM
@@ -100,8 +100,8 @@ func FormatMemoryHuman(mb int) string {
 	return fmt.Sprintf("%dM", mb)
 }
 
-// FormatPVEConf serializza VMConfig nel formato Proxmox VE `<vmid>.conf` (`chiave: valore`),
-// ordinando le chiavi alfabeticamente per garantire diff puliti e deterministici.
+// FormatPVEConf serializes VMConfig into Proxmox VE `<vmid>.conf` (`key: value`) format,
+// sorting keys alphabetically for clean, deterministic diffs.
 func FormatPVEConf(cfg VMConfig) (string, error) {
 	if err := ValidateVMID(cfg.VMID); err != nil {
 		return "", err
@@ -112,7 +112,7 @@ func FormatPVEConf(cfg VMConfig) (string, error) {
 	}
 	arch := NormalizeArch(cfg.Arch)
 	if arch == "" {
-		return "", fmt.Errorf("architettura mancante per VM %d", cfg.VMID)
+		return "", fmt.Errorf("missing architecture for VM %d", cfg.VMID)
 	}
 
 	sockets := cfg.Sockets
@@ -214,7 +214,7 @@ func FormatPVEConf(cfg VMConfig) (string, error) {
 	kv["sockets"] = strconv.Itoa(sockets)
 	kv["vga"] = vga
 
-	// Campi opzionali per porte/parametri locali solo quando non derivati dai default del <vmid>.
+	// Optional local port/parameter fields only when differing from <vmid>-derived defaults.
 	if cfg.SSHPort > 0 && cfg.SSHPort != DefaultSSHPort(cfg.VMID) {
 		kv["ssh_port"] = strconv.Itoa(cfg.SSHPort)
 	} else {
@@ -267,8 +267,8 @@ func FormatPVEConf(cfg VMConfig) (string, error) {
 	return sb.String(), nil
 }
 
-// ParsePVEConf legge un file `<vmid>.conf` in formato Proxmox VE (`chiave: valore`),
-// ignorando righe vuote, commenti `#` ed eventuali sezioni snapshot/pending `[...]`.
+// ParsePVEConf parses a Proxmox VE-format `<vmid>.conf` file (`key: value`),
+// ignoring blank lines, `#` comments, and any `[...]` snapshot/pending sections.
 func ParsePVEConf(vmid int, data []byte) (VMConfig, error) {
 	if err := ValidateVMID(vmid); err != nil {
 		return VMConfig{}, err
@@ -291,12 +291,12 @@ func ParsePVEConf(vmid int, data []byte) (VMConfig, error) {
 		}
 		rawKey, rawVal, ok := strings.Cut(line, ":")
 		if !ok {
-			return VMConfig{}, fmt.Errorf("riga %d non valida in %d.conf (atteso 'chiave: valore'): %q", lineNo+1, vmid, trimmed)
+			return VMConfig{}, fmt.Errorf("invalid line %d in %d.conf (expected 'key: value'): %q", lineNo+1, vmid, trimmed)
 		}
 		key := strings.ToLower(strings.TrimSpace(rawKey))
 		val := strings.TrimSpace(rawVal)
 		if key == "" {
-			return VMConfig{}, fmt.Errorf("riga %d con chiave vuota in %d.conf", lineNo+1, vmid)
+			return VMConfig{}, fmt.Errorf("empty key on line %d in %d.conf", lineNo+1, vmid)
 		}
 
 		switch key {
@@ -307,19 +307,19 @@ func ParsePVEConf(vmid int, data []byte) (VMConfig, error) {
 		case "cores":
 			n, err := strconv.Atoi(val)
 			if err != nil || n <= 0 {
-				return VMConfig{}, fmt.Errorf("cores %q non valido in %d.conf", val, vmid)
+				return VMConfig{}, fmt.Errorf("invalid cores %q in %d.conf", val, vmid)
 			}
 			cfg.Cores = n
 		case "sockets":
 			n, err := strconv.Atoi(val)
 			if err != nil || n <= 0 {
-				return VMConfig{}, fmt.Errorf("sockets %q non valido in %d.conf", val, vmid)
+				return VMConfig{}, fmt.Errorf("invalid sockets %q in %d.conf", val, vmid)
 			}
 			cfg.Sockets = n
 		case "memory":
 			mb, err := ParseMemoryMB(val)
 			if err != nil {
-				return VMConfig{}, fmt.Errorf("memory %q non valido in %d.conf: %w", val, vmid, err)
+				return VMConfig{}, fmt.Errorf("invalid memory %q in %d.conf: %w", val, vmid, err)
 			}
 			cfg.MemoryMB = mb
 			cfg.RAM = FormatMemoryHuman(mb)
@@ -349,13 +349,13 @@ func ParsePVEConf(vmid int, data []byte) (VMConfig, error) {
 		case "ssh_port":
 			n, err := strconv.Atoi(val)
 			if err != nil || n <= 0 || n > 65535 {
-				return VMConfig{}, fmt.Errorf("ssh_port %q non valida in %d.conf", val, vmid)
+				return VMConfig{}, fmt.Errorf("invalid ssh_port %q in %d.conf", val, vmid)
 			}
 			cfg.SSHPort = n
 		case "spice_port":
 			n, err := strconv.Atoi(val)
 			if err != nil || n <= 0 || n > 65535 {
-				return VMConfig{}, fmt.Errorf("spice_port %q non valida in %d.conf", val, vmid)
+				return VMConfig{}, fmt.Errorf("invalid spice_port %q in %d.conf", val, vmid)
 			}
 			cfg.SpicePort = n
 		case "ssh_user":
@@ -377,13 +377,13 @@ func ParsePVEConf(vmid int, data []byte) (VMConfig, error) {
 		cfg.Arch = inferArchFromVMID(vmid)
 	}
 	if cfg.Arch == "" {
-		return VMConfig{}, fmt.Errorf("chiave 'arch' mancante in %d.conf", vmid)
+		return VMConfig{}, fmt.Errorf("missing 'arch' key in %d.conf", vmid)
 	}
 	if strings.TrimSpace(cfg.Profile) == "" {
 		cfg.Profile = fmt.Sprintf("vm-%s", FormatVMID(vmid))
 	}
 	if err := ValidateProfile(cfg.Profile); err != nil {
-		return VMConfig{}, fmt.Errorf("name %q non valido in %d.conf: %w", cfg.Profile, vmid, err)
+		return VMConfig{}, fmt.Errorf("invalid name %q in %d.conf: %w", cfg.Profile, vmid, err)
 	}
 
 	if cfg.Sockets <= 0 {
@@ -401,7 +401,7 @@ func ParsePVEConf(vmid int, data []byte) (VMConfig, error) {
 	return cfg, nil
 }
 
-// DefaultPVECPU restituisce il modello CPU predefinito per `<vmid>.conf` in base all'architettura.
+// DefaultPVECPU returns the default CPU model for `<vmid>.conf` based on the architecture.
 func DefaultPVECPU(arch string) string {
 	switch NormalizeArch(arch) {
 	case "amd64":

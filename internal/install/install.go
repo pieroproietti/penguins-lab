@@ -31,10 +31,10 @@ const (
 	DefaultProxmoxISODir  = config.DefaultProxmoxISODir
 )
 
-// ErrAborted indica che l'utente ha annullato la conferma interattiva (es. --purge senza --yes).
-var ErrAborted = errors.New("operazione annullata")
+// ErrAborted indicates that the user declined interactive confirmation (e.g. --purge without --yes).
+var ErrAborted = errors.New("operation canceled")
 
-// RealUser rappresenta l'utente reale non-root dietro una sessione elevata (es. SUDO_USER).
+// RealUser represents the actual non-root user behind an elevated session (e.g. SUDO_USER).
 type RealUser struct {
 	Username string
 	HomeDir  string
@@ -42,14 +42,14 @@ type RealUser struct {
 	GID      int
 }
 
-// PayloadSummary riassume il contenuto del payload embeddato in lab-setup-<arch>.
+// PayloadSummary summarizes the payload embedded inside lab-setup-<arch>.
 type PayloadSummary struct {
 	LabSize            int64
 	ArchFiles          int
 	HasEmbeddedRuntime bool
 }
 
-// InstallOptions configura l'installazione FHS eseguita da `lab-setup-<arch>`.
+// InstallOptions configures the FHS installation executed by `lab-setup-<arch>`.
 type InstallOptions struct {
 	PayloadFS       fs.FS
 	TargetPrefix    string
@@ -73,7 +73,7 @@ type InstallOptions struct {
 	RunInteractive func(in io.Reader, out, errOut io.Writer, bin string, args ...string) error
 }
 
-// UninstallOptions configura la disinstallazione FHS condivisa tra `lab uninstall` e `lab-setup-<arch> uninstall`.
+// UninstallOptions configures FHS uninstallation shared between `lab uninstall` and `lab-setup-<arch> uninstall`.
 type UninstallOptions struct {
 	TargetPrefix   string
 	PrefixExplicit bool
@@ -85,35 +85,35 @@ type UninstallOptions struct {
 	LookupUser     func(string) (*user.User, error)
 }
 
-// ResolvePrefixFlag valida --prefix e --usr-bin insieme, restituendo il percorso normalizzato
-// e un booleano che indica se il prefisso è stato scelto esplicitamente dall'utente.
+// ResolvePrefixFlag validates --prefix and --usr-bin together, returning the normalized path
+// and a boolean indicating whether the prefix was explicitly chosen by the user.
 func ResolvePrefixFlag(rawPrefix string, prefixExplicit bool, usrBin bool, fallbackPrefix string) (string, bool, error) {
 	targetPrefix := strings.TrimSpace(rawPrefix)
 	if usrBin {
 		if prefixExplicit && filepath.Clean(targetPrefix) != filepath.Clean(fallbackPrefix) {
-			return "", false, errors.New("impossibile usare --prefix e --usr-bin insieme con valori discordanti")
+			return "", false, errors.New("cannot use --prefix and --usr-bin together with conflicting values")
 		}
 		targetPrefix = fallbackPrefix
 		prefixExplicit = true
 	}
 	if targetPrefix == "" {
-		return "", false, errors.New("--prefix non può essere vuoto")
+		return "", false, errors.New("--prefix cannot be empty")
 	}
 	return filepath.Clean(targetPrefix), prefixExplicit, nil
 }
 
-// ValidatePayload verifica che il payload embeddato contenga `payload/lab` e `payload/archs/<arch>/arch.yaml`.
+// ValidatePayload checks that the embedded payload contains `payload/lab` and `payload/archs/<arch>/arch.yaml`.
 func ValidatePayload(payloadFS fs.FS) (PayloadSummary, error) {
 	if payloadFS == nil {
-		return PayloadSummary{}, errors.New("payload embeddato non inizializzato")
+		return PayloadSummary{}, errors.New("embedded payload not initialized")
 	}
 
 	labInfo, err := fs.Stat(payloadFS, "payload/"+BinaryName)
 	if err != nil {
-		return PayloadSummary{}, fmt.Errorf("payload incompleto: binario embeddato %q mancante (compila tramite 'make setup' o 'make setup-all')", BinaryName)
+		return PayloadSummary{}, fmt.Errorf("incomplete payload: missing embedded binary %q (build with 'make setup' or 'make setup-all')", BinaryName)
 	}
 	if labInfo.IsDir() || labInfo.Size() == 0 {
-		return PayloadSummary{}, fmt.Errorf("payload non valido: binario embeddato %q vuoto", BinaryName)
+		return PayloadSummary{}, fmt.Errorf("invalid payload: embedded binary %q is empty", BinaryName)
 	}
 
 	var archFiles int
@@ -127,7 +127,7 @@ func ValidatePayload(payloadFS fs.FS) (PayloadSummary, error) {
 		return nil
 	})
 	if archFiles == 0 {
-		return PayloadSummary{}, errors.New("payload incompleto: nessun profilo 'archs/<arch>/arch.yaml' embeddato (compila tramite 'make setup' o 'make setup-all')")
+		return PayloadSummary{}, errors.New("incomplete payload: no embedded 'archs/<arch>/arch.yaml' profiles (build with 'make setup' or 'make setup-all')")
 	}
 
 	var hasRuntime bool
@@ -148,7 +148,7 @@ func ValidatePayload(payloadFS fs.FS) (PayloadSummary, error) {
 	}, nil
 }
 
-// ResolveRealUser individua l'utente reale non-root quando il processo gira sotto sudo/doas/pkexec.
+// ResolveRealUser detects the real non-root user when running under sudo/doas/pkexec.
 func ResolveRealUser(
 	euid int,
 	getenv func(string) string,
@@ -212,9 +212,9 @@ func ResolveRealUser(
 	return RealUser{}, false
 }
 
-// Install installa il binario `lab`, gli asset statici in `/usr/lib/penguins-lab/`,
-// prepara `/var/lib/penguins-lab/{vms,run}` con permessi coerenti per `SUDO_USER`
-// e verifica `/var/lib/vz/template/iso/` (o crea il fallback `/var/lib/penguins-lab/iso`).
+// Install installs the `lab` binary and static assets into `/usr/lib/penguins-lab/`,
+// prepares `/var/lib/penguins-lab/{qemu-server,vms,run}` with proper ownership for `SUDO_USER`,
+// and verifies `/var/lib/vz/template/iso/` (or creates the fallback `/var/lib/penguins-lab/iso`).
 func Install(opts InstallOptions, out, errOut io.Writer) error {
 	summary, err := ValidatePayload(opts.PayloadFS)
 	if err != nil {
@@ -260,14 +260,14 @@ func Install(opts InstallOptions, out, errOut io.Writer) error {
 		return err
 	}
 	if usedFallback {
-		fmt.Fprintf(out, "==> Directory %s non scrivibile: fallback automatico su %s\n", opts.TargetPrefix, resolvedPrefix)
+		fmt.Fprintf(out, "==> Directory %s is not writable: falling back automatically to %s\n", opts.TargetPrefix, resolvedPrefix)
 	}
 
-	fmt.Fprintf(out, "==> Installazione penguins-lab %s (%s/%s) in %s...\n", appVer, goos, goarch, resolvedPrefix)
+	fmt.Fprintf(out, "==> Installing penguins-lab %s (%s/%s) into %s...\n", appVer, goos, goarch, resolvedPrefix)
 
 	destBin := filepath.Join(resolvedPrefix, BinaryName)
 	if err := installBinaryAtomic(opts.PayloadFS, "payload/"+BinaryName, destBin); err != nil {
-		return fmt.Errorf("installazione %s fallita: %w", destBin, err)
+		return fmt.Errorf("failed to install %s: %w", destBin, err)
 	}
 	fmt.Fprintf(out, "  [OK] %s (%.2f MiB)\n", destBin, float64(summary.LabSize)/(1024*1024))
 
@@ -280,7 +280,7 @@ func Install(opts InstallOptions, out, errOut io.Writer) error {
 		RootDir: rootDir,
 		Geteuid: geteuid,
 	}, out); err != nil {
-		return fmt.Errorf("installazione completion per %s fallita: %w", BinaryName, err)
+		return fmt.Errorf("failed to install completions for %s: %w", BinaryName, err)
 	}
 	if hasInstalledSetupBinary(resolvedPrefix, opts.FallbackPrefix, goarch) {
 		if _, err := completion.InstallSystemCompletions(completion.InstallOptions{
@@ -288,23 +288,23 @@ func Install(opts InstallOptions, out, errOut io.Writer) error {
 			RootDir: rootDir,
 			Geteuid: geteuid,
 		}, out); err != nil {
-			return fmt.Errorf("installazione completion per lab-setup fallita: %w", err)
+			return fmt.Errorf("failed to install completions for lab-setup: %w", err)
 		}
 	}
 
 	staticDir := rootJoined(rootDir, DefaultStaticDir)
 	archsDest := filepath.Join(staticDir, "archs")
 	if err := copyEmbeddedTree(opts.PayloadFS, "payload/archs", archsDest, false); err != nil {
-		return fmt.Errorf("installazione profili archs in %s: %w", archsDest, err)
+		return fmt.Errorf("failed to install arch profiles into %s: %w", archsDest, err)
 	}
-	fmt.Fprintf(out, "  [OK] %s (%d architetture)\n", archsDest, summary.ArchFiles)
+	fmt.Fprintf(out, "  [OK] %s (%d architectures)\n", archsDest, summary.ArchFiles)
 
 	if summary.HasEmbeddedRuntime {
 		runtimeDest := filepath.Join(staticDir, "runtime")
 		if err := copyEmbeddedTree(opts.PayloadFS, "payload/runtime", runtimeDest, true); err != nil {
-			return fmt.Errorf("installazione runtime embeddato in %s: %w", runtimeDest, err)
+			return fmt.Errorf("failed to install embedded runtime into %s: %w", runtimeDest, err)
 		}
-		fmt.Fprintf(out, "  [OK] %s (runtime QEMU/UEFI embeddato)\n", runtimeDest)
+		fmt.Fprintf(out, "  [OK] %s (embedded QEMU/UEFI runtime)\n", runtimeDest)
 	}
 
 	realUser, hasRealUser := ResolveRealUser(geteuid(), getenv, opts.LookupUser, opts.LookupUID)
@@ -337,57 +337,57 @@ func Install(opts InstallOptions, out, errOut io.Writer) error {
 			return err
 		}
 	}
-	fmt.Fprintf(out, "  [OK] %s/{qemu-server,vms,run} (permessi predisposti per %s)\n", stateDir, ownerLabel)
+	fmt.Fprintf(out, "  [OK] %s/{qemu-server,vms,run} (permissions configured for %s)\n", stateDir, ownerLabel)
 
 	pveISODir := rootJoined(rootDir, DefaultProxmoxISODir)
 	if isReadableDir(pveISODir) {
-		fmt.Fprintf(out, "  [OK] Directory ISO rilevata: %s\n", pveISODir)
+		fmt.Fprintf(out, "  [OK] Detected ISO directory: %s\n", pveISODir)
 	} else {
 		fallbackISO := filepath.Join(stateDir, "iso")
 		if err := ensureStateDir(fallbackISO, stateMode, chownUID, chownGID, chownFn); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "  [OK] %s non presente: creata directory ISO fallback %s\n", pveISODir, fallbackISO)
+		fmt.Fprintf(out, "  [OK] %s not found: created fallback ISO directory %s\n", pveISODir, fallbackISO)
 	}
 
 	prereqWarn := false
 	switch {
 	case opts.NoPrerequisites:
-		fmt.Fprintln(out, "==> Controllo prerequisiti host saltato (--no-prerequisites).")
+		fmt.Fprintln(out, "==> Host prerequisite check skipped (--no-prerequisites).")
 	case rootDir != "/":
-		fmt.Fprintf(out, "==> Controllo prerequisiti host saltato (--root %s).\n", rootDir)
+		fmt.Fprintf(out, "==> Host prerequisite check skipped (--root %s).\n", rootDir)
 	case goarch != hostArch:
-		fmt.Fprintf(out, "==> Controllo prerequisiti host saltato (architettura target %s su host %s).\n", goarch, hostArch)
+		fmt.Fprintf(out, "==> Host prerequisite check skipped (target architecture %s on %s host).\n", goarch, hostArch)
 	case opts.RunInteractive != nil:
 		setupArgs := []string{"setup"}
 		if opts.AssumeYes {
 			setupArgs = append(setupArgs, "-y")
 		}
-		fmt.Fprintf(out, "==> Verifica prerequisiti host (%s %s)...\n", destBin, strings.Join(setupArgs, " "))
+		fmt.Fprintf(out, "==> Checking host prerequisites (%s %s)...\n", destBin, strings.Join(setupArgs, " "))
 		if runErr := opts.RunInteractive(opts.Stdin, out, errOut, destBin, setupArgs...); runErr != nil {
 			prereqWarn = true
-			fmt.Fprintf(errOut, "  [WARN] Verifica/installazione prerequisiti non completata: %v\n", runErr)
-			fmt.Fprintf(errOut, "         Puoi eseguire '%s setup' in seguito per verificare i pacchetti host.\n", destBin)
+			fmt.Fprintf(errOut, "  [WARN] Host prerequisite check/installation did not complete: %v\n", runErr)
+			fmt.Fprintf(errOut, "         You can run 'sudo %s setup' later to check host packages.\n", destBin)
 		}
 	}
 
 	if rootDir == "/" && !isDirInPath(resolvedPrefix, getenv("PATH")) && opts.FallbackPrefix != "" && filepath.Clean(resolvedPrefix) != filepath.Clean(opts.FallbackPrefix) {
-		fmt.Fprintf(out, "Nota: %s non figura nel PATH corrente (es. sudo secure_path). Se necessario usa --usr-bin o aggiungi %s al PATH.\n",
+		fmt.Fprintf(out, "Note: %s is not in the current PATH (e.g. sudo secure_path). Use --usr-bin or add %s to PATH if needed.\n",
 			resolvedPrefix, resolvedPrefix)
 	}
 
 	if prereqWarn {
-		fmt.Fprintln(out, "==> Installazione completata (con avviso sui prerequisiti host).")
+		fmt.Fprintln(out, "==> Installation completed (with host prerequisite warning).")
 	} else {
-		fmt.Fprintln(out, "==> Installazione completata con successo!")
+		fmt.Fprintln(out, "==> Installation completed successfully!")
 	}
 	return nil
 }
 
-// Uninstall esegue la disinstallazione di `penguins-lab` (logica identica per `lab uninstall` e `lab-setup-<arch> uninstall`).
-// Senza --purge conserva `/var/lib/penguins-lab/` e `/var/lib/vz/template/iso/`.
-// Con --purge rimuove anche `/var/lib/penguins-lab/` e `~/.local/share/penguins-lab/`,
-// chiedendo conferma esplicita (a meno che --yes sia attivo) e senza mai toccare `/var/lib/vz/template/iso/`.
+// Uninstall uninstalls `penguins-lab` (identical logic for `lab uninstall` and `lab-setup-<arch> uninstall`).
+// Without --purge it preserves `/var/lib/penguins-lab/` and `/var/lib/vz/template/iso/`.
+// With --purge it also removes `/var/lib/penguins-lab/` and `~/.local/share/penguins-lab/`,
+// prompting for confirmation (unless --yes is set) and never touching `/var/lib/vz/template/iso/`.
 func Uninstall(opts UninstallOptions, in io.Reader, out io.Writer) error {
 	rootDir := normalizeRootDir(opts.RootDir)
 	targetPrefix := filepath.Clean(opts.TargetPrefix)
@@ -402,22 +402,22 @@ func Uninstall(opts UninstallOptions, in io.Reader, out io.Writer) error {
 	userDataDirs := candidateUserDataDirs(rootDir, getenv, opts.LookupUser)
 
 	if opts.Purge && !opts.AssumeYes {
-		fmt.Fprintf(out, "ATTENZIONE: --purge eliminerà definitivamente tutte le VM, i dischi .qcow2 e i dati in %s e ~/.local/share/penguins-lab (conservando %s).\n",
+		fmt.Fprintf(out, "WARNING: --purge will permanently delete all VMs, .qcow2 disks, and data in %s and ~/.local/share/penguins-lab (preserving %s).\n",
 			stateDir, pveISODir)
-		fmt.Fprint(out, "Continuare con la rimozione completa? [y/N] ")
+		fmt.Fprint(out, "Continue with complete removal? [y/N] ")
 		if !setup.Confirm(in) {
-			fmt.Fprintln(out, "==> Operazione annullata.")
+			fmt.Fprintln(out, "==> Operation canceled.")
 			return ErrAborted
 		}
 	}
 
 	if opts.Purge {
-		fmt.Fprintf(out, "==> Purge di penguins-lab da %s...\n", targetPrefix)
+		fmt.Fprintf(out, "==> Purging penguins-lab from %s...\n", targetPrefix)
 	} else {
-		fmt.Fprintf(out, "==> Disinstallazione di penguins-lab da %s...\n", targetPrefix)
+		fmt.Fprintf(out, "==> Uninstalling penguins-lab from %s...\n", targetPrefix)
 	}
 
-	// 1. Arresta eventuali demoni Web UI attivi (e, in caso di --purge, eventuali VM attive prima di rimuovere archs/).
+	// 1. Stop any running Web UI daemons (and, when --purge is set, any active VMs before removing archs/).
 	allDataDirs := append([]string{stateDir}, userDataDirs...)
 	for _, d := range allDataDirs {
 		p := config.Paths{
@@ -437,11 +437,11 @@ func Uninstall(opts UninstallOptions, in io.Reader, out io.Writer) error {
 		}
 	}
 
-	// 2. Rimuove il binario `lab` dal prefisso target (ed eventuale fallback standard se --prefix non era esplicito).
+	// 2. Remove the `lab` binary from the target prefix (and standard fallback if --prefix was not explicit).
 	binPath := filepath.Join(targetPrefix, BinaryName)
 	removed, err := RemoveFileIfExists(binPath)
 	if err != nil {
-		return fmt.Errorf("rimozione %s fallita: %w", binPath, err)
+		return fmt.Errorf("failed to remove %s: %w", binPath, err)
 	}
 	if removed {
 		fmt.Fprintf(out, "  [REMOVED] %s\n", binPath)
@@ -453,22 +453,22 @@ func Uninstall(opts UninstallOptions, in io.Reader, out io.Writer) error {
 		altBin := filepath.Join(filepath.Clean(opts.FallbackPrefix), BinaryName)
 		altRemoved, altErr := RemoveFileIfExists(altBin)
 		if altErr != nil {
-			return fmt.Errorf("rimozione %s fallita: %w", altBin, altErr)
+			return fmt.Errorf("failed to remove %s: %w", altBin, altErr)
 		}
 		if altRemoved {
 			fmt.Fprintf(out, "  [REMOVED] %s\n", altBin)
 		}
 	}
 
-	// 2b. Rimuove i file di autocompletion di sistema (bash, zsh, fish).
+	// 2b. Remove system autocompletion files (bash, zsh, fish).
 	if _, err := completion.RemoveSystemCompletions(rootDir, out); err != nil {
 		return err
 	}
 
-	// 3. Rimuove gli asset statici `/usr/lib/penguins-lab/`.
+	// 3. Remove static assets `/usr/lib/penguins-lab/`.
 	staticRemoved, err := removePenguinsLabDir(staticDir, pveISODir)
 	if err != nil {
-		return fmt.Errorf("rimozione %s fallita: %w", staticDir, err)
+		return fmt.Errorf("failed to remove %s: %w", staticDir, err)
 	}
 	if staticRemoved {
 		fmt.Fprintf(out, "  [REMOVED] %s\n", staticDir)
@@ -476,26 +476,26 @@ func Uninstall(opts UninstallOptions, in io.Reader, out io.Writer) error {
 		fmt.Fprintf(out, "  [ABSENT] %s\n", staticDir)
 	}
 
-	// 4. Gestione directory dati (`/var/lib/penguins-lab/` e `~/.local/share/penguins-lab/`) con guardia assoluta su `/var/lib/vz/template/iso/`.
+	// 4. Handle data directories (`/var/lib/penguins-lab/` and `~/.local/share/penguins-lab/`) with a strict guard on `/var/lib/vz/template/iso/`.
 	if !opts.Purge {
 		if pathExistsLstat(stateDir) {
-			fmt.Fprintf(out, "  [KEPT] %s (passa --purge per rimuovere anche VM, dischi .qcow2 e dati)\n", stateDir)
+			fmt.Fprintf(out, "  [KEPT] %s (pass --purge to also remove VMs, .qcow2 disks, and data)\n", stateDir)
 		}
 		for _, uDir := range userDataDirs {
 			if pathExistsLstat(uDir) {
-				fmt.Fprintf(out, "  [KEPT] %s (passa --purge per rimuovere anche i dati utente)\n", uDir)
+				fmt.Fprintf(out, "  [KEPT] %s (pass --purge to also remove user data)\n", uDir)
 			}
 		}
 		if pathExistsLstat(pveISODir) {
 			fmt.Fprintf(out, "  [KEPT] %s\n", pveISODir)
 		}
-		fmt.Fprintln(out, "==> Disinstallazione completata.")
+		fmt.Fprintln(out, "==> Uninstallation completed.")
 		return nil
 	}
 
 	statePurged, err := removePenguinsLabDir(stateDir, pveISODir)
 	if err != nil {
-		return fmt.Errorf("purge %s fallito: %w", stateDir, err)
+		return fmt.Errorf("failed to purge %s: %w", stateDir, err)
 	}
 	if statePurged {
 		fmt.Fprintf(out, "  [PURGED] %s\n", stateDir)
@@ -506,7 +506,7 @@ func Uninstall(opts UninstallOptions, in io.Reader, out io.Writer) error {
 	for _, uDir := range userDataDirs {
 		uPurged, uErr := removePenguinsLabDir(uDir, pveISODir)
 		if uErr != nil {
-			return fmt.Errorf("purge %s fallito: %w", uDir, uErr)
+			return fmt.Errorf("failed to purge %s: %w", uDir, uErr)
 		}
 		if uPurged {
 			fmt.Fprintf(out, "  [PURGED] %s\n", uDir)
@@ -514,14 +514,14 @@ func Uninstall(opts UninstallOptions, in io.Reader, out io.Writer) error {
 	}
 
 	if pathExistsLstat(pveISODir) {
-		fmt.Fprintf(out, "  [KEPT] %s (ISO condivise con Proxmox VE)\n", pveISODir)
+		fmt.Fprintf(out, "  [KEPT] %s (shared Proxmox VE ISOs)\n", pveISODir)
 	}
 
-	fmt.Fprintln(out, "==> Purge completato.")
+	fmt.Fprintln(out, "==> Purge completed.")
 	return nil
 }
 
-// RemoveFileIfExists rimuove un singolo file (o symlink) se esiste.
+// RemoveFileIfExists removes a single file (or symlink) if it exists.
 func RemoveFileIfExists(p string) (bool, error) {
 	err := os.Remove(p)
 	if err == nil {
@@ -574,10 +574,10 @@ func stopActiveVMsForPurge(paths config.Paths, out io.Writer) {
 func removePenguinsLabDir(dir string, protectedISODir string) (bool, error) {
 	cleanDir := filepath.Clean(dir)
 	if filepath.Base(cleanDir) != "penguins-lab" {
-		return false, fmt.Errorf("rifiuto di rimuovere percorso inatteso %s", cleanDir)
+		return false, fmt.Errorf("refusing to remove unexpected path %s", cleanDir)
 	}
 	if isProtectedISOPath(cleanDir, protectedISODir) {
-		return false, fmt.Errorf("rifiuto di toccare directory ISO protetta %s", protectedISODir)
+		return false, fmt.Errorf("refusing to touch protected ISO directory %s", protectedISODir)
 	}
 
 	info, err := os.Lstat(cleanDir)
@@ -587,7 +587,7 @@ func removePenguinsLabDir(dir string, protectedISODir string) (bool, error) {
 		}
 		return false, err
 	}
-	// Se è un symlink, rimuove solo il link simbolico senza mai attraversarlo.
+	// If it is a symlink, remove only the symlink itself without traversing it.
 	if info.Mode()&os.ModeSymlink != 0 {
 		if err := os.Remove(cleanDir); err != nil {
 			return false, err
@@ -682,14 +682,14 @@ func candidateUserDataDirs(rootDir string, getenv func(string) string, lookupUse
 
 func ensureStateDir(dir string, mode os.FileMode, uid, gid int, chownFn func(string, int, int) error) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("creazione directory %s: %w", dir, err)
+		return fmt.Errorf("create directory %s: %w", dir, err)
 	}
 	if err := os.Chmod(dir, mode); err != nil {
-		return fmt.Errorf("impostazione permessi su %s: %w", dir, err)
+		return fmt.Errorf("set permissions on %s: %w", dir, err)
 	}
 	if uid >= 0 && gid >= 0 && chownFn != nil {
 		if err := chownFn(dir, uid, gid); err != nil {
-			return fmt.Errorf("impostazione proprietario su %s: %w", dir, err)
+			return fmt.Errorf("set owner on %s: %w", dir, err)
 		}
 	}
 	return nil
@@ -719,10 +719,10 @@ func cleanupDuplicateStandardPrefix(resolvedPrefix, defaultPrefix, fallbackPrefi
 		dupPath := filepath.Join(alt, BinaryName)
 		removed, err := RemoveFileIfExists(dupPath)
 		if err != nil {
-			return fmt.Errorf("rimozione duplicato %s: %w", dupPath, err)
+			return fmt.Errorf("remove duplicate %s: %w", dupPath, err)
 		}
 		if removed {
-			fmt.Fprintf(out, "  [CLEANUP] Rimosso duplicato %s\n", dupPath)
+			fmt.Fprintf(out, "  [CLEANUP] Removed duplicate %s\n", dupPath)
 		}
 	}
 	return nil
@@ -735,7 +735,7 @@ func prepareTargetDir(targetPrefix string, prefixExplicit bool, fallback string)
 				return filepath.Clean(fallback), true, nil
 			}
 		}
-		return "", false, fmt.Errorf("directory di destinazione %s non utilizzabile: %w", targetPrefix, err)
+		return "", false, fmt.Errorf("destination directory %s is not usable: %w", targetPrefix, err)
 	}
 	return filepath.Clean(targetPrefix), false, nil
 }

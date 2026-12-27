@@ -32,7 +32,7 @@ func TestInstallAndUninstallLifecycleWithProxmoxISOGuard(t *testing.T) {
 	localBin := filepath.Join(tmpRoot, "usr/local/bin")
 	usrBin := filepath.Join(tmpRoot, "usr/bin")
 
-	// Simula /var/lib/vz/template/iso preesistente con una ISO condivisa Proxmox VE e /usr/share/fish presente
+	// Simulate pre-existing /var/lib/vz/template/iso with a shared Proxmox VE ISO and /usr/share/fish present
 	pveISO := filepath.Join(tmpRoot, "var/lib/vz/template/iso")
 	if err := os.MkdirAll(pveISO, 0o755); err != nil {
 		t.Fatal(err)
@@ -87,20 +87,20 @@ func TestInstallAndUninstallLifecycleWithProxmoxISOGuard(t *testing.T) {
 		},
 	}, &out, &errOut)
 	if err != nil {
-		t.Fatalf("Install fallito: %v (stderr: %s)", err, errOut.String())
+		t.Fatalf("Install failed: %v (stderr: %s)", err, errOut.String())
 	}
 
-	// Verifica binario /usr/local/bin/lab con permessi 0755
+	// Verify /usr/local/bin/lab binary with 0755 permissions
 	binPath := filepath.Join(localBin, "lab")
 	info, err := os.Stat(binPath)
 	if err != nil {
-		t.Fatalf("binario %s non installato: %v", binPath, err)
+		t.Fatalf("binary %s not installed: %v", binPath, err)
 	}
 	if info.Mode().Perm() != 0o755 {
-		t.Fatalf("permessi binario %s = %o, atteso 0755", binPath, info.Mode().Perm())
+		t.Fatalf("binary %s permissions = %o, want 0755", binPath, info.Mode().Perm())
 	}
 
-	// Verifica /usr/lib/penguins-lab/archs, runtime e completion di sistema (bash, zsh, fish)
+	// Verify /usr/lib/penguins-lab/archs, runtime, and system completions (bash, zsh, fish)
 	for _, rel := range []string{
 		"usr/lib/penguins-lab/archs/amd64/arch.yaml",
 		"usr/lib/penguins-lab/archs/loong64/arch.yaml",
@@ -113,34 +113,34 @@ func TestInstallAndUninstallLifecycleWithProxmoxISOGuard(t *testing.T) {
 		p := filepath.Join(tmpRoot, rel)
 		st, statErr := os.Stat(p)
 		if statErr != nil {
-			t.Fatalf("asset statico %s mancante: %v", p, statErr)
+			t.Fatalf("missing static asset %s: %v", p, statErr)
 		}
 		if strings.Contains(rel, "runtime/usr/bin/") && st.Mode().Perm() != 0o755 {
-			t.Fatalf("binario runtime %s permessi = %o, atteso 0755", p, st.Mode().Perm())
+			t.Fatalf("runtime binary %s permissions = %o, want 0755", p, st.Mode().Perm())
 		}
 	}
 
-	// Verifica /var/lib/penguins-lab/{qemu-server,vms,run} con chown a SUDO_USER (1000:1000) e mode 0775
+	// Verify /var/lib/penguins-lab/{qemu-server,vms,run} chowned to SUDO_USER (1000:1000) with mode 0775
 	stateDir := filepath.Join(tmpRoot, "var/lib/penguins-lab")
 	if len(chowns) != 4 {
-		t.Fatalf("attese 4 chiamate chown per stateDir/qemu-server/vms/run (pveISO già presente), ottenute %d: %+v", len(chowns), chowns)
+		t.Fatalf("expected 4 chown calls for stateDir/qemu-server/vms/run (pveISO already exists), got %d: %+v", len(chowns), chowns)
 	}
 	for _, c := range chowns {
 		if c.uid != 1000 || c.gid != 1000 {
-			t.Fatalf("chown inatteso per %s: %d:%d", c.path, c.uid, c.gid)
+			t.Fatalf("unexpected chown for %s: %d:%d", c.path, c.uid, c.gid)
 		}
 	}
 	for _, sub := range []string{"", "qemu-server", "vms", "run"} {
 		st, statErr := os.Stat(filepath.Join(stateDir, sub))
 		if statErr != nil {
-			t.Fatalf("directory stato mancante: %v", statErr)
+			t.Fatalf("missing state directory: %v", statErr)
 		}
 		if st.Mode().Perm() != 0o775 {
-			t.Fatalf("permessi %s = %o, atteso 0775", filepath.Join(stateDir, sub), st.Mode().Perm())
+			t.Fatalf("permissions on %s = %o, want 0775", filepath.Join(stateDir, sub), st.Mode().Perm())
 		}
 	}
 
-	// Simula una VM creata in /var/lib/penguins-lab/vms e dati utente in ~/.local/share/penguins-lab
+	// Simulate a created VM in /var/lib/penguins-lab/vms and user data in ~/.local/share/penguins-lab
 	vmDisk := filepath.Join(stateDir, "vms/amd64/eggs/disk.qcow2")
 	if err := os.MkdirAll(filepath.Dir(vmDisk), 0o755); err != nil {
 		t.Fatal(err)
@@ -153,8 +153,8 @@ func TestInstallAndUninstallLifecycleWithProxmoxISOGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Uninstall standard (senza --purge): rimuove /usr/local/bin/lab e /usr/lib/penguins-lab,
-	//    CONSERVA /var/lib/penguins-lab, ~/.local/share/penguins-lab e /var/lib/vz/template/iso.
+	// 1. Standard uninstall (without --purge): removes /usr/local/bin/lab and /usr/lib/penguins-lab,
+	//    PRESERVES /var/lib/penguins-lab, ~/.local/share/penguins-lab, and /var/lib/vz/template/iso.
 	out.Reset()
 	err = Uninstall(UninstallOptions{
 		TargetPrefix:   localBin,
@@ -163,13 +163,13 @@ func TestInstallAndUninstallLifecycleWithProxmoxISOGuard(t *testing.T) {
 		Purge:          false,
 	}, strings.NewReader(""), &out)
 	if err != nil {
-		t.Fatalf("Uninstall standard fallito: %v", err)
+		t.Fatalf("standard Uninstall failed: %v", err)
 	}
 	if _, err := os.Stat(binPath); !os.IsNotExist(err) {
-		t.Fatalf("binario %s doveva essere rimosso", binPath)
+		t.Fatalf("binary %s should have been removed", binPath)
 	}
 	if _, err := os.Stat(filepath.Join(tmpRoot, "usr/lib/penguins-lab")); !os.IsNotExist(err) {
-		t.Fatalf("/usr/lib/penguins-lab doveva essere rimosso")
+		t.Fatalf("/usr/lib/penguins-lab should have been removed")
 	}
 	for _, compRel := range []string{
 		"usr/share/bash-completion/completions/lab",
@@ -177,23 +177,23 @@ func TestInstallAndUninstallLifecycleWithProxmoxISOGuard(t *testing.T) {
 		"usr/share/fish/vendor_completions.d/lab.fish",
 	} {
 		if _, err := os.Stat(filepath.Join(tmpRoot, compRel)); !os.IsNotExist(err) {
-			t.Fatalf("completion %s doveva essere rimossa da Uninstall", compRel)
+			t.Fatalf("completion %s should have been removed by Uninstall", compRel)
 		}
 	}
 	if _, err := os.Stat(vmDisk); err != nil {
-		t.Fatalf("Uninstall senza --purge NON deve rimuovere %s: %v", vmDisk, err)
+		t.Fatalf("Uninstall without --purge MUST NOT remove %s: %v", vmDisk, err)
 	}
 	if _, err := os.Stat(userData); err != nil {
-		t.Fatalf("Uninstall senza --purge NON deve rimuovere %s: %v", userData, err)
+		t.Fatalf("Uninstall without --purge MUST NOT remove %s: %v", userData, err)
 	}
 	if _, err := os.Stat(sharedISO); err != nil {
-		t.Fatalf("ISO condivisa %s deve restare intatta: %v", sharedISO, err)
+		t.Fatalf("shared ISO %s must remain intact: %v", sharedISO, err)
 	}
 	if !strings.Contains(out.String(), "[KEPT]") {
-		t.Fatalf("atteso [KEPT] nell'output di uninstall: %s", out.String())
+		t.Fatalf("expected [KEPT] in uninstall output: %s", out.String())
 	}
 
-	// 2. Uninstall --purge senza --yes e con risposta 'n' deve annullare PRIMA di cancellare i dati.
+	// 2. Uninstall --purge without --yes and 'n' answer must abort BEFORE deleting data.
 	out.Reset()
 	err = Uninstall(UninstallOptions{
 		TargetPrefix:   localBin,
@@ -203,14 +203,14 @@ func TestInstallAndUninstallLifecycleWithProxmoxISOGuard(t *testing.T) {
 		AssumeYes:      false,
 	}, strings.NewReader("n\n"), &out)
 	if !errors.Is(err, ErrAborted) {
-		t.Fatalf("atteso ErrAborted su conferma negata, ottenuto: %v", err)
+		t.Fatalf("expected ErrAborted on declined confirmation, got: %v", err)
 	}
 	if _, err := os.Stat(vmDisk); err != nil {
-		t.Fatalf("--purge annullato non doveva cancellare %s: %v", vmDisk, err)
+		t.Fatalf("aborted --purge should not have deleted %s: %v", vmDisk, err)
 	}
 
-	// 3. Uninstall --purge con conferma 'y' rimuove /var/lib/penguins-lab e ~/.local/share/penguins-lab
-	//    ma NON tocca MAI /var/lib/vz/template/iso!
+	// 3. Uninstall --purge with 'y' confirmation removes /var/lib/penguins-lab and ~/.local/share/penguins-lab
+	//    while NEVER touching /var/lib/vz/template/iso!
 	out.Reset()
 	err = Uninstall(UninstallOptions{
 		TargetPrefix:   localBin,
@@ -220,16 +220,16 @@ func TestInstallAndUninstallLifecycleWithProxmoxISOGuard(t *testing.T) {
 		AssumeYes:      false,
 	}, strings.NewReader("y\n"), &out)
 	if err != nil {
-		t.Fatalf("Uninstall --purge confermato fallito: %v", err)
+		t.Fatalf("confirmed Uninstall --purge failed: %v", err)
 	}
 	if _, err := os.Stat(stateDir); !os.IsNotExist(err) {
-		t.Fatalf("%s doveva essere rimosso con --purge", stateDir)
+		t.Fatalf("%s should have been removed with --purge", stateDir)
 	}
 	if _, err := os.Stat(userData); !os.IsNotExist(err) {
-		t.Fatalf("%s doveva essere rimosso con --purge", userData)
+		t.Fatalf("%s should have been removed with --purge", userData)
 	}
 	if _, err := os.Stat(sharedISO); err != nil {
-		t.Fatalf("CRITICO: /var/lib/vz/template/iso (%s) NON deve MAI essere rimossa da --purge: %v", sharedISO, err)
+		t.Fatalf("CRITICAL: /var/lib/vz/template/iso (%s) MUST NEVER be removed by --purge: %v", sharedISO, err)
 	}
 }
 
@@ -247,11 +247,11 @@ func TestInstallCreatesFallbackISODirWhenProxmoxISOMissing(t *testing.T) {
 		Chown:           func(string, int, int) error { return nil },
 	}, &out, &errOut)
 	if err != nil {
-		t.Fatalf("Install fallito: %v", err)
+		t.Fatalf("Install failed: %v", err)
 	}
 
 	fallbackISO := filepath.Join(tmpRoot, "var/lib/penguins-lab/iso")
 	if st, err := os.Stat(fallbackISO); err != nil || !st.IsDir() {
-		t.Fatalf("attesa creazione fallback ISO %s: %v", fallbackISO, err)
+		t.Fatalf("expected fallback ISO directory creation at %s: %v", fallbackISO, err)
 	}
 }

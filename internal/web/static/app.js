@@ -78,7 +78,7 @@
       res = await fetch(url, Object.assign({ cache: "no-store" }, opts || {}));
     } catch (netErr) {
       const msg = netErr && netErr.message ? netErr.message : String(netErr);
-      throw new Error("Connessione fallita verso " + url + " (" + msg + ")");
+      throw new Error("Connection failed to " + url + " (" + msg + ")");
     }
     const raw = await res.text();
     let data = {};
@@ -87,12 +87,12 @@
         data = JSON.parse(raw);
       } catch (parseErr) {
         if (res.ok) {
-          throw new Error("JSON non valido da " + url + ": " + parseErr.message);
+          throw new Error("Invalid JSON from " + url + ": " + parseErr.message);
         }
       }
     }
     if (!res.ok) {
-      throw new Error((data && data.error) || ("HTTP " + res.status + " su " + url));
+      throw new Error((data && data.error) || ("HTTP " + res.status + " on " + url));
     }
     return data;
   }
@@ -161,7 +161,7 @@
       html += '<option value="' + esc(iso.rel_path) + '">' + esc(iso.name + hint + sizePart) + "</option>";
     }
     if (!foundExtra && extraISO) {
-      html += '<option value="' + esc(extraISO) + '">' + esc(extraISO + " (esterna)") + "</option>";
+      html += '<option value="' + esc(extraISO) + '">' + esc(extraISO + " (external)") + "</option>";
     }
     return html;
   }
@@ -193,14 +193,14 @@
     const msg = prefix + ": " + (err && err.message ? err.message : String(err));
     showBanner(msg, true);
     if (!state.host) {
-      setHTMLIfChanged(els.pills, '<span class="pill pill-red">Errore UI</span>');
+      setHTMLIfChanged(els.pills, '<span class="pill pill-red">UI Error</span>');
     }
     const changed = setContentView("error",
       '<div class="panel">' +
-        '<div class="panel-header"><span style="color:var(--red);">Errore interfaccia Web</span></div>' +
+        '<div class="panel-header"><span style="color:var(--red);">Web UI Error</span></div>' +
         '<div class="panel-body">' +
           '<p style="margin-top:0;">' + esc(msg) + "</p>" +
-          '<button type="button" class="btn btn-accent" id="btn-retry-error">↻ Riprova</button>' +
+          '<button type="button" class="btn btn-accent" id="btn-retry-error">↻ Retry</button>' +
         "</div>" +
       "</div>"
     );
@@ -244,14 +244,14 @@
         const hadPrevError = Boolean(state.apiError);
         state.apiError = errs.join(" | ");
         if (!silent || !state.initialized || !hadPrevError) {
-          showBanner("Errore API: " + state.apiError, true);
+          showBanner("API Error: " + state.apiError, true);
         }
       } else {
         const hadApiError = Boolean(state.apiError);
         state.apiError = null;
         if (isoErr) {
           if (!silent || !state.initialized) {
-            showBanner("Avviso storage ISO: " + isoErr, true);
+            showBanner("ISO storage warning: " + isoErr, true);
           }
         } else if (hadApiError) {
           showBanner("", false);
@@ -274,11 +274,11 @@
         renderToolbarAndTabs();
         renderContent();
       } catch (renderErr) {
-        renderFatalUIError("Errore rendering UI", renderErr);
+        renderFatalUIError("UI render error", renderErr);
       }
     } catch (err) {
       state.apiError = err && err.message ? err.message : String(err);
-      renderFatalUIError("Errore caricamento dati", err);
+      renderFatalUIError("Failed to load data", err);
     }
   }
 
@@ -288,31 +288,31 @@
     try {
       state.logsCache = await apiJSON("/api/vms/" + vm.vmid_formatted + "/logs?lines=300");
     } catch (err) {
-      state.logsCache = { exists: false, content: "Errore lettura log: " + err.message };
+      state.logsCache = { exists: false, content: "Failed to read logs: " + err.message };
     }
   }
 
   function renderTopbar() {
     if (!state.host) {
       if (state.apiError) {
-        setHTMLIfChanged(els.pills, '<span class="pill pill-red">Connessione API fallita</span>');
+        setHTMLIfChanged(els.pills, '<span class="pill pill-red">API Connection Failed</span>');
       }
       return;
     }
     const h = state.host;
     const activeCount = state.vms.filter((v) => v.running).length;
     const kvmBadge = h.kvm_available
-      ? '<span class="pill pill-green">KVM Attivo (' + esc(h.host_arch) + ")</span>"
-      : '<span class="pill pill-amber">Fallback TCG</span>';
+      ? '<span class="pill pill-green">KVM Active (' + esc(h.host_arch) + ")</span>"
+      : '<span class="pill pill-amber">TCG Fallback</span>';
     const errBadge = state.apiError
-      ? '<span class="pill pill-red">Errore sync API</span>'
+      ? '<span class="pill pill-red">API Sync Error</span>'
       : "";
 
     setHTMLIfChanged(els.pills,
-      '<span class="pill pill-muted">Nodo: ' + esc(h.hostname) + "</span>" +
+      '<span class="pill pill-muted">Node: ' + esc(h.hostname) + "</span>" +
       '<span class="pill pill-blue">' + esc(h.host_arch) + " • " + h.cpus + " CPU</span>" +
       kvmBadge +
-      '<span class="pill pill-muted">VM: ' + activeCount + "/" + state.vms.length + "</span>" +
+      '<span class="pill pill-muted">VMs: ' + activeCount + "/" + state.vms.length + "</span>" +
       errBadge
     );
   }
@@ -320,7 +320,7 @@
   function renderTree() {
     const h = state.host;
     const hostTitle = h ? h.hostname + " (" + h.host_arch + ")" : "host";
-    let html = '<div class="tree-group">Nodo Host</div>';
+    let html = '<div class="tree-group">Host Node</div>';
     html +=
       '<div class="tree-item' + (state.selectedType === "host" ? " active" : "") + '" data-select="host">' +
         '<div class="tree-item-left">' +
@@ -332,7 +332,7 @@
 
     html += '<div class="tree-group">Virtual Machines (01–99)</div>';
     if (state.vms.length === 0) {
-      html += '<div style="padding:6px 10px;color:var(--text-muted);font-size:12px;">Nessuna VM presente</div>';
+      html += '<div style="padding:6px 10px;color:var(--text-muted);font-size:12px;">No VMs configured</div>';
     } else {
       for (const v of state.vms) {
         const active = state.selectedType === "vm" && state.selectedVMID === v.vmid ? " active" : "";
@@ -381,8 +381,8 @@
       els.actReboot.disabled = state.busy || !vm.running;
       els.actConnect.disabled = state.busy || !vm.running;
       els.actConnect.title = vm.running
-        ? "Scarica file .vv per aprire la console SPICE (virt-viewer)"
-        : "Avvia la VM per aprire la console SPICE";
+        ? "Download .vv file to open SPICE console (virt-viewer)"
+        : "Start the VM to open the SPICE console";
       els.actSSH.disabled = false;
       els.actDestroy.disabled = state.busy;
       els.tabsNav.classList.remove("hidden");
@@ -402,12 +402,12 @@
     els.tabsNav.classList.add("hidden");
 
     if (state.selectedType === "storage") {
-      setHTMLIfChanged(els.selectedLabel, esc("Storage local-iso — " + state.isos.length + " immagini ISO"));
+      setHTMLIfChanged(els.selectedLabel, esc("Storage local-iso — " + state.isos.length + " ISO images"));
     } else {
       const h = state.host;
       setHTMLIfChanged(els.selectedLabel, esc(h
-        ? "Nodo Host '" + h.hostname + "' (" + h.host_arch + ")"
-        : "Nodo Host"));
+        ? "Host Node '" + h.hostname + "' (" + h.host_arch + ")"
+        : "Host Node"));
     }
   }
 
@@ -437,10 +437,10 @@
       if (state.apiError) {
         const changed = setContentView("host-error",
           '<div class="panel">' +
-            '<div class="panel-header"><span style="color:var(--red);">Impossibile contattare il backend Penguins Lab</span></div>' +
+            '<div class="panel-header"><span style="color:var(--red);">Unable to reach Penguins Lab backend</span></div>' +
             '<div class="panel-body">' +
               '<p style="margin-top:0;">' + esc(state.apiError) + "</p>" +
-              '<button type="button" class="btn btn-accent" id="btn-retry-host">↻ Riprova connessione</button>' +
+              '<button type="button" class="btn btn-accent" id="btn-retry-host">↻ Retry Connection</button>' +
             "</div>" +
           "</div>"
         );
@@ -452,7 +452,7 @@
         }
         return;
       }
-      setContentView("host-loading", '<div class="panel"><div class="panel-body">Caricamento...</div></div>');
+      setContentView("host-loading", '<div class="panel"><div class="panel-body">Loading...</div></div>');
       return;
     }
 
@@ -465,8 +465,8 @@
         ? '<span class="pill pill-green">KVM (' + machineCpu + ")</span>"
         : '<span class="pill pill-blue">TCG (' + machineCpu + ")</span>";
       const rtBadge = a.runtime_ready
-        ? '<span class="pill pill-green">' + esc(a.runtime_source === "local" ? "isolato" : "sistema") + "</span>"
-        : '<span class="pill pill-red">mancante</span>';
+        ? '<span class="pill pill-green">' + esc(a.runtime_source === "local" ? "isolated" : "system") + "</span>"
+        : '<span class="pill pill-red">missing</span>';
 
       rows +=
         '<tr title="' + esc(a.description || "") + '">' +
@@ -475,30 +475,30 @@
           '<td class="mono">' + esc(a.qemu_bin) + "</td>" +
           "<td>" + accBadge + "</td>" +
           "<td>" + rtBadge + "</td>" +
-          "<td><button type=\"button\" class=\"btn btn-sm btn-accent\" data-create-arch=\"" + esc(a.name) + "\">+ Crea VM</button></td>" +
+          "<td><button type=\"button\" class=\"btn btn-sm btn-accent\" data-create-arch=\"" + esc(a.name) + "\">+ Create VM</button></td>" +
         "</tr>";
     }
 
     setContentView("host",
       '<div class="grid-cards">' +
-        '<div class="stat-card"><div class="stat-label">Architettura Host</div>' +
+        '<div class="stat-card"><div class="stat-label">Host Architecture</div>' +
           '<div class="stat-value">' + esc(h.host_arch) + "</div>" +
           '<div class="stat-sub">GOARCH=' + esc(h.goarch) + " • " + h.cpus + " CPU</div></div>" +
-        '<div class="stat-card"><div class="stat-label">Accelerazione KVM</div>' +
-          '<div class="stat-value">' + (h.kvm_available ? "Attiva" : "Fallback TCG") + "</div>" +
-          '<div class="stat-sub">' + esc(h.kvm_device) + (h.kvm_available ? " R/W" : " non accessibile") + "</div></div>" +
-        '<div class="stat-card"><div class="stat-label">VM Configurate</div>' +
+        '<div class="stat-card"><div class="stat-label">KVM Acceleration</div>' +
+          '<div class="stat-value">' + (h.kvm_available ? "Active" : "TCG Fallback") + "</div>" +
+          '<div class="stat-sub">' + esc(h.kvm_device) + (h.kvm_available ? " R/W" : " not accessible") + "</div></div>" +
+        '<div class="stat-card"><div class="stat-label">Configured VMs</div>' +
           '<div class="stat-value">' + state.vms.filter((v) => v.running).length + " / " + state.vms.length + "</div>" +
-          '<div class="stat-sub">Attive / Totali (range 01–99)</div></div>' +
-        '<div class="stat-card"><div class="stat-label">Workspace Lab</div>' +
+          '<div class="stat-sub">Running / Total (range 01–99)</div></div>' +
+        '<div class="stat-card"><div class="stat-label">Lab Workspace</div>' +
           '<div class="stat-value mono" style="font-size:13px;word-break:break-all;">' + esc(h.lab_dir) + "</div>" +
-          '<div class="stat-sub">Utente SSH default: ' + esc(h.default_ssh_user) + "</div></div>" +
+          '<div class="stat-sub">Default SSH user: ' + esc(h.default_ssh_user) + "</div></div>" +
       "</div>" +
       '<div class="panel">' +
-        '<div class="panel-header"><span>Architetture QEMU / UEFI EDK2</span>' +
-        '<span style="color:var(--text-muted);font-weight:400;">Simmetria VMID 01–99 con Proxmox VE</span></div>' +
+        '<div class="panel-header"><span>QEMU / EDK2 UEFI Architectures</span>' +
+        '<span style="color:var(--text-muted);font-weight:400;">VMID 01–99 symmetry with Proxmox VE</span></div>' +
         '<table class="pve-table">' +
-          "<thead><tr><th>Arch</th><th>Fascia VMID</th><th>Binario QEMU</th><th>Accelerazione</th><th>Runtime</th><th>Azioni</th></tr></thead>" +
+          "<thead><tr><th>Arch</th><th>VMID Range</th><th>QEMU Binary</th><th>Acceleration</th><th>Runtime</th><th>Actions</th></tr></thead>" +
           "<tbody>" + rows + "</tbody>" +
         "</table>" +
       "</div>"
@@ -508,7 +508,7 @@
   function renderStorageView() {
     let rows = "";
     if (state.isos.length === 0) {
-      rows = '<tr><td colspan="5" style="padding:16px;color:var(--text-muted);">Nessun file .iso trovato nello storage ISO.</td></tr>';
+      rows = '<tr><td colspan="5" style="padding:16px;color:var(--text-muted);">No .iso files found in ISO storage.</td></tr>';
     } else {
       for (const iso of state.isos) {
         const badge = iso.arch_hint
@@ -520,16 +520,16 @@
             "<td>" + badge + "</td>" +
             '<td class="mono">' + esc(iso.size_human) + "</td>" +
             '<td class="mono">' + esc(String(iso.mod_time || "").replace("T", " ").slice(0, 19)) + "</td>" +
-            "<td><button type=\"button\" class=\"btn btn-sm btn-accent\" data-create-iso=\"" + esc(iso.rel_path) + "\" data-create-arch=\"" + esc(iso.arch_hint || "") + "\">+ Crea VM con ISO</button></td>" +
+            "<td><button type=\"button\" class=\"btn btn-sm btn-accent\" data-create-iso=\"" + esc(iso.rel_path) + "\" data-create-arch=\"" + esc(iso.arch_hint || "") + "\">+ Create VM with ISO</button></td>" +
           "</tr>";
       }
     }
 
     setContentView("storage",
       '<div class="panel">' +
-        '<div class="panel-header"><span>Storage local-iso</span><span class="mono">' + state.isos.length + " file .iso</span></div>" +
+        '<div class="panel-header"><span>Storage local-iso</span><span class="mono">' + state.isos.length + " .iso files</span></div>" +
         '<table class="pve-table">' +
-          "<thead><tr><th>Immagine ISO</th><th>Arch</th><th>Dimensione</th><th>Modifica</th><th>Azioni</th></tr></thead>" +
+          "<thead><tr><th>ISO Image</th><th>Arch</th><th>Size</th><th>Modified</th><th>Actions</th></tr></thead>" +
           "<tbody>" + rows + "</tbody>" +
         "</table>" +
       "</div>"
@@ -543,50 +543,50 @@
     if (!statsEl || !titleEl || !tbodyEl) return;
 
     const rtDesc = vm.runtime_ready
-      ? "pronto (" + (vm.runtime_source === "local" ? "runtime isolato" : "sistema") + ")"
-      : "mancante (esegui lab setup)";
+      ? "ready (" + (vm.runtime_source === "local" ? "isolated runtime" : "system") + ")"
+      : "missing (run sudo lab setup)";
     const statusLabel = String(vm.status || (vm.running ? "running" : "stopped")).toUpperCase();
     const sshHost = vm.ssh_bind && vm.ssh_bind !== "0.0.0.0" ? vm.ssh_bind : "127.0.0.1";
     const sshUser = vm.ssh_user || (state.host && state.host.default_ssh_user) || "artisan";
     const spiceHost = vm.spice_host && vm.spice_host !== "0.0.0.0" ? vm.spice_host : "127.0.0.1";
     const spiceURL = spiceEndpointURL(vm);
     const spiceSubHTML = vm.running
-      ? '<a href="' + esc(spiceURL) + '" data-spice-link="1" style="color:var(--accent);text-decoration:none;">Scarica vm-' + esc(vm.vmid_formatted) + ".vv</a>"
-      : esc(spiceHost) + ":" + vm.spice_port + " (ferma)";
+      ? '<a href="' + esc(spiceURL) + '" data-spice-link="1" style="color:var(--accent);text-decoration:none;">Download vm-' + esc(vm.vmid_formatted) + ".vv</a>"
+      : esc(spiceHost) + ":" + vm.spice_port + " (stopped)";
     const spiceViewerHTML = vm.running
-      ? '<a class="btn btn-sm btn-accent" href="' + esc(spiceURL) + '" data-spice-link="1">▣ Apri SPICE (.vv)</a> &nbsp;<code>lab connect ' + esc(vm.vmid_formatted) + "</code> (" + esc(spiceHost) + ":" + vm.spice_port + ")"
-      : '<code>lab connect ' + esc(vm.vmid_formatted) + "</code> (" + esc(spiceHost) + ":" + vm.spice_port + " — avvia la VM per scaricare <code>.vv</code>)";
+      ? '<a class="btn btn-sm btn-accent" href="' + esc(spiceURL) + '" data-spice-link="1">▣ Open SPICE (.vv)</a> &nbsp;<code>lab connect ' + esc(vm.vmid_formatted) + "</code> (" + esc(spiceHost) + ":" + vm.spice_port + ")"
+      : '<code>lab connect ' + esc(vm.vmid_formatted) + "</code> (" + esc(spiceHost) + ":" + vm.spice_port + " — start the VM to download <code>.vv</code>)";
     const effectiveISO = getEffectiveVMISO(vm);
     const startedRow = vm.started_at
-      ? '<tr><td class="kv-key">Avviata il</td><td class="mono">' + esc(String(vm.started_at).replace("T", " ")) + "</td></tr>"
+      ? '<tr><td class="kv-key">Started At</td><td class="mono">' + esc(String(vm.started_at).replace("T", " ")) + "</td></tr>"
       : "";
 
     setHTMLIfChanged(statsEl,
       '<div class="stat-card"><div class="stat-label">Status</div>' +
         '<div class="stat-value" style="color:' + (vm.running ? "var(--green)" : "var(--text-muted)") + '">' + esc(statusLabel) + "</div>" +
-        '<div class="stat-sub">' + (vm.running ? "PID " + vm.pid + (vm.qmp_status ? " • QMP: " + esc(vm.qmp_status) : "") : "VM ferma") + "</div></div>" +
-      '<div class="stat-card"><div class="stat-label">Accelerazione & CPU</div>' +
+        '<div class="stat-sub">' + (vm.running ? "PID " + vm.pid + (vm.qmp_status ? " • QMP: " + esc(vm.qmp_status) : "") : "VM stopped") + "</div></div>" +
+      '<div class="stat-card"><div class="stat-label">Acceleration & CPU</div>' +
         '<div class="stat-value">' + esc(vm.accel) + " • " + vm.smp + " vCPU</div>" +
         '<div class="stat-sub">' + esc(vm.machine) + " / " + esc(vm.cpu) + "</div></div>" +
-      '<div class="stat-card"><div class="stat-label">RAM & Disco</div>' +
+      '<div class="stat-card"><div class="stat-label">RAM & Disk</div>' +
         '<div class="stat-value">' + esc(vm.ram) + " • " + esc(vm.disk_size) + "</div>" +
-        '<div class="stat-sub">Allocato: ' + esc(vm.has_disk ? formatBytes(vm.disk_bytes) : "non presente") + "</div></div>" +
+        '<div class="stat-sub">Allocated: ' + esc(vm.has_disk ? formatBytes(vm.disk_bytes) : "not present") + "</div></div>" +
       '<div class="stat-card"><div class="stat-label">SSH & SPICE</div>' +
         '<div class="stat-value mono">:' + vm.ssh_port + " / :" + vm.spice_port + "</div>" +
         '<div class="stat-sub mono">' + spiceSubHTML + "</div></div>"
     );
 
-    setHTMLIfChanged(titleEl, esc("Riepilogo VM " + vm.vmid_formatted + " (" + vm.name + ")"));
+    setHTMLIfChanged(titleEl, esc("VM " + vm.vmid_formatted + " Summary (" + vm.name + ")"));
 
     setHTMLIfChanged(tbodyEl,
       '<tr><td class="kv-key">VMID</td><td class="mono">' + esc(vm.vmid_formatted) + "</td></tr>" +
-      '<tr><td class="kv-key">Architettura / Profilo</td><td class="mono">' + esc(vm.arch) + " / " + esc(vm.profile) + "</td></tr>" +
-      '<tr><td class="kv-key">Binario QEMU</td><td class="mono">' + esc(vm.qemu_bin) + " — " + esc(rtDesc) + "</td></tr>" +
-      '<tr><td class="kv-key">Immagine ISO</td><td class="mono">' + esc(effectiveISO || "Nessuna (boot da disco UEFI)") + "</td></tr>" +
+      '<tr><td class="kv-key">Architecture / Profile</td><td class="mono">' + esc(vm.arch) + " / " + esc(vm.profile) + "</td></tr>" +
+      '<tr><td class="kv-key">QEMU Binary</td><td class="mono">' + esc(vm.qemu_bin) + " — " + esc(rtDesc) + "</td></tr>" +
+      '<tr><td class="kv-key">ISO Image</td><td class="mono">' + esc(effectiveISO || "None (UEFI disk boot)") + "</td></tr>" +
       startedRow +
-      '<tr><td class="kv-key">Viewer SPICE</td><td class="mono">' + spiceViewerHTML + "</td></tr>" +
-      '<tr><td class="kv-key">Accesso SSH</td><td class="mono"><code>lab connect ssh ' + esc(vm.vmid_formatted) + "</code> (ssh -p " + vm.ssh_port + " " + esc(sshUser) + "@" + esc(sshHost) + ")</td></tr>" +
-      '<tr><td class="kv-key">Log Seriale</td><td class="mono">' + esc(vm.log_file) + "</td></tr>"
+      '<tr><td class="kv-key">SPICE Viewer</td><td class="mono">' + spiceViewerHTML + "</td></tr>" +
+      '<tr><td class="kv-key">SSH Access</td><td class="mono"><code>lab connect ssh ' + esc(vm.vmid_formatted) + "</code> (ssh -p " + vm.ssh_port + " " + esc(sshUser) + "@" + esc(sshHost) + ")</td></tr>" +
+      '<tr><td class="kv-key">Serial Log</td><td class="mono">' + esc(vm.log_file) + "</td></tr>"
     );
   }
 
@@ -632,7 +632,7 @@
         if (cur === entry) {
           cur.promise = null;
         }
-        showBanner("Errore salvataggio ISO su VM " + vm.vmid_formatted + ": " + err.message, true);
+        showBanner("Failed to save ISO on VM " + vm.vmid_formatted + ": " + err.message, true);
       });
 
     entry.promise = reqPromise;
@@ -683,7 +683,7 @@
     }
     quickWrap.classList.remove("hidden");
 
-    const emptyLabel = "— Boot da disco qcow2 (nessuna ISO) —";
+    const emptyLabel = "— Boot from qcow2 disk (no ISO) —";
     const targetISO = getEffectiveVMISO(vm);
     const sig = computeISOsSignature(state.isos, targetISO);
     let sel = document.getElementById("quick-boot-iso");
@@ -692,7 +692,7 @@
     if (!sel || !btnQuick) {
       quickWrap.innerHTML =
         '<div class="panel">' +
-          '<div class="panel-header"><span>Avvio Rapido VM ' + esc(vm.vmid_formatted) + "</span></div>" +
+          '<div class="panel-header"><span>Quick Boot VM ' + esc(vm.vmid_formatted) + "</span></div>" +
           '<div class="panel-body" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">' +
             '<select id="quick-boot-iso" class="form-control" style="flex:1;min-width:240px;max-width:520px;">' +
               buildISOOptionsHTML(state.isos, targetISO, emptyLabel) +
@@ -751,11 +751,11 @@
     const cfgLabel = vm.config_file || ("qemu-server/" + vm.vmid + ".conf");
     setContentView("vm-hardware:" + vm.vmid,
       '<div class="panel">' +
-        '<div class="panel-header"><span>Configurazione Hardware — VM ' + esc(vm.vmid_formatted) + '</span><span class="mono">' + esc(cfgLabel) + " · " + esc(vm.accel) + "</span></div>" +
+        '<div class="panel-header"><span>Hardware Configuration — VM ' + esc(vm.vmid_formatted) + '</span><span class="mono">' + esc(cfgLabel) + " · " + esc(vm.accel) + "</span></div>" +
         '<table class="pve-table"><tbody>' +
           '<tr><td class="kv-key">Memory</td><td class="mono">' + esc(vm.ram) + "</td></tr>" +
           '<tr><td class="kv-key">Processors</td><td class="mono">' + vm.smp + " vCPU (cpu=" + esc(vm.cpu) + ", accel=" + esc(vm.accel) + ")</td></tr>" +
-          '<tr><td class="kv-key">BIOS / Firmware</td><td class="mono">ovmf (UEFI EDK2 + nvram.fd ' + (vm.has_nvram ? "presente" : "auto-generato") + ")</td></tr>" +
+          '<tr><td class="kv-key">BIOS / Firmware</td><td class="mono">ovmf (UEFI EDK2 + nvram.fd ' + (vm.has_nvram ? "present" : "auto-generated") + ")</td></tr>" +
           '<tr><td class="kv-key">Machine</td><td class="mono">' + esc(vm.machine) + "</td></tr>" +
           '<tr><td class="kv-key">Display (vga)</td><td class="mono">' + esc(vm.display_device) + " (" + esc(vm.display_res) + "), SPICE " + esc(vm.spice_host) + ":" + vm.spice_port + ", vdagent=on</td></tr>" +
           '<tr><td class="kv-key">Hard Disk (scsi0)</td><td class="mono">' + esc(diskLabel) + " (size=" + esc(vm.disk_size) + ", alloc=" + esc(formatBytes(vm.disk_bytes)) + ")</td></tr>" +
@@ -769,8 +769,8 @@
   function renderVMConsole(vm) {
     const logObj = state.logsCache;
     const content = logObj && logObj.exists
-      ? (logObj.content || "[File di log vuoto — in attesa di output seriale dal guest...]")
-      : "[Nessun log seriale presente per VM " + vm.vmid_formatted + " (" + vm.log_file + "). Avvia la VM per registrare la console seriale.]";
+      ? (logObj.content || "[Log file is empty — waiting for guest serial output...]")
+      : "[No serial log found for VM " + vm.vmid_formatted + " (" + vm.log_file + "). Start the VM to record serial console output.]";
 
     const viewKey = "vm-console:" + vm.vmid;
     let pre = document.getElementById("log-pre");
@@ -780,13 +780,13 @@
       els.content.innerHTML =
         '<div class="panel">' +
           '<div class="panel-header log-toolbar">' +
-            '<span>Console Seriale / Log — <code class="mono">' + esc(vm.log_file) + "</code></span>" +
+            '<span>Serial Console / Log — <code class="mono">' + esc(vm.log_file) + "</code></span>" +
             '<div style="display:flex;gap:8px;align-items:center;">' +
               '<label style="font-size:12px;font-weight:400;color:var(--text-muted);display:flex;align-items:center;gap:4px;">' +
                 '<input type="checkbox" id="chk-log-follow"' + (state.autoRefreshLogs ? " checked" : "") + "> Auto-refresh" +
               "</label>" +
-              '<button type="button" class="btn btn-sm" id="btn-reload-log">↻ Ricarica Log</button>' +
-              '<button type="button" class="btn btn-sm btn-accent" id="btn-console-spice">▣ Apri SPICE (.vv)</button>' +
+              '<button type="button" class="btn btn-sm" id="btn-reload-log">↻ Reload Log</button>' +
+              '<button type="button" class="btn btn-sm btn-accent" id="btn-console-spice">▣ Open SPICE (.vv)</button>' +
             "</div>" +
           "</div>" +
           '<pre class="log-pre" id="log-pre"></pre>' +
@@ -809,8 +809,8 @@
     if (btnSpice) {
       btnSpice.disabled = state.busy || !vm.running;
       btnSpice.title = vm.running
-        ? "Scarica " + spiceEndpointURL(vm) + " (virt-viewer)"
-        : "Avvia la VM per aprire la console SPICE";
+        ? "Download " + spiceEndpointURL(vm) + " (virt-viewer)"
+        : "Start the VM to open the SPICE console";
     }
 
     if (pre && pre.textContent !== content) {
@@ -828,10 +828,10 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(bodyObj || {}),
       });
-      showBanner(res.output || ("Operazione '" + action + "' eseguita su VM " + vmidStr), false);
+      showBanner(res.output || ("Action '" + action + "' executed on VM " + vmidStr), false);
       await refreshAll(true);
     } catch (err) {
-      showBanner("Errore " + action + " VM " + vmidStr + ": " + err.message, true);
+      showBanner("Failed to " + action + " VM " + vmidStr + ": " + err.message, true);
     } finally {
       state.busy = false;
       renderToolbarAndTabs();
@@ -853,7 +853,7 @@
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(() => {
         const orig = btn.textContent;
-        btn.textContent = "✓ Copiato";
+        btn.textContent = "✓ Copied";
         setTimeout(() => { btn.textContent = orig; }, 1400);
       });
     }
@@ -881,12 +881,12 @@
             const parsed = JSON.parse(raw);
             if (parsed && parsed.error) errMsg = parsed.error;
           } catch (_) {
-            // Risposta errore non JSON
+            // Non-JSON error response
           }
-          showBanner("Errore console SPICE: " + errMsg, true);
+          showBanner("SPICE console error: " + errMsg, true);
           refreshAll(true);
         } catch (_) {
-          // Ignora frame vuoto
+          // Ignore empty frame
         }
       });
       document.body.appendChild(frame);
@@ -897,7 +897,7 @@
   function openSpiceConsole(vm) {
     if (!vm) return;
     if (!vm.running) {
-      showBanner("La VM " + vm.vmid_formatted + " non è in esecuzione: avviala prima di aprire la console SPICE.", true);
+      showBanner("VM " + vm.vmid_formatted + " is not running: start it before opening the SPICE console.", true);
       return;
     }
     ensureSpiceDownloadFrame();
@@ -917,11 +917,11 @@
     const cliSSH = "lab connect ssh " + vm.vmid_formatted;
     const rawSSH = "ssh -p " + vm.ssh_port + " " + sshUser + "@" + sshHost;
 
-    openModal("Connessione SSH — VM " + vm.vmid_formatted + " (" + vm.name + ")",
-      '<p style="margin-top:0;color:var(--text-muted);">Connettiti via SSH alla porta inoltrata sull\'host:</p>' +
-      '<div class="cmd-box"><code class="mono">' + esc(cliSSH) + '</code><button type="button" class="btn btn-sm btn-accent" data-copy="' + esc(cliSSH) + '">Copia</button></div>' +
-      '<div class="cmd-box"><code class="mono">' + esc(rawSSH) + '</code><button type="button" class="btn btn-sm" data-copy="' + esc(rawSSH) + '">Copia</button></div>' +
-      '<div class="modal-actions"><button type="button" class="btn" id="modal-cancel">Chiudi</button></div>'
+    openModal("SSH Connection — VM " + vm.vmid_formatted + " (" + vm.name + ")",
+      '<p style="margin-top:0;color:var(--text-muted);">Connect via SSH using the forwarded host port:</p>' +
+      '<div class="cmd-box"><code class="mono">' + esc(cliSSH) + '</code><button type="button" class="btn btn-sm btn-accent" data-copy="' + esc(cliSSH) + '">Copy</button></div>' +
+      '<div class="cmd-box"><code class="mono">' + esc(rawSSH) + '</code><button type="button" class="btn btn-sm" data-copy="' + esc(rawSSH) + '">Copy</button></div>' +
+      '<div class="modal-actions"><button type="button" class="btn" id="modal-cancel">Close</button></div>'
     );
 
     els.modalBody.querySelectorAll("[data-copy]").forEach((btn) => {
@@ -932,10 +932,10 @@
 
   function openStopModal(vm) {
     openModal("Stop VM " + vm.vmid_formatted + " (" + vm.name + ")",
-      '<p style="margin-top:0;">Scegli la modalità di arresto per la VM <strong>' + esc(vm.vmid_formatted) + "</strong>:</p>" +
+      '<p style="margin-top:0;">Choose how to stop VM <strong>' + esc(vm.vmid_formatted) + "</strong>:</p>" +
       '<div class="modal-actions">' +
-        '<button type="button" class="btn" id="modal-cancel">Annulla</button>' +
-        '<button type="button" class="btn btn-warning" id="btn-graceful-stop">■ Shutdown ACPI (QMP)</button>' +
+        '<button type="button" class="btn" id="modal-cancel">Cancel</button>' +
+        '<button type="button" class="btn btn-warning" id="btn-graceful-stop">■ ACPI Shutdown (QMP)</button>' +
         '<button type="button" class="btn btn-danger" id="btn-hard-stop">⚡ Hard Stop (--force)</button>' +
       "</div>"
     );
@@ -952,15 +952,15 @@
 
   function openDestroyModal(vm) {
     const runningWarn = vm.running
-      ? '<p style="color:var(--amber);">La VM è attualmente in esecuzione (PID ' + vm.pid + '). Confermando verrà fermata forzatamente ed eliminata.</p>'
+      ? '<p style="color:var(--amber);">This VM is currently running (PID ' + vm.pid + "). Confirming will forcefully stop and delete it.</p>"
       : "";
     openModal("Destroy VM " + vm.vmid_formatted + " (" + vm.name + ")",
-      '<p style="margin-top:0;">Eliminare definitivamente disco qcow2, NVRAM e configurazione di <strong>VM ' +
+      '<p style="margin-top:0;">Permanently delete the qcow2 disk, NVRAM, and configuration of <strong>VM ' +
       esc(vm.vmid_formatted) + " (" + esc(vm.arch + "/" + vm.profile) + ")</strong>?</p>" +
       runningWarn +
       '<div class="modal-actions">' +
-        '<button type="button" class="btn" id="modal-cancel">Annulla</button>' +
-        '<button type="button" class="btn btn-danger" id="btn-confirm-destroy">✕ Elimina definitivamente</button>' +
+        '<button type="button" class="btn" id="modal-cancel">Cancel</button>' +
+        '<button type="button" class="btn btn-danger" id="btn-confirm-destroy">✕ Destroy Permanently</button>' +
       "</div>"
     );
     document.getElementById("modal-cancel").addEventListener("click", closeModal);
@@ -971,13 +971,13 @@
       try {
         const url = "/api/vms/" + vm.vmid_formatted + (vm.running ? "?force=1" : "");
         const res = await apiJSON(url, { method: "DELETE" });
-        showBanner(res.output || ("VM " + vm.vmid_formatted + " eliminata."), false);
+        showBanner(res.output || ("VM " + vm.vmid_formatted + " destroyed."), false);
         delete state.vmISOSelection[vm.vmid];
         state.selectedType = "host";
         state.selectedVMID = null;
         await refreshAll(true);
       } catch (err) {
-        showBanner("Errore destroy VM " + vm.vmid_formatted + ": " + err.message, true);
+        showBanner("Failed to destroy VM " + vm.vmid_formatted + ": " + err.message, true);
       } finally {
         state.busy = false;
         renderToolbarAndTabs();
@@ -998,27 +998,27 @@
     }
 
     const normPrefillISO = normalizeISOValue(prefillISO, state.isos);
-    const isoOpts = buildISOOptionsHTML(state.isos, normPrefillISO, "— Nessuna ISO —");
+    const isoOpts = buildISOOptionsHTML(state.isos, normPrefillISO, "— No ISO —");
 
-    openModal("+ Crea Nuova VM",
+    openModal("+ Create New VM",
       '<form id="form-create-vm">' +
         '<div class="form-grid">' +
           '<div class="form-group">' +
-            "<label>Architettura</label>" +
+            "<label>Architecture</label>" +
             '<select class="form-control" name="arch" id="create-arch">' + archOpts + "</select>" +
           "</div>" +
           '<div class="form-group">' +
-            "<label>Profilo (es. test, furnace, eggs)</label>" +
+            "<label>Profile (e.g. test, furnace, eggs)</label>" +
             '<input type="text" class="form-control" name="profile" value="test" required pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}">' +
           "</div>" +
         "</div>" +
         '<div class="form-grid">' +
           '<div class="form-group">' +
-            "<label>VMID (01–99, vuoto = auto)</label>" +
+            "<label>VMID (01–99, empty = auto)</label>" +
             '<input type="number" class="form-control" name="vmid" id="create-vmid" min="1" max="99" placeholder="Auto">' +
           "</div>" +
           '<div class="form-group">' +
-            "<label>Disco qcow2</label>" +
+            "<label>qcow2 Disk</label>" +
             '<input type="text" class="form-control" name="disk_size" value="32G">' +
           "</div>" +
         "</div>" +
@@ -1028,20 +1028,20 @@
             '<input type="number" class="form-control" name="smp" value="4" min="1" max="64">' +
           "</div>" +
           '<div class="form-group">' +
-            "<label>Memoria RAM</label>" +
+            "<label>RAM</label>" +
             '<input type="text" class="form-control" name="ram" value="4G">' +
           "</div>" +
         "</div>" +
         '<div class="form-group">' +
-          "<label>Immagine ISO (opzionale)</label>" +
+          "<label>ISO Image (optional)</label>" +
           '<select class="form-control" name="iso" id="create-iso">' + isoOpts + "</select>" +
         "</div>" +
         '<label style="display:flex;align-items:center;gap:7px;font-size:12px;margin-top:4px;">' +
-          '<input type="checkbox" name="start_after_create"' + (normPrefillISO ? " checked" : "") + "> Avvia subito la VM dopo la creazione" +
+          '<input type="checkbox" name="start_after_create"' + (normPrefillISO ? " checked" : "") + "> Start VM immediately after creation" +
         "</label>" +
         '<div class="modal-actions">' +
-          '<button type="button" class="btn" id="modal-cancel">Annulla</button>' +
-          '<button type="submit" class="btn btn-accent">Crea VM</button>' +
+          '<button type="button" class="btn" id="modal-cancel">Cancel</button>' +
+          '<button type="submit" class="btn btn-accent">Create VM</button>' +
         "</div>" +
       "</form>"
     );
@@ -1091,7 +1091,7 @@
           const savedISO = normalizeISOValue((res.vm && res.vm.iso) !== undefined ? res.vm.iso : payload.iso, state.isos);
           state.vmISOSelection[res.vmid] = { value: savedISO, dirty: false, promise: null };
         }
-        showBanner(res.output || ("Creata VM " + String(res.vmid).padStart(2, "0")), false);
+        showBanner(res.output || ("Created VM " + String(res.vmid).padStart(2, "0")), false);
         await refreshAll(true);
         if (res.vmid) {
           state.selectedType = "vm";
@@ -1102,7 +1102,7 @@
           renderContent();
         }
       } catch (err) {
-        showBanner("Errore creazione VM: " + err.message, true);
+        showBanner("Failed to create VM: " + err.message, true);
       } finally {
         state.busy = false;
         renderToolbarAndTabs();
@@ -1176,7 +1176,7 @@
 
   els.content.addEventListener("click", (ev) => {
     const spiceLink = ev.target.closest("[data-spice-link]");
-    if (spiceLink && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && ev.button === 0) {
+    if (spiceLink && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.button) {
       ev.preventDefault();
       const vm = currentVM();
       if (vm) openSpiceConsole(vm);

@@ -16,10 +16,10 @@ import (
 	"github.com/pieroproietti/penguins-lab/internal/web"
 )
 
-// AppVersion identifica la versione di build di `lab` (sovrascrivibile via -ldflags "-X github.com/pieroproietti/penguins-lab/internal/cli.AppVersion=...").
+// AppVersion identifies the build version of `lab` (overridable via -ldflags "-X github.com/pieroproietti/penguins-lab/internal/cli.AppVersion=...").
 var AppVersion = "devel"
 
-// App incapsula gli stream I/O e la risoluzione percorsi per la CLI `lab`.
+// App encapsulates I/O streams and path resolution for the `lab` CLI.
 type App struct {
 	PathsFinder   func() (config.Paths, error)
 	PathsWithHome func(home string) (config.Paths, error)
@@ -30,7 +30,7 @@ type App struct {
 	Err           io.Writer
 }
 
-// Execute esegue la CLI con os.Args[1:] e gli stream standard del processo.
+// Execute runs the CLI with os.Args[1:] and standard process streams.
 func Execute() error {
 	app := App{
 		PathsWithHome: config.ResolvePaths,
@@ -48,8 +48,8 @@ func (a App) geteuid() int {
 	return os.Geteuid()
 }
 
-// requireRoot verifica che il comando venga eseguito con privilegi di root (euid == 0).
-// In assenza di sudo restituisce un messaggio esplicito senza toccare il filesystem.
+// requireRoot verifies that the command runs with root privileges (euid == 0).
+// Without sudo it returns a clear message without touching the filesystem.
 func (a App) requireRoot(cmd string, args ...string) error {
 	if a.geteuid() == 0 {
 		return nil
@@ -58,10 +58,10 @@ func (a App) requireRoot(cmd string, args ...string) error {
 	if len(args) > 0 {
 		suggested += " " + strings.Join(args, " ")
 	}
-	return fmt.Errorf("'%s' richiede privilegi di root. Esegui: %s", cmd, suggested)
+	return fmt.Errorf("'%s' requires root privileges. Run: %s", cmd, suggested)
 }
 
-// Run instrada il sottocomando CLI richiesto applicando eventuali opzioni globali (es. --home).
+// Run dispatches the requested CLI subcommand while applying global options (e.g. --home).
 func (a App) Run(args []string) error {
 	home, restArgs, err := extractGlobalFlags(args)
 	if err != nil {
@@ -120,48 +120,48 @@ func (a App) Run(args []string) error {
 	case "completion":
 		return a.runCompletion(rest)
 	default:
-		return fmt.Errorf("comando sconosciuto %q (esegui 'lab help' per l'elenco comandi)", sub)
+		return fmt.Errorf("unknown command %q (run 'lab help' for available commands)", sub)
 	}
 }
 
 func (a App) printUsage() {
-	fmt.Fprintf(a.Out, `Penguins Lab (%s) — Orchestratore QEMU/KVM multi-architettura in stile Proxmox VE
+	fmt.Fprintf(a.Out, `Penguins Lab (%s) — Proxmox VE-style multi-architecture QEMU/KVM orchestrator
 
-Uso:
-  lab <comando> [argomenti] [opzioni]
-  sudo lab <comando> [argomenti] [opzioni]
+Usage:
+  lab <command> [arguments] [options]
+  sudo lab <command> [arguments] [options]
 
-Gestione VM (<vmid> 01–99 oppure <arch> <profilo>):
-  create <arch> <profilo> [--vmid N]     Crea una nuova VM (<vmid>.conf + qcow2)      [sudo]
-  start <vmid> [--iso FILE]              Avvia una VM (alias: up)                     [sudo]
-  stop <vmid> [--force]                  Arresta una VM (ACPI QMP -> SIGTERM)         [sudo]
-  reboot <vmid>                          Riavvia a caldo una VM attiva via QMP        [sudo]
-  destroy <vmid> [--yes]                 Elimina definitivamente VM, disco e config   [sudo]
-  connect <vmid>                         Apre il viewer grafico SPICE (.vv) della VM
-  connect ssh <vmid> [utente]            Apre una sessione SSH verso la VM (alias: ssh)
-  list                                   Elenca tutte le VM e il loro stato (alias: status)
+VM Management (<vmid> 01–99 or <arch> <profile>):
+  create <arch> <profile> [--vmid N]     Create a new VM (<vmid>.conf + qcow2)        [sudo]
+  start <vmid> [--iso FILE]              Start a VM (alias: up)                       [sudo]
+  stop <vmid> [--force]                  Stop a VM (ACPI QMP -> SIGTERM)              [sudo]
+  reboot <vmid>                          Warm-reboot a running VM via QMP             [sudo]
+  destroy <vmid> [--yes]                 Permanently delete VM, disk, and config      [sudo]
+  connect <vmid>                         Open the graphical SPICE viewer (.vv)
+  connect ssh <vmid> [user]              Open an SSH session to the VM (alias: ssh)
+  list                                   List all VMs and their status (alias: status)
 
-Demone Web (http://%s):
-  start [--addr %s]          Avvia il demone Web UI in background         [sudo]
-  stop                                   Arresta il demone Web UI in background       [sudo]
-  web [--addr %s]            Avvia il server Web UI in foreground
+Web Daemon (http://%s):
+  start [--addr %s]          Start the Web UI daemon in the background    [sudo]
+  stop                                   Stop the background Web UI daemon            [sudo]
+  web [--addr %s]            Run the Web UI server in the foreground
 
-Sistema:
-  setup [arch...|host|all] [--check]     Prepara pacchetti QEMU/UEFI o runtime PVE    [sudo]
-  uninstall [--purge] [--yes]            Disinstalla lab e gli asset di sistema       [sudo]
-  completion [bash|zsh|fish]             Genera script di autocompletion shell
-  version                                Mostra la versione di penguins-lab
-  help                                   Mostra questo messaggio di aiuto
+System:
+  setup [arch...|host|all] [--check]     Prepare QEMU/UEFI packages or PVE runtime    [sudo]
+  uninstall [--purge] [--yes]            Uninstall lab and system assets              [sudo]
+  completion [bash|zsh|fish]             Generate shell autocompletion scripts
+  version                                Show penguins-lab version
+  help                                   Show this help message
 
-Opzioni globali:
-  --home <path> / PENGUINS_LAB_HOME      Override directory dati (es. per test isolati)
-  PENGUINS_LAB_ISO_DIR                   Override directory immagini ISO
+Global options:
+  --home <path> / PENGUINS_LAB_HOME      Override data directory (e.g. for isolated tests)
+  PENGUINS_LAB_ISO_DIR                   Override ISO images directory
 
-Percorsi FHS standard:
-  /usr/local/bin/lab                     Binario CLI e server Web UI integrato
-  /usr/lib/penguins-lab/                 Profili architetture (archs/) e runtime isolato (runtime/)
-  /var/lib/penguins-lab/                 Config VM (qemu-server/<vmid>.conf), dischi (vms/<vmid>/) e stato (run/)
-  /var/lib/vz/template/iso/              Storage immagini ISO condiviso con Proxmox VE / penguins-eggs
+Standard FHS paths:
+  /usr/local/bin/lab                     CLI binary and built-in Web UI server
+  /usr/lib/penguins-lab/                 Architecture profiles (archs/) and isolated runtime (runtime/)
+  /var/lib/penguins-lab/                 VM configs (qemu-server/<vmid>.conf), disks (vms/<vmid>/), and state (run/)
+  /var/lib/vz/template/iso/              ISO storage shared with Proxmox VE / penguins-eggs
 `, AppVersion, web.DefaultAddr, web.DefaultAddr, web.DefaultAddr)
 }
 
@@ -177,10 +177,10 @@ func hasHelpFlag(args []string) bool {
 func (a App) runList(args []string) error {
 	for _, tok := range args {
 		if tok == "-h" || tok == "--help" {
-			fmt.Fprintln(a.Out, "Uso: lab list (alias: status)")
+			fmt.Fprintln(a.Out, "Usage: lab list (alias: status)")
 			return nil
 		}
-		return fmt.Errorf("argomento non supportato per 'list': %s", tok)
+		return fmt.Errorf("unsupported argument for 'list': %s", tok)
 	}
 
 	paths, err := a.PathsFinder()
@@ -203,7 +203,7 @@ func (a App) runList(args []string) error {
 
 func (a App) runCreate(sub string, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Fprintln(a.Out, "Uso: sudo lab create <arch> <profilo> [--vmid N] [--size 32G] [--ram 4G] [--smp 4] [--iso FILE]")
+		fmt.Fprintln(a.Out, "Usage: sudo lab create <arch> <profile> [--vmid N] [--size 32G] [--ram 4G] [--smp 4] [--iso FILE]")
 		return nil
 	}
 	if err := a.requireRoot(sub, args...); err != nil {
@@ -230,7 +230,7 @@ func (a App) runCreate(sub string, args []string) error {
 			i = next
 			n, convErr := strconv.Atoi(val)
 			if convErr != nil {
-				return fmt.Errorf("--vmid %q non valido", val)
+				return fmt.Errorf("invalid --vmid %q", val)
 			}
 			vmid = n
 		case tok == "--size" || tok == "-s" || strings.HasPrefix(tok, "--size="):
@@ -255,7 +255,7 @@ func (a App) runCreate(sub string, args []string) error {
 			i = next
 			n, convErr := strconv.Atoi(val)
 			if convErr != nil || n <= 0 {
-				return fmt.Errorf("--smp %q non valido", val)
+				return fmt.Errorf("invalid --smp %q", val)
 			}
 			smp = n
 		case tok == "--iso" || strings.HasPrefix(tok, "--iso="):
@@ -266,14 +266,14 @@ func (a App) runCreate(sub string, args []string) error {
 			i = next
 			iso = val
 		case strings.HasPrefix(tok, "-"):
-			return fmt.Errorf("opzione sconosciuta per 'create': %s", tok)
+			return fmt.Errorf("unknown option for 'create': %s", tok)
 		default:
 			pos = append(pos, tok)
 		}
 	}
 
 	if len(pos) != 2 {
-		return fmt.Errorf("uso: sudo lab create <arch> <profilo> [--vmid N]")
+		return fmt.Errorf("usage: sudo lab create <arch> <profile> [--vmid N]")
 	}
 
 	paths, err := a.PathsFinder()
@@ -296,7 +296,7 @@ func (a App) runCreate(sub string, args []string) error {
 
 func (a App) runStart(sub string, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Fprintf(a.Out, "Uso:\n  sudo lab start [--addr %s]                                  (avvia il demone Web UI in background)\n  sudo lab start <vmid | arch profilo> [--iso FILE] [--ram 4G] [--smp 4] [--foreground] (avvia una VM)\n", web.DefaultAddr)
+		fmt.Fprintf(a.Out, "Usage:\n  sudo lab start [--addr %s]                                   (start the background Web UI daemon)\n  sudo lab start <vmid | arch profile> [--iso FILE] [--ram 4G] [--smp 4] [--foreground] (start a VM)\n", web.DefaultAddr)
 		return nil
 	}
 	if err := a.requireRoot(sub, args...); err != nil {
@@ -350,11 +350,11 @@ func (a App) runStart(sub string, args []string) error {
 			i = next
 			n, convErr := strconv.Atoi(val)
 			if convErr != nil || n <= 0 {
-				return fmt.Errorf("--smp %q non valido", val)
+				return fmt.Errorf("invalid --smp %q", val)
 			}
 			smp = n
 		case strings.HasPrefix(tok, "-"):
-			return fmt.Errorf("opzione sconosciuta per 'start': %s", tok)
+			return fmt.Errorf("unknown option for 'start': %s", tok)
 		default:
 			pos = append(pos, tok)
 		}
@@ -365,15 +365,15 @@ func (a App) runStart(sub string, args []string) error {
 		return err
 	}
 
-	// Senza argomenti target: avvia il demone integrato della Web UI.
+	// No target arguments: start the built-in Web UI daemon.
 	if len(pos) == 0 {
 		if iso != "" || ram != "" || smp > 0 || foreground {
-			return fmt.Errorf("specifica il target VM (<vmid> o <arch> <profilo>) per le opzioni --iso/--ram/--smp/--foreground")
+			return fmt.Errorf("specify a VM target (<vmid> or <arch> <profile>) for --iso/--ram/--smp/--foreground")
 		}
 		return web.StartDaemon(paths, web.DaemonOptions{Addr: addr}, a.Out)
 	}
 	if hasAddr {
-		return fmt.Errorf("--addr è supportato solo per il demone Web UI ('sudo lab start [--addr ...]')")
+		return fmt.Errorf("--addr is only supported for the Web UI daemon ('sudo lab start [--addr ...]')")
 	}
 
 	inst, rem, err := config.ResolveTarget(paths, pos)
@@ -381,7 +381,7 @@ func (a App) runStart(sub string, args []string) error {
 		return err
 	}
 	if len(rem) > 1 {
-		return fmt.Errorf("troppi argomenti per 'start': %s", strings.Join(rem, " "))
+		return fmt.Errorf("too many arguments for 'start': %s", strings.Join(rem, " "))
 	}
 	if len(rem) == 1 && iso == "" {
 		iso = rem[0]
@@ -400,7 +400,7 @@ func (a App) runStart(sub string, args []string) error {
 
 func (a App) runStop(args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Fprintln(a.Out, "Uso:\n  sudo lab stop                                 (arresta il demone Web UI)\n  sudo lab stop <vmid | arch profilo> [--force] (arresta una VM)")
+		fmt.Fprintln(a.Out, "Usage:\n  sudo lab stop                                  (stop the Web UI daemon)\n  sudo lab stop <vmid | arch profile> [--force]  (stop a VM)")
 		return nil
 	}
 	if err := a.requireRoot("stop", args...); err != nil {
@@ -430,12 +430,12 @@ func (a App) runStop(args []string) error {
 			i = next
 			secs, convErr := strconv.Atoi(val)
 			if convErr != nil || secs <= 0 {
-				return fmt.Errorf("--timeout %q non valido", val)
+				return fmt.Errorf("invalid --timeout %q", val)
 			}
 			timeout = time.Duration(secs) * time.Second
 			hasTimeout = true
 		case strings.HasPrefix(tok, "-"):
-			return fmt.Errorf("opzione sconosciuta per 'stop': %s", tok)
+			return fmt.Errorf("unknown option for 'stop': %s", tok)
 		default:
 			pos = append(pos, tok)
 		}
@@ -459,7 +459,7 @@ func (a App) runStop(args []string) error {
 		return nil
 	}
 
-	// Senza argomenti target: arresta il demone integrato della Web UI (attesa 3s -> SIGKILL).
+	// No target arguments: stop the built-in Web UI daemon (3s wait -> SIGKILL).
 	if len(pos) == 0 {
 		webTimeout := 3 * time.Second
 		if hasTimeout {
@@ -473,14 +473,14 @@ func (a App) runStop(args []string) error {
 		return err
 	}
 	if len(rem) > 0 {
-		return fmt.Errorf("argomenti non attesi per 'stop': %s", strings.Join(rem, " "))
+		return fmt.Errorf("unexpected arguments for 'stop': %s", strings.Join(rem, " "))
 	}
 	return vm.Stop(paths, inst, vm.StopOptions{Force: force, Timeout: timeout}, a.Out)
 }
 
 func (a App) runReboot(args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Fprintln(a.Out, "Uso: sudo lab reboot <vmid | arch profilo>")
+		fmt.Fprintln(a.Out, "Usage: sudo lab reboot <vmid | arch profile>")
 		return nil
 	}
 	if err := a.requireRoot("reboot", args...); err != nil {
@@ -490,7 +490,7 @@ func (a App) runReboot(args []string) error {
 	var pos []string
 	for _, tok := range args {
 		if strings.HasPrefix(tok, "-") {
-			return fmt.Errorf("opzione sconosciuta per 'reboot': %s", tok)
+			return fmt.Errorf("unknown option for 'reboot': %s", tok)
 		}
 		pos = append(pos, tok)
 	}
@@ -504,7 +504,7 @@ func (a App) runReboot(args []string) error {
 		return err
 	}
 	if len(rem) > 0 {
-		return fmt.Errorf("argomenti non attesi per 'reboot': %s", strings.Join(rem, " "))
+		return fmt.Errorf("unexpected arguments for 'reboot': %s", strings.Join(rem, " "))
 	}
 	return vm.Reboot(paths, inst, a.Out)
 }
@@ -513,11 +513,11 @@ func (a App) runConnect(args []string, forceSSH bool) error {
 	var pos []string
 	for _, tok := range args {
 		if tok == "-h" || tok == "--help" {
-			fmt.Fprintln(a.Out, "Uso:\n  lab connect <vmid | arch profilo>            (viewer SPICE .vv)\n  lab connect ssh <vmid | arch profilo> [user] (SSH)")
+			fmt.Fprintln(a.Out, "Usage:\n  lab connect <vmid | arch profile>            (SPICE .vv viewer)\n  lab connect ssh <vmid | arch profile> [user] (SSH)")
 			return nil
 		}
 		if strings.HasPrefix(tok, "-") {
-			return fmt.Errorf("opzione sconosciuta per 'connect': %s", tok)
+			return fmt.Errorf("unknown option for 'connect': %s", tok)
 		}
 		pos = append(pos, tok)
 	}
@@ -551,7 +551,7 @@ func (a App) runConnect(args []string, forceSSH bool) error {
 		rem = nil
 	}
 	if len(rem) > 0 {
-		return fmt.Errorf("argomenti non attesi per 'connect': %s", strings.Join(rem, " "))
+		return fmt.Errorf("unexpected arguments for 'connect': %s", strings.Join(rem, " "))
 	}
 
 	return vm.Connect(paths, inst, vm.ConnectOptions{
@@ -562,7 +562,7 @@ func (a App) runConnect(args []string, forceSSH bool) error {
 
 func (a App) runDestroy(args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Fprintln(a.Out, "Uso: sudo lab destroy <vmid | arch profilo> [-y|--yes]")
+		fmt.Fprintln(a.Out, "Usage: sudo lab destroy <vmid | arch profile> [-y|--yes]")
 		return nil
 	}
 	if err := a.requireRoot("destroy", args...); err != nil {
@@ -580,7 +580,7 @@ func (a App) runDestroy(args []string) error {
 			assumeYes = true
 		default:
 			if strings.HasPrefix(tok, "-") {
-				return fmt.Errorf("opzione sconosciuta per 'destroy': %s", tok)
+				return fmt.Errorf("unknown option for 'destroy': %s", tok)
 			}
 			pos = append(pos, tok)
 		}
@@ -595,14 +595,14 @@ func (a App) runDestroy(args []string) error {
 		return err
 	}
 	if len(rem) > 0 {
-		return fmt.Errorf("argomenti non attesi per 'destroy': %s", strings.Join(rem, " "))
+		return fmt.Errorf("unexpected arguments for 'destroy': %s", strings.Join(rem, " "))
 	}
 
 	if !assumeYes {
-		fmt.Fprintf(a.Out, "Eliminare definitivamente la VM %s (%s/%s)? [y/N] ",
+		fmt.Fprintf(a.Out, "Permanently delete VM %s (%s/%s)? [y/N] ",
 			config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
 		if !setup.Confirm(a.In) {
-			return fmt.Errorf("operazione annullata")
+			return fmt.Errorf("operation canceled")
 		}
 	}
 
@@ -620,7 +620,7 @@ func (a App) runSetup(sub string, args []string) error {
 	for _, tok := range args {
 		switch tok {
 		case "-h", "--help":
-			fmt.Fprintln(a.Out, "Uso: sudo lab setup [arch...|host|all] [--check] [-y|--yes] [--no-gui]")
+			fmt.Fprintln(a.Out, "Usage: sudo lab setup [arch...|host|all] [--check] [-y|--yes] [--no-gui]")
 			return nil
 		case "--check":
 			checkOnly = true
@@ -630,7 +630,7 @@ func (a App) runSetup(sub string, args []string) error {
 			noGUI = true
 		default:
 			if strings.HasPrefix(tok, "-") {
-				return fmt.Errorf("opzione sconosciuta per 'setup': %s", tok)
+				return fmt.Errorf("unknown option for 'setup': %s", tok)
 			}
 			archs = append(archs, tok)
 		}
@@ -670,19 +670,19 @@ func (a App) runUninstall(args []string) error {
 		tok := args[i]
 		switch {
 		case tok == "-h" || tok == "--help":
-			fmt.Fprint(a.Out, `Uso:
-  sudo lab uninstall [opzioni]
+			fmt.Fprint(a.Out, `Usage:
+  sudo lab uninstall [options]
 
-Ferma il demone Web UI se attivo e rimuove /usr/local/bin/lab, le autocompletion shell e /usr/lib/penguins-lab/,
-conservando /var/lib/penguins-lab/ (VM e config) e /var/lib/vz/template/iso/.
+Stops the Web UI daemon if running and removes /usr/local/bin/lab, shell completions, and /usr/lib/penguins-lab/,
+preserving /var/lib/penguins-lab/ (VMs and configs) and /var/lib/vz/template/iso/.
 
-Opzioni:
-  --purge            Rimuove anche /var/lib/penguins-lab/ e ~/.local/share/penguins-lab/ (senza mai toccare /var/lib/vz/template/iso/)
-  -y, --yes          Salta la richiesta di conferma interattiva per --purge
-  --prefix <dir>     Directory di installazione del binario (default: /usr/local/bin, più controllo /usr/bin)
-  --usr-bin          Punta esplicitamente a /usr/bin
-  --root <dir>       Filesystem radice target (default: /)
-  -h, --help         Mostra questo messaggio di aiuto
+Options:
+  --purge            Also remove /var/lib/penguins-lab/ and ~/.local/share/penguins-lab/ (never touches /var/lib/vz/template/iso/)
+  -y, --yes          Skip interactive confirmation prompt for --purge
+  --prefix <dir>     Binary installation directory (default: /usr/local/bin, plus /usr/bin check)
+  --usr-bin          Explicitly target /usr/bin
+  --root <dir>       Target root filesystem (default: /)
+  -h, --help         Show this help message
 `)
 			return nil
 		case tok == "--purge":
@@ -707,7 +707,7 @@ Opzioni:
 			i = next
 			rootDir = val
 		default:
-			return fmt.Errorf("opzione o argomento non supportato per 'uninstall': %s", tok)
+			return fmt.Errorf("unsupported option or argument for 'uninstall': %s", tok)
 		}
 	}
 
@@ -755,7 +755,7 @@ func (a App) runWeb(args []string) error {
 		tok := args[i]
 		switch {
 		case tok == "-h" || tok == "--help":
-			fmt.Fprintf(a.Out, "Uso: lab web [--addr %s]\n", web.DefaultAddr)
+			fmt.Fprintf(a.Out, "Usage: lab web [--addr %s]\n", web.DefaultAddr)
 			return nil
 		case tok == "--addr" || strings.HasPrefix(tok, "--addr="):
 			val, next, err := takeFlagVal(args, i, "--addr")
@@ -765,7 +765,7 @@ func (a App) runWeb(args []string) error {
 			i = next
 			addr = val
 		default:
-			return fmt.Errorf("opzione sconosciuta per 'web': %s", tok)
+			return fmt.Errorf("unknown option for 'web': %s", tok)
 		}
 	}
 
@@ -794,7 +794,7 @@ func extractGlobalFlags(args []string) (home string, rest []string, err error) {
 				return "", nil, flagErr
 			}
 			if val == "" {
-				return "", nil, fmt.Errorf("valore mancante per --home")
+				return "", nil, fmt.Errorf("missing value for --home")
 			}
 			home = val
 			i = next
@@ -817,12 +817,12 @@ func takeFlagVal(args []string, idx int, flagName string) (string, int, error) {
 	if eq := strings.IndexByte(tok, '='); eq >= 0 {
 		val := strings.TrimSpace(tok[eq+1:])
 		if val == "" {
-			return "", idx, fmt.Errorf("valore mancante per %s", flagName)
+			return "", idx, fmt.Errorf("missing value for %s", flagName)
 		}
 		return val, idx, nil
 	}
 	if idx+1 >= len(args) {
-		return "", idx, fmt.Errorf("valore mancante per %s", flagName)
+		return "", idx, fmt.Errorf("missing value for %s", flagName)
 	}
 	return strings.TrimSpace(args[idx+1]), idx + 1, nil
 }

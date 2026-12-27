@@ -1,95 +1,99 @@
 # Penguins Lab
 
-Orchestratore **QEMU/KVM multi-architettura** in stile **Proxmox VE** pensato per il testing e lo sviluppo di [`penguins-eggs`](https://github.com/pieroproietti/penguins-eggs), scritto in **Go puro** con zero dipendenze Node.js/npm, nessun database e asset Web completamente embeddati (`//go:embed`) in un singolo binario statico `lab`.
+**Proxmox VE-style multi-architecture QEMU/KVM orchestrator** designed for testing and developing [`penguins-eggs`](https://github.com/pieroproietti/penguins-eggs). Written in **pure Go** with zero Node.js/npm dependencies, no database, and Web UI assets fully embedded (`//go:embed`) into a single static `lab` binary.
 
-## Principi architetturali
+## Architectural Principles
 
-- **Binario unico (`lab`)** statico (`CGO_ENABLED=0`) con CLI e Web UI integrate.
-- **Core unico (`internal/config`, `internal/vm`, `internal/setup`)** condiviso 1:1 tra CLI e API REST, senza logica duplicata.
-- **Simmetria con Proxmox VE senza conflitti**:
-  - Range VMID **`01–99`** (formattati `%02d`, lasciando `100+` a Proxmox VE):
+- **Single static binary (`lab`)** (`CGO_ENABLED=0`) bundling both the CLI and the built-in Web UI.
+- **Unified core (`internal/config`, `internal/vm`, `internal/setup`)** shared 1:1 between the CLI and the REST API with zero duplicated logic.
+- **Conflict-free symmetry with Proxmox VE**:
+  - VMID range **`01–99`** (formatted `%02d`, leaving `100+` to Proxmox VE):
     - `10–19` → `amd64` (`x86_64`) — `q35` + OVMF UEFI
     - `20–29` → `arm64` (`aarch64`) — `virt` + `cortex-a72` / `host` + AAVMF UEFI
-    - `30–39` → `loong64` (`loongarch64`) — `virt` + `la464` / `host` + UEFI LoongArch64
-    - `40–49` → `riscv64` — `virt,acpi=off` + `rv64` / `host` + OpenSBI + UEFI RISC-V
-  - Porte deterministiche prive di collisioni per VMID: **SSH `2200 + vmid`** (`2201–2299`), **SPICE `5900 + vmid`** (`5901–5999`).
-  - Web UI di default su **`127.0.0.1:7006`** (Proxmox VE usa `8006`).
-  - Guardia automatica su host Proxmox VE in `lab setup <arch>`: estrae i pacchetti `.deb` mancanti nel runtime isolato `/usr/lib/penguins-lab/runtime/` senza toccare `pve-qemu-kvm`.
-- **KVM nativo automatico + fallback TCG**: usa `-enable-kvm -cpu host` quando `runtime.GOARCH` coincide con l'architettura della VM e `/dev/kvm` è accessibile in R/W; usa emulazione TCG sulle altre architetture.
-- **Risoluzione runtime FHS**: priorità a `/usr/lib/penguins-lab/runtime/` (isolato) con fallback automatico sui pacchetti Debian di sistema.
+    - `30–39` → `loong64` (`loongarch64`) — `virt` + `la464` / `host` + LoongArch64 UEFI
+    - `40–49` → `riscv64` — `virt,acpi=off` + `rv64` / `host` + OpenSBI + RISC-V UEFI
+  - Deterministic, collision-free ports per VMID: **SSH `2200 + vmid`** (`2201–2299`), **SPICE `5900 + vmid`** (`5901–5999`).
+  - Default Web UI address on **`127.0.0.1:7006`** (Proxmox VE uses `8006`).
+  - Automatic Proxmox VE host guard in `lab setup <arch>`: extracts missing `.deb` packages into the isolated runtime `/usr/lib/penguins-lab/runtime/` without modifying `pve-qemu-kvm`.
+- **Automatic native KVM + TCG fallback**: enables `-enable-kvm -cpu host` whenever `runtime.GOARCH` matches the guest architecture and `/dev/kvm` is accessible R/W; falls back to TCG emulation for cross-architecture guests.
+- **FHS runtime resolution**: prioritizes `/usr/lib/penguins-lab/runtime/` (isolated) with transparent fallback to Debian system packages.
 
-## Compilazione, installer `lab-setup-<arch>`, disinstallazione FHS e test
+## Build, `lab-setup-<arch>` Installer, FHS Uninstall & Tests
 
-Allineato allo schema di `penguins-eggs`, `penguins-lab` genera un installer statico auto-contenuto per architettura (`lab-setup-<arch>`) che incorpora il binario `lab`, i profili `archs/` (ed eventuale `runtime/`):
+Following the `penguins-eggs` distribution workflow, `penguins-lab` produces a self-contained static installer per architecture (`lab-setup-<arch>`) embedding the `lab` binary, `archs/` profiles, and optional `runtime/`:
 
 ```bash
-make build              # compila ./lab per l'host corrente (-ldflags="-s -w")
-make build-all          # cross-compila lab-amd64, lab-arm64, lab-riscv64, lab-loong64
-make setup              # genera l'installer statico ./lab-setup-<host_arch> (o TARGET_ARCH=arm64)
-make setup-all          # genera lab-setup-amd64, lab-setup-arm64, lab-setup-riscv64, lab-setup-loong64
-make release            # prepara tutti i binari e gli installer per architettura in dist/
-make test               # esegue tutti gli unit test (go test -count=1 ./...)
+make build              # build ./lab for the current host (-ldflags="-s -w")
+make build-all          # cross-compile lab-amd64, lab-arm64, lab-riscv64, lab-loong64
+make setup              # build static installer ./lab-setup-<host_arch> (or TARGET_ARCH=arm64)
+make setup-all          # build lab-setup-amd64, lab-setup-arm64, lab-setup-riscv64, lab-setup-loong64
+make release            # package all per-architecture binaries and installers in dist/
+make test               # run all unit tests (go test -count=1 ./...)
 
-# Installazione FHS tramite installer auto-contenuto
-sudo ./lab-setup-amd64              # installa /usr/local/bin/lab, /usr/lib/penguins-lab/{archs,runtime}
-                                    # prepara /var/lib/penguins-lab/{vms,run} per SUDO_USER e verifica ISO
-sudo ./lab-setup-amd64 -y           # installa automaticamente anche eventuali pacchetti host mancanti
+# FHS installation via self-contained installer
+sudo ./lab-setup-amd64              # installs /usr/local/bin/lab, /usr/lib/penguins-lab/{archs,runtime},
+                                    # prepares /var/lib/penguins-lab/{qemu-server,vms,run} for SUDO_USER, and checks ISO dir
+sudo ./lab-setup-amd64 -y           # also installs any missing host packages automatically
 sudo ./lab-setup-amd64 --no-prerequisites
 
-# Disinstallazione (disponibile identica sia da `lab` sia da `lab-setup-<arch>`)
-sudo lab uninstall                  # ferma il demone web, rimuove binario e /usr/lib/penguins-lab/ (conserva VM e ISO)
-sudo lab uninstall --purge          # rimuove anche /var/lib/penguins-lab/ e ~/.local/share/penguins-lab/ (con conferma; MAI /var/lib/vz/template/iso/)
+# Uninstallation (identical behavior from both `lab` and `lab-setup-<arch>`)
+sudo lab uninstall                  # stops web daemon, removes binary, completions, and /usr/lib/penguins-lab/ (keeps VMs & ISOs)
+sudo lab uninstall --purge          # also removes /var/lib/penguins-lab/ and ~/.local/share/penguins-lab/ (with prompt; NEVER touches /var/lib/vz/template/iso/)
 sudo ./lab-setup-amd64 uninstall
 sudo ./lab-setup-amd64 uninstall --purge
 ```
 
-### Schema percorsi FHS e risoluzione
+### FHS Directory Layout & Path Resolution
 
-1. **Schema FHS standard**:
-   - Binario: `/usr/local/bin/lab` (fallback `/usr/bin/lab`) e autocompletion shell in `/usr/share/bash-completion/completions/lab`, `/usr/local/share/zsh/site-functions/_lab`, `/usr/share/fish/vendor_completions.d/lab.fish`.
-   - Asset statici: `/usr/lib/penguins-lab/archs/` e `/usr/lib/penguins-lab/runtime/`.
-   - Immagini ISO: `/var/lib/vz/template/iso/` (fallback `<data_dir>/iso/` o `PENGUINS_LAB_ISO_DIR`).
-   - Configurazioni VM e dischi: `/var/lib/penguins-lab/qemu-server/<vmid>.conf`, `/var/lib/penguins-lab/vms/<vmid>/{disk.qcow2,nvram.fd}` e `/var/lib/penguins-lab/run/` (con fallback `~/.local/share/penguins-lab/` per utenti non-root).
-2. `--home <path>` oppure `PENGUINS_LAB_HOME`: override esplicito della directory dati (es. per test isolati).
+1. **Standard FHS layout**:
+   - Binary: `/usr/local/bin/lab` (fallback `/usr/bin/lab`) and shell completions in `/usr/share/bash-completion/completions/lab`, `/usr/local/share/zsh/site-functions/_lab`, `/usr/share/fish/vendor_completions.d/lab.fish`.
+   - Static assets: `/usr/lib/penguins-lab/archs/` and `/usr/lib/penguins-lab/runtime/`.
+   - ISO images: `/var/lib/vz/template/iso/` (fallback `<data_dir>/iso/` or `PENGUINS_LAB_ISO_DIR`).
+   - VM configurations and disks: `/var/lib/penguins-lab/qemu-server/<vmid>.conf`, `/var/lib/penguins-lab/vms/<vmid>/{disk.qcow2,nvram.fd}`, and `/var/lib/penguins-lab/run/`.
+2. `--home <path>` or `PENGUINS_LAB_HOME`: explicit data directory override (e.g. for isolated tests).
 
-## Comandi CLI
+## CLI Commands
 
-Ogni comando che opera su una VM accetta `<target>` sia come **`<vmid>`** (es. `10` o `01`) sia come **`<arch> <profilo>`** (es. `amd64 eggs` o `loongarch64 test`):
+Every VM command accepts `<target>` either as **`<vmid>`** (e.g. `10` or `01`) or as **`<arch> <profile>`** (e.g. `amd64 eggs` or `loongarch64 test`):
 
 ```bash
-# Verifica pacchetti Debian e /dev/kvm (oppure installa ciò che manca)
-./lab setup --check
-./lab setup -y
+# Check Debian packages and /dev/kvm (or install missing requirements)
+lab setup --check
+sudo lab setup -y
 
-# Crea una VM (auto-assegna il primo VMID libero nella fascia dell'architettura)
-./lab create amd64 eggs
-./lab create riscv64 test --vmid 42 --iso iso/egg-riscv64.iso
+# Create a VM (auto-assigns the first free VMID in the architecture's range)
+sudo lab create amd64 eggs
+sudo lab create riscv64 test --vmid 42 --iso iso/egg-riscv64.iso
 
-# Elenca tutte le VM (colonne: VMID, ARCH, PROFILE, STATUS, ACCEL, SSH, SPICE)
-./lab list
+# List all VMs (columns: VMID, ARCH, PROFILE, STATUS, ACCEL, SSH, SPICE)
+lab list
 
-# Avvia, riavvia o ferma una VM
-./lab start 10 --iso iso/egg-amd64.iso
-./lab reboot 10
-./lab stop 10
-./lab stop 10 --force
+# Start, reboot, or stop a VM
+sudo lab start 10 --iso iso/egg-amd64.iso
+sudo lab reboot 10
+sudo lab stop 10
+sudo lab stop 10 --force
 
-# Connessione grafica SPICE (default) o SSH
-./lab connect 10
-./lab connect ssh 10
+# Graphical SPICE connection (.vv, default) or SSH
+lab connect 10
+lab connect ssh 10
 
-# Elimina definitivamente una VM
-./lab destroy 10
-./lab destroy riscv64 test --yes
+# Permanently delete a VM
+sudo lab destroy 10
+sudo lab destroy riscv64 test --yes
 
-# Avvia/arresta la Web UI stile Proxmox VE in modalità demone (run/web.pid, run/web.log)
-./lab start
-./lab stop
+# Start/stop the Proxmox VE-style Web UI daemon (run/web.pid, run/web.log)
+sudo lab start
+sudo lab stop
 
-# Oppure avvia la Web UI in foreground su http://127.0.0.1:7006 (per debug)
-./lab web
+# Or run the Web UI in the foreground on http://127.0.0.1:7006 (for debugging)
+lab web
 
-# Disinstalla lab dal sistema (con --purge rimuove anche VM e dati, preservando /var/lib/vz/template/iso/)
+# Generate or install shell completions (bash, zsh, fish)
+source <(lab completion bash)
+sudo lab completion --install
+
+# Uninstall lab from the system (--purge also removes VMs and data, preserving /var/lib/vz/template/iso/)
 sudo lab uninstall
 sudo lab uninstall --purge
 ```

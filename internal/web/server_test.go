@@ -26,7 +26,7 @@ func setupWebTestServer(t *testing.T) (*Server, config.Paths) {
 	for _, arch := range []string{"amd64", "arm64", "loong64", "riscv64"} {
 		data, err := os.ReadFile(filepath.Join(realArchs, arch, "arch.yaml"))
 		if err != nil {
-			t.Fatalf("lettura arch.yaml per %s: %v", arch, err)
+			t.Fatalf("read arch.yaml for %s: %v", arch, err)
 		}
 		dst := filepath.Join(paths.ArchsDir, arch)
 		_ = os.MkdirAll(dst, 0o755)
@@ -47,7 +47,7 @@ func setupWebTestServer(t *testing.T) (*Server, config.Paths) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("NewServer fallito: %v", err)
+		t.Fatalf("NewServer failed: %v", err)
 	}
 	return srv, paths
 }
@@ -56,12 +56,12 @@ func TestWebAPIEndpointsHostVMsAndISOs(t *testing.T) {
 	srv, _ := setupWebTestServer(t)
 	h := srv.Handler()
 
-	// 1. GET / (UI statica embeddata)
+	// 1. GET / (embedded static UI)
 	reqUI := httptest.NewRequest(http.MethodGet, "/", nil)
 	recUI := httptest.NewRecorder()
 	h.ServeHTTP(recUI, reqUI)
 	if recUI.Code != http.StatusOK || !strings.Contains(recUI.Body.String(), "Penguins Lab") {
-		t.Fatalf("GET / fallito: code=%d", recUI.Code)
+		t.Fatalf("GET / failed: code=%d", recUI.Code)
 	}
 
 	// 2. GET /api/host
@@ -76,7 +76,7 @@ func TestWebAPIEndpointsHostVMsAndISOs(t *testing.T) {
 		t.Fatalf("unmarshal /api/host: %v", err)
 	}
 	if hostResp.HostArch != "amd64" || !hostResp.KVMAvailable || len(hostResp.Archs) != 4 {
-		t.Fatalf("HostResponse inatteso: %+v", hostResp)
+		t.Fatalf("unexpected HostResponse: %+v", hostResp)
 	}
 	for _, a := range hostResp.Archs {
 		wantAccel := "TCG"
@@ -84,19 +84,19 @@ func TestWebAPIEndpointsHostVMsAndISOs(t *testing.T) {
 			wantAccel = "KVM"
 		}
 		if a.Accel != wantAccel {
-			t.Errorf("arch %s accel=%s, atteso %s", a.Name, a.Accel, wantAccel)
+			t.Errorf("arch %s accel=%s, want %s", a.Name, a.Accel, wantAccel)
 		}
 	}
 
-	// 3. GET /api/vms inizialmente vuoto
+	// 3. GET /api/vms initially empty
 	reqVMs0 := httptest.NewRequest(http.MethodGet, "/api/vms", nil)
 	recVMs0 := httptest.NewRecorder()
 	h.ServeHTTP(recVMs0, reqVMs0)
 	if recVMs0.Code != http.StatusOK || strings.TrimSpace(recVMs0.Body.String()) != "[]" {
-		t.Fatalf("GET /api/vms iniziale atteso [], ottenuto: %s", recVMs0.Body.String())
+		t.Fatalf("initial GET /api/vms expected [], got: %s", recVMs0.Body.String())
 	}
 
-	// 4. POST /api/vms (auto-VMID per amd64 -> 10 e riscv64 -> 40)
+	// 4. POST /api/vms (auto-VMID for amd64 -> 10 and riscv64 -> 40)
 	for _, payload := range []string{
 		`{"arch":"riscv64","profile":"test"}`,
 		`{"arch":"x86_64","profile":"eggs"}`,
@@ -105,11 +105,11 @@ func TestWebAPIEndpointsHostVMsAndISOs(t *testing.T) {
 		recCreate := httptest.NewRecorder()
 		h.ServeHTTP(recCreate, reqCreate)
 		if recCreate.Code != http.StatusCreated {
-			t.Fatalf("POST /api/vms (%s) fallito: code=%d body=%s", payload, recCreate.Code, recCreate.Body.String())
+			t.Fatalf("POST /api/vms (%s) failed: code=%d body=%s", payload, recCreate.Code, recCreate.Body.String())
 		}
 	}
 
-	// 5. GET /api/vms ordinato per VMID (10 prima di 40)
+	// 5. GET /api/vms sorted by VMID (10 before 40)
 	reqVMs := httptest.NewRequest(http.MethodGet, "/api/vms", nil)
 	recVMs := httptest.NewRecorder()
 	h.ServeHTTP(recVMs, reqVMs)
@@ -118,7 +118,7 @@ func TestWebAPIEndpointsHostVMsAndISOs(t *testing.T) {
 		t.Fatalf("unmarshal /api/vms: %v", err)
 	}
 	if len(vms) != 2 || vms[0].VMID != 10 || vms[0].Accel != "KVM" || vms[1].VMID != 40 || vms[1].Accel != "TCG" {
-		t.Fatalf("lista VM inattesa: %+v", vms)
+		t.Fatalf("unexpected VM list: %+v", vms)
 	}
 
 	// 6. GET /api/isos
@@ -127,7 +127,7 @@ func TestWebAPIEndpointsHostVMsAndISOs(t *testing.T) {
 	h.ServeHTTP(recISOs, reqISOs)
 	var isos []vm.ISOInfo
 	if err := json.Unmarshal(recISOs.Body.Bytes(), &isos); err != nil || len(isos) != 1 || isos[0].ArchHint != "amd64" {
-		t.Fatalf("GET /api/isos inatteso: %+v err=%v", isos, err)
+		t.Fatalf("unexpected GET /api/isos: %+v err=%v", isos, err)
 	}
 
 	// 7. DELETE /api/vms/10
@@ -135,7 +135,7 @@ func TestWebAPIEndpointsHostVMsAndISOs(t *testing.T) {
 	recDel := httptest.NewRecorder()
 	h.ServeHTTP(recDel, reqDel)
 	if recDel.Code != http.StatusOK {
-		t.Fatalf("DELETE /api/vms/10 fallito: code=%d body=%s", recDel.Code, recDel.Body.String())
+		t.Fatalf("DELETE /api/vms/10 failed: code=%d body=%s", recDel.Code, recDel.Body.String())
 	}
 }
 
@@ -143,7 +143,7 @@ func TestWebISOSelectionPersistenceAndCanonicalPaths(t *testing.T) {
 	srv, paths := setupWebTestServer(t)
 	h := srv.Handler()
 
-	// Simula ./iso come symlink a una directory esterna (es. /var/lib/vz/template/iso)
+	// Simulate ./iso as a symlink to an external directory (e.g. /var/lib/vz/template/iso)
 	_ = os.RemoveAll(paths.ISODir)
 	extISODir := filepath.Join(t.TempDir(), "pve-template-iso")
 	if err := os.MkdirAll(extISODir, 0o755); err != nil {
@@ -157,79 +157,79 @@ func TestWebISOSelectionPersistenceAndCanonicalPaths(t *testing.T) {
 		t.Fatalf("symlink iso dir: %v", err)
 	}
 
-	// GET /api/isos deve restituire rel_path "iso/<name>"
+	// GET /api/isos must return rel_path "iso/<name>"
 	reqISOs := httptest.NewRequest(http.MethodGet, "/api/isos", nil)
 	recISOs := httptest.NewRecorder()
 	h.ServeHTTP(recISOs, reqISOs)
 	var isos []vm.ISOInfo
 	if err := json.Unmarshal(recISOs.Body.Bytes(), &isos); err != nil || len(isos) != 2 {
-		t.Fatalf("GET /api/isos su symlink fallito: len=%d err=%v", len(isos), err)
+		t.Fatalf("GET /api/isos on symlink failed: len=%d err=%v", len(isos), err)
 	}
 	wantRelA := "iso/" + isoA
 	wantRelB := "iso/" + isoB
 
-	// POST /api/vms con "./iso/<name>" -> deve salvare e restituire "iso/<name>" (identico a rel_path)
+	// POST /api/vms with "./iso/<name>" -> must store and return "iso/<name>" (matching rel_path)
 	reqCreate := httptest.NewRequest(http.MethodPost, "/api/vms",
 		bytes.NewBufferString(`{"arch":"loong64","profile":"furnace","iso":"./iso/`+isoA+`"}`))
 	recCreate := httptest.NewRecorder()
 	h.ServeHTTP(recCreate, reqCreate)
 	if recCreate.Code != http.StatusCreated {
-		t.Fatalf("POST /api/vms fallito: code=%d body=%s", recCreate.Code, recCreate.Body.String())
+		t.Fatalf("POST /api/vms failed: code=%d body=%s", recCreate.Code, recCreate.Body.String())
 	}
 	var createResp ActionResponse
 	if err := json.Unmarshal(recCreate.Body.Bytes(), &createResp); err != nil {
 		t.Fatal(err)
 	}
 	if createResp.VM == nil || createResp.VM.ISO != wantRelA {
-		t.Fatalf("POST /api/vms ISO=%v, atteso %q", createResp.VM, wantRelA)
+		t.Fatalf("POST /api/vms ISO=%v, want %q", createResp.VM, wantRelA)
 	}
 
-	// PATCH /api/vms/30 con solo nome file "<name>" -> normalizzato a "iso/<name>"
+	// PATCH /api/vms/30 with bare filename "<name>" -> normalized to "iso/<name>"
 	reqPatch := httptest.NewRequest(http.MethodPatch, "/api/vms/30",
 		bytes.NewBufferString(`{"iso":"`+isoB+`"}`))
 	recPatch := httptest.NewRecorder()
 	h.ServeHTTP(recPatch, reqPatch)
 	if recPatch.Code != http.StatusOK {
-		t.Fatalf("PATCH /api/vms/30 fallito: code=%d body=%s", recPatch.Code, recPatch.Body.String())
+		t.Fatalf("PATCH /api/vms/30 failed: code=%d body=%s", recPatch.Code, recPatch.Body.String())
 	}
 	var patchResp ActionResponse
 	_ = json.Unmarshal(recPatch.Body.Bytes(), &patchResp)
 	if patchResp.VM == nil || patchResp.VM.ISO != wantRelB {
-		t.Fatalf("PATCH /api/vms/30 ISO=%v, atteso %q", patchResp.VM, wantRelB)
+		t.Fatalf("PATCH /api/vms/30 ISO=%v, want %q", patchResp.VM, wantRelB)
 	}
 
-	// PUT /api/vms/30 con path assoluto risolto del symlink -> sempre normalizzato a "iso/<name>"
+	// PUT /api/vms/30 with resolved absolute symlink path -> still normalized to "iso/<name>"
 	absSymlinkISO := filepath.ToSlash(filepath.Join(extISODir, isoA))
 	reqPut := httptest.NewRequest(http.MethodPut, "/api/vms/30",
 		bytes.NewBufferString(`{"iso":"`+absSymlinkISO+`"}`))
 	recPut := httptest.NewRecorder()
 	h.ServeHTTP(recPut, reqPut)
 	if recPut.Code != http.StatusOK {
-		t.Fatalf("PUT /api/vms/30 fallito: code=%d body=%s", recPut.Code, recPut.Body.String())
+		t.Fatalf("PUT /api/vms/30 failed: code=%d body=%s", recPut.Code, recPut.Body.String())
 	}
 
-	// GET /api/vms deve riportare esattamente wantRelA
+	// GET /api/vms must report wantRelA
 	reqList := httptest.NewRequest(http.MethodGet, "/api/vms", nil)
 	recList := httptest.NewRecorder()
 	h.ServeHTTP(recList, reqList)
 	var vms []vm.VMStatus
 	_ = json.Unmarshal(recList.Body.Bytes(), &vms)
 	if len(vms) != 1 || vms[0].ISO != wantRelA {
-		t.Fatalf("GET /api/vms ISO=%+v, atteso %q", vms, wantRelA)
+		t.Fatalf("GET /api/vms ISO=%+v, want %q", vms, wantRelA)
 	}
 
-	// PATCH /api/vms/30 con {"iso":""} deve rimuovere la ISO in modo stabile
+	// PATCH /api/vms/30 with {"iso":""} must clear the ISO cleanly
 	reqClear := httptest.NewRequest(http.MethodPatch, "/api/vms/30",
 		bytes.NewBufferString(`{"iso":""}`))
 	recClear := httptest.NewRecorder()
 	h.ServeHTTP(recClear, reqClear)
 	if recClear.Code != http.StatusOK {
-		t.Fatalf("PATCH clear ISO fallito: code=%d body=%s", recClear.Code, recClear.Body.String())
+		t.Fatalf("PATCH clear ISO failed: code=%d body=%s", recClear.Code, recClear.Body.String())
 	}
 	var clearResp ActionResponse
 	_ = json.Unmarshal(recClear.Body.Bytes(), &clearResp)
 	if clearResp.VM == nil || clearResp.VM.ISO != "" {
-		t.Fatalf("attesa ISO vuota dopo clear, ottenuto %+v", clearResp.VM)
+		t.Fatalf("expected empty ISO after clear, got %+v", clearResp.VM)
 	}
 }
 
@@ -253,7 +253,7 @@ func TestEmbeddedFrontendAssetsSyntaxAndDOMBindings(t *testing.T) {
 	_ = fetchAsset("/style.css")
 
 	if !strings.Contains(htmlSrc, "__labReportFatalError") {
-		t.Errorf("index.html non contiene il gestore errori globale __labReportFatalError")
+		t.Errorf("index.html missing global error handler __labReportFatalError")
 	}
 
 	requiredStaticIDs := []string{
@@ -265,17 +265,17 @@ func TestEmbeddedFrontendAssetsSyntaxAndDOMBindings(t *testing.T) {
 	}
 	for _, id := range requiredStaticIDs {
 		if !strings.Contains(htmlSrc, `id="`+id+`"`) {
-			t.Errorf("index.html privo dell'elemento id=%q richiesto da app.js", id)
+			t.Errorf("index.html missing element id=%q required by app.js", id)
 		}
 	}
 
 	assertBalancedJSTokens(t, "app.js", jsSrc)
 
 	if strings.Contains(jsSrc, "spice://") {
-		t.Errorf("app.js non deve più dipendere dal protocollo spice://")
+		t.Errorf("app.js must no longer depend on the spice:// URI scheme")
 	}
 	if !strings.Contains(jsSrc, "/spice") {
-		t.Errorf("app.js deve usare l'endpoint /api/vms/{vmid}/spice")
+		t.Errorf("app.js must use the /api/vms/{vmid}/spice endpoint")
 	}
 
 	if start := strings.Index(htmlSrc, "<script>"); start >= 0 {
@@ -306,14 +306,14 @@ func assertBalancedJSTokens(t *testing.T, name, src string) {
 		if ch == ' ' || ch == '\t' || ch == '\r' {
 			continue
 		}
-		// Commento su singola riga
+		// Single-line comment
 		if ch == '/' && i+1 < len(src) && src[i+1] == '/' {
 			for i+1 < len(src) && src[i+1] != '\n' {
 				i++
 			}
 			continue
 		}
-		// Commento multiriga
+		// Multi-line comment
 		if ch == '/' && i+1 < len(src) && src[i+1] == '*' {
 			startLine := line
 			i += 2
@@ -330,11 +330,11 @@ func assertBalancedJSTokens(t *testing.T, name, src string) {
 				i++
 			}
 			if !closed {
-				t.Fatalf("%s:%d commento /* non chiuso", name, startLine)
+				t.Fatalf("%s:%d unclosed /* comment", name, startLine)
 			}
 			continue
 		}
-		// Stringhe e template literal
+		// Strings and template literals
 		if ch == '\'' || ch == '"' || ch == '`' {
 			quote := ch
 			startLine := line
@@ -348,7 +348,7 @@ func assertBalancedJSTokens(t *testing.T, name, src string) {
 				}
 				if c == '\n' {
 					if quote != '`' {
-						t.Fatalf("%s:%d stringa %c non terminata prima di fine riga", name, startLine, quote)
+						t.Fatalf("%s:%d unterminated %c string before end of line", name, startLine, quote)
 					}
 					line++
 				}
@@ -359,12 +359,12 @@ func assertBalancedJSTokens(t *testing.T, name, src string) {
 				i++
 			}
 			if !closed {
-				t.Fatalf("%s:%d stringa %c non chiusa", name, startLine, quote)
+				t.Fatalf("%s:%d unclosed %c string", name, startLine, quote)
 			}
 			prevSig = 'S'
 			continue
 		}
-		// Regex literal (es. .replace(/&/g, ...))
+		// Regex literal (e.g. .replace(/&/g, ...))
 		if ch == '/' && strings.ContainsRune("(,=:!&|?{;", rune(prevSig)) {
 			startLine := line
 			i++
@@ -377,7 +377,7 @@ func assertBalancedJSTokens(t *testing.T, name, src string) {
 					continue
 				}
 				if c == '\n' {
-					t.Fatalf("%s:%d regex literal non terminata", name, startLine)
+					t.Fatalf("%s:%d unterminated regex literal", name, startLine)
 				}
 				if c == '[' {
 					inClass = true
@@ -390,7 +390,7 @@ func assertBalancedJSTokens(t *testing.T, name, src string) {
 				i++
 			}
 			if !closed {
-				t.Fatalf("%s:%d regex literal non chiusa", name, startLine)
+				t.Fatalf("%s:%d unclosed regex literal", name, startLine)
 			}
 			prevSig = 'R'
 			continue
@@ -407,7 +407,7 @@ func assertBalancedJSTokens(t *testing.T, name, src string) {
 				want = '{'
 			}
 			if len(stack) == 0 || stack[len(stack)-1].ch != want {
-				t.Fatalf("%s:%d parentesi di chiusura %q non bilanciata", name, line, ch)
+				t.Fatalf("%s:%d unbalanced closing bracket %q", name, line, ch)
 			}
 			stack = stack[:len(stack)-1]
 		}
@@ -416,7 +416,7 @@ func assertBalancedJSTokens(t *testing.T, name, src string) {
 
 	if len(stack) > 0 {
 		top := stack[len(stack)-1]
-		t.Fatalf("%s:%d parentesi %q rimasta aperta", name, top.line, top.ch)
+		t.Fatalf("%s:%d unclosed bracket %q", name, top.line, top.ch)
 	}
 }
 
@@ -424,43 +424,43 @@ func TestWebSpiceVVDownloadEndpoint(t *testing.T) {
 	srv, paths := setupWebTestServer(t)
 	h := srv.Handler()
 
-	// 1. VMID non valido -> 400
+	// 1. Invalid VMID -> 400
 	reqBad := httptest.NewRequest(http.MethodGet, "/api/vms/999/spice", nil)
 	recBad := httptest.NewRecorder()
 	h.ServeHTTP(recBad, reqBad)
 	if recBad.Code != http.StatusBadRequest {
-		t.Fatalf("GET /api/vms/999/spice code=%d, atteso 400", recBad.Code)
+		t.Fatalf("GET /api/vms/999/spice code=%d, want 400", recBad.Code)
 	}
 
-	// 2. VM inesistente -> 404
+	// 2. Non-existent VM -> 404
 	req404 := httptest.NewRequest(http.MethodGet, "/api/vms/01/spice", nil)
 	rec404 := httptest.NewRecorder()
 	h.ServeHTTP(rec404, req404)
 	if rec404.Code != http.StatusNotFound {
-		t.Fatalf("GET /api/vms/01/spice (inesistente) code=%d, atteso 404", rec404.Code)
+		t.Fatalf("GET /api/vms/01/spice (missing) code=%d, want 404", rec404.Code)
 	}
 
-	// Crea VM 01 (amd64/eggs)
+	// Create VM 01 (amd64/eggs)
 	reqCreate := httptest.NewRequest(http.MethodPost, "/api/vms",
 		bytes.NewBufferString(`{"arch":"amd64","profile":"eggs","vmid":1}`))
 	recCreate := httptest.NewRecorder()
 	h.ServeHTTP(recCreate, reqCreate)
 	if recCreate.Code != http.StatusCreated {
-		t.Fatalf("POST /api/vms fallito: code=%d body=%s", recCreate.Code, recCreate.Body.String())
+		t.Fatalf("POST /api/vms failed: code=%d body=%s", recCreate.Code, recCreate.Body.String())
 	}
 
-	// 3. VM esistente ma ferma -> 409 Conflict
+	// 3. Existing stopped VM -> 409 Conflict
 	req409 := httptest.NewRequest(http.MethodGet, "/api/vms/01/spice", nil)
 	rec409 := httptest.NewRecorder()
 	h.ServeHTTP(rec409, req409)
 	if rec409.Code != http.StatusConflict {
-		t.Fatalf("GET /api/vms/01/spice (stopped) code=%d, atteso 409; body=%s", rec409.Code, rec409.Body.String())
+		t.Fatalf("GET /api/vms/01/spice (stopped) code=%d, want 409; body=%s", rec409.Code, rec409.Body.String())
 	}
 
-	// Simula processo QEMU attivo per VM 01
+	// Simulate active QEMU process for VM 01
 	sleepBin, err := exec.LookPath("sleep")
 	if err != nil {
-		t.Fatalf("sleep non trovato nel PATH: %v", err)
+		t.Fatalf("sleep not found in PATH: %v", err)
 	}
 	fakeQemu := filepath.Join(t.TempDir(), "qemu-system-x86_64")
 	if err := os.Symlink(sleepBin, fakeQemu); err != nil {
@@ -468,7 +468,7 @@ func TestWebSpiceVVDownloadEndpoint(t *testing.T) {
 	}
 	proc := exec.Command(fakeQemu, "60")
 	if err := proc.Start(); err != nil {
-		t.Fatalf("avvio processo mock qemu: %v", err)
+		t.Fatalf("start mock qemu process: %v", err)
 	}
 	t.Cleanup(func() {
 		_ = proc.Process.Kill()
@@ -482,23 +482,23 @@ func TestWebSpiceVVDownloadEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 4. VM running -> 200 OK con header e body INI virt-viewer
+	// 4. Running VM -> 200 OK with virt-viewer INI headers and body
 	for _, target := range []string{"/api/vms/01/spice", "/api/vms/1/spice"} {
 		reqOK := httptest.NewRequest(http.MethodGet, target, nil)
 		recOK := httptest.NewRecorder()
 		h.ServeHTTP(recOK, reqOK)
 		if recOK.Code != http.StatusOK {
-			t.Fatalf("GET %s code=%d, atteso 200; body=%s", target, recOK.Code, recOK.Body.String())
+			t.Fatalf("GET %s code=%d, want 200; body=%s", target, recOK.Code, recOK.Body.String())
 		}
 
 		if gotCT := recOK.Header().Get("Content-Type"); gotCT != "application/x-virt-viewer; charset=utf-8" {
-			t.Errorf("Content-Type = %q, atteso %q", gotCT, "application/x-virt-viewer; charset=utf-8")
+			t.Errorf("Content-Type = %q, want %q", gotCT, "application/x-virt-viewer; charset=utf-8")
 		}
 		if gotCD := recOK.Header().Get("Content-Disposition"); gotCD != `attachment; filename="vm-01.vv"` {
-			t.Errorf("Content-Disposition = %q, atteso %q", gotCD, `attachment; filename="vm-01.vv"`)
+			t.Errorf("Content-Disposition = %q, want %q", gotCD, `attachment; filename="vm-01.vv"`)
 		}
 		if gotCC := recOK.Header().Get("Cache-Control"); gotCC != "no-store" {
-			t.Errorf("Cache-Control = %q, atteso %q", gotCC, "no-store")
+			t.Errorf("Cache-Control = %q, want %q", gotCC, "no-store")
 		}
 
 		wantBody := strings.Join([]string{
@@ -510,7 +510,7 @@ func TestWebSpiceVVDownloadEndpoint(t *testing.T) {
 			"delete-this-file=1",
 		}, "\n") + "\n"
 		if recOK.Body.String() != wantBody {
-			t.Errorf("body .vv inatteso:\ngot:\n%s\nwant:\n%s", recOK.Body.String(), wantBody)
+			t.Errorf("unexpected .vv body:\ngot:\n%s\nwant:\n%s", recOK.Body.String(), wantBody)
 		}
 	}
 }

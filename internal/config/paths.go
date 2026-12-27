@@ -7,20 +7,20 @@ import (
 )
 
 const (
-	// EnvLabHome sovrascrive esplicitamente la directory radice dei dati (es. nei test o con --home).
+	// EnvLabHome explicitly overrides the root data directory (e.g. in tests or with --home).
 	EnvLabHome = "PENGUINS_LAB_HOME"
-	// EnvLabISODir forza la directory delle immagini ISO.
+	// EnvLabISODir forces the ISO images directory.
 	EnvLabISODir = "PENGUINS_LAB_ISO_DIR"
 
-	// DefaultSystemStaticDir contiene gli asset statici installati a livello di sistema (archs/ e runtime/).
+	// DefaultSystemStaticDir holds system-installed static assets (archs/ and runtime/).
 	DefaultSystemStaticDir = "/usr/lib/penguins-lab"
-	// DefaultSystemDataDir contiene i dati mutabili di sistema (qemu-server/, vms/ e run/).
+	// DefaultSystemDataDir holds mutable system state (qemu-server/, vms/, and run/).
 	DefaultSystemDataDir = "/var/lib/penguins-lab"
-	// DefaultProxmoxISODir è la directory ISO standard di Proxmox VE / penguins-eggs.
+	// DefaultProxmoxISODir is the standard Proxmox VE / penguins-eggs ISO directory.
 	DefaultProxmoxISODir = "/var/lib/vz/template/iso"
 )
 
-// Paths raccoglie le directory FHS principali di penguins-lab.
+// Paths groups the primary FHS directories for penguins-lab.
 type Paths struct {
 	LabDir        string
 	ArchsDir      string
@@ -31,7 +31,7 @@ type Paths struct {
 	RunDir        string
 }
 
-// NewPaths costruisce tutti i percorsi a partire da una singola directory radice (usato nei test unitari o con --home).
+// NewPaths builds all paths under a single root directory (used in unit tests or with --home).
 func NewPaths(labDir string) Paths {
 	return Paths{
 		LabDir:        labDir,
@@ -44,7 +44,7 @@ func NewPaths(labDir string) Paths {
 	}
 }
 
-// ResolveOptions configura i parametri di risoluzione percorsi FHS (iniettabile nei test).
+// ResolveOptions configures FHS path resolution parameters (injectable in tests).
 type ResolveOptions struct {
 	HomeFlag        string
 	EnvHome         string
@@ -56,10 +56,10 @@ type ResolveOptions struct {
 	ProxmoxISODir   string
 }
 
-// ResolvePaths risolve tutti i percorsi di penguins-lab secondo lo schema FHS:
-//  1. Override esplicito tramite flag `--home <path>` o env `PENGUINS_LAB_HOME`
-//  2. Override esplicito ISO tramite env `PENGUINS_LAB_ISO_DIR`
-//  3. Schema FHS standard: `/usr/lib/penguins-lab/{archs,runtime}`, `/var/lib/vz/template/iso`,
+// ResolvePaths resolves all penguins-lab paths according to the FHS layout:
+//  1. Explicit override via `--home <path>` flag or `PENGUINS_LAB_HOME` env var
+//  2. Explicit ISO override via `PENGUINS_LAB_ISO_DIR` env var
+//  3. Standard FHS layout: `/usr/lib/penguins-lab/{archs,runtime}`, `/var/lib/vz/template/iso`,
 //     `/var/lib/penguins-lab/{qemu-server,vms,run}`
 func ResolvePaths(homeFlag string) (Paths, error) {
 	cwd, err := os.Getwd()
@@ -80,7 +80,7 @@ func ResolvePaths(homeFlag string) (Paths, error) {
 	})
 }
 
-// ResolvePathsWith esegue la risoluzione FHS dei percorsi a partire dalle opzioni fornite.
+// ResolvePathsWith resolves FHS paths using the provided options.
 func ResolvePathsWith(opts ResolveOptions) (Paths, error) {
 	sysStatic := strings.TrimSpace(opts.SystemStaticDir)
 	if sysStatic == "" {

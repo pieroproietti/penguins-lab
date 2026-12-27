@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="it">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -17,28 +17,28 @@
     </div>
 
     <div class="pve-host-pills" id="topbar-pills">
-      <span class="pill pill-muted">Connessione...</span>
+      <span class="pill pill-muted">Connecting...</span>
     </div>
 
     <div class="pve-top-actions">
-      <button type="button" class="btn btn-ghost" id="btn-refresh" title="Aggiorna stato">↻ Aggiorna</button>
+      <button type="button" class="btn btn-ghost" id="btn-refresh" title="Refresh status">↻ Refresh</button>
     </div>
   </header>
 
   <div class="pve-workspace">
-    <!-- Zona 1: Sidebar ad albero -->
+    <!-- Zone 1: Resource tree sidebar -->
     <aside class="pve-sidebar">
       <div class="sidebar-header">Datacenter</div>
       <div class="tree-container" id="resource-tree"></div>
     </aside>
 
-    <!-- Area destra: Zona 2 (Toolbar contestuale) + Zona 3 (Tab centrali) -->
+    <!-- Right pane: Zone 2 (Contextual toolbar) + Zone 3 (Center tabs) -->
     <main class="pve-main">
-      <!-- Zona 2: Toolbar azioni contestuali -->
+      <!-- Zone 2: Contextual action toolbar -->
       <section class="pve-toolbar">
         <div class="toolbar-title">
           <span class="obj-icon">▣</span>
-          <span id="selected-label">Nodo Host</span>
+          <span id="selected-label">Host Node</span>
         </div>
         <div class="toolbar-actions">
           <button type="button" class="btn btn-tool btn-success" id="act-start" disabled>▶ Start</button>
@@ -49,11 +49,11 @@
           <button type="button" class="btn btn-tool" id="act-ssh" disabled>&gt;_ SSH</button>
           <button type="button" class="btn btn-tool btn-danger-outline" id="act-destroy" disabled>✕ Destroy</button>
           <span class="toolbar-sep"></span>
-          <button type="button" class="btn btn-tool btn-accent" id="act-create">+ Crea VM</button>
+          <button type="button" class="btn btn-tool btn-accent" id="act-create">+ Create VM</button>
         </div>
       </section>
 
-      <!-- Navigazione Tab -->
+      <!-- Tab Navigation -->
       <nav class="pve-tabs hidden" id="view-tabs">
         <button type="button" class="tab-btn active" data-tab="summary">Summary</button>
         <button type="button" class="tab-btn" data-tab="hardware">Hardware</button>
@@ -62,16 +62,16 @@
 
       <div class="status-banner hidden" id="status-banner"></div>
 
-      <!-- Zona 3: Area centrale -->
+      <!-- Zone 3: Main content pane -->
       <section class="pve-content" id="content-pane"></section>
     </main>
   </div>
 
-  <!-- Dialog Modale -->
+  <!-- Modal Dialog -->
   <div class="modal-backdrop hidden" id="modal-backdrop">
     <div class="modal-dialog" role="dialog" aria-modal="true">
       <div class="modal-header">
-        <h3 id="modal-title">Operazione</h3>
+        <h3 id="modal-title">Action</h3>
         <button type="button" class="modal-close" id="modal-close">✕</button>
       </div>
       <div class="modal-body" id="modal-body"></div>
@@ -88,10 +88,10 @@
           .replace(/"/g, "&quot;");
       }
       window.__labReportFatalError = function (msg) {
-        var text = String(msg || "Errore imprevisto nell'interfaccia Web");
+        var text = String(msg || "Unexpected Web UI error");
         var pills = document.getElementById("topbar-pills");
-        if (pills && pills.textContent.indexOf("Connessione") !== -1) {
-          pills.innerHTML = '<span class="pill pill-red">Errore UI</span>';
+        if (pills && pills.textContent.indexOf("Connecting") !== -1) {
+          pills.innerHTML = '<span class="pill pill-red">UI Error</span>';
         }
         var banner = document.getElementById("status-banner");
         if (banner) {
@@ -102,26 +102,26 @@
         if (content && !content.innerHTML.trim()) {
           content.innerHTML =
             '<div class="panel">' +
-              '<div class="panel-header"><span style="color:var(--red);">Errore caricamento interfaccia</span></div>' +
+              '<div class="panel-header"><span style="color:var(--red);">Failed to load Web UI</span></div>' +
               '<div class="panel-body">' +
                 '<p style="margin-top:0;">' + escHTML(text) + "</p>" +
-                '<button type="button" class="btn btn-accent" onclick="window.location.reload()">↻ Ricarica pagina</button>' +
+                '<button type="button" class="btn btn-accent" onclick="window.location.reload()">↻ Reload Page</button>' +
               "</div>" +
             "</div>";
         }
       };
       window.addEventListener("error", function (ev) {
         var loc = ev && ev.filename ? " (" + ev.filename.split("/").pop() + (ev.lineno ? ":" + ev.lineno : "") + ")" : "";
-        var detail = (ev && ev.message ? ev.message : "Errore JavaScript") + loc;
-        window.__labReportFatalError("Errore JS: " + detail);
+        var detail = (ev && ev.message ? ev.message : "JavaScript error") + loc;
+        window.__labReportFatalError("JS Error: " + detail);
       });
       window.addEventListener("unhandledrejection", function (ev) {
         var reason = ev && ev.reason;
-        var detail = reason && reason.message ? reason.message : String(reason || "Promise rifiutata");
-        window.__labReportFatalError("Errore asincrono UI: " + detail);
+        var detail = reason && reason.message ? reason.message : String(reason || "Promise rejected");
+        window.__labReportFatalError("Async UI Error: " + detail);
       });
     })();
   </script>
-  <script src="/app.js" onerror="window.__labReportFatalError('Impossibile caricare lo script /app.js dal server.')"></script>
+  <script src="/app.js" onerror="window.__labReportFatalError('Failed to load /app.js from server.')"></script>
 </body>
 </html>

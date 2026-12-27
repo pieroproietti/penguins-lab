@@ -23,7 +23,7 @@ func setupTestLab(t *testing.T) config.Paths {
 	for _, arch := range []string{"amd64", "arm64", "loong64", "riscv64"} {
 		data, err := os.ReadFile(filepath.Join(realArchs, arch, "arch.yaml"))
 		if err != nil {
-			t.Fatalf("lettura arch.yaml per %s: %v", arch, err)
+			t.Fatalf("read arch.yaml for %s: %v", arch, err)
 		}
 		dst := filepath.Join(paths.ArchsDir, arch)
 		if err := os.MkdirAll(dst, 0o755); err != nil {
@@ -42,13 +42,13 @@ func TestCanUseKVMWithAllFourArchitectures(t *testing.T) {
 
 	rwKVM := filepath.Join(tmp, "kvm-rw")
 	if err := os.WriteFile(rwKVM, []byte{}, 0o660); err != nil {
-		t.Fatalf("creazione mock kvm rw: %v", err)
+		t.Fatalf("create mock rw kvm: %v", err)
 	}
 	roKVM := filepath.Join(tmp, "kvm-ro")
 	if err := os.WriteFile(roKVM, []byte{}, 0o440); err != nil {
-		t.Fatalf("creazione mock kvm ro: %v", err)
+		t.Fatalf("create mock ro kvm: %v", err)
 	}
-	missingKVM := filepath.Join(tmp, "kvm-non-esistente")
+	missingKVM := filepath.Join(tmp, "kvm-nonexistent")
 
 	allArchs := []string{"amd64", "arm64", "loong64", "riscv64"}
 
@@ -62,25 +62,25 @@ func TestCanUseKVMWithAllFourArchitectures(t *testing.T) {
 			gotRW := canUseKVMWith(archCfg, hostArch, rwKVM)
 			wantRW := guestArch == hostArch
 			if gotRW != wantRW {
-				t.Errorf("canUseKVMWith(guest=%s, host=%s, rw) = %v, atteso %v", guestArch, hostArch, gotRW, wantRW)
+				t.Errorf("canUseKVMWith(guest=%s, host=%s, rw) = %v, want %v", guestArch, hostArch, gotRW, wantRW)
 			}
 		}
 
-		// Device mancante -> sempre fallback TCG
+		// Missing device -> always TCG fallback
 		if canUseKVMWith(archCfg, guestArch, missingKVM) {
-			t.Errorf("canUseKVMWith(guest=%s, missing) doveva restituire false", guestArch)
+			t.Errorf("canUseKVMWith(guest=%s, missing) should return false", guestArch)
 		}
 
-		// Device sola lettura (se non eseguito come root) -> false
+		// Read-only device (when not running as root) -> false
 		if os.Geteuid() != 0 && canUseKVMWith(archCfg, guestArch, roKVM) {
-			t.Errorf("canUseKVMWith(guest=%s, ro) doveva restituire false per utente non-root", guestArch)
+			t.Errorf("canUseKVMWith(guest=%s, ro) should return false for non-root user", guestArch)
 		}
 	}
 
-	// Verifica anche alias host/guest (es. x86_64, aarch64, loongarch64)
+	// Verify host/guest aliases as well (e.g. x86_64, aarch64, loongarch64)
 	loongCfg, _ := config.LoadArch(paths, "loongarch64")
 	if !canUseKVMWith(loongCfg, "loongarch64", rwKVM) {
-		t.Errorf("canUseKVMWith(loongarch64, loongarch64, rw) doveva restituire true")
+		t.Errorf("canUseKVMWith(loongarch64, loongarch64, rw) should return true")
 	}
 }
 
@@ -107,19 +107,19 @@ func TestBuildQemuArgsKVMAndTCG(t *testing.T) {
 
 	kvmArgs := BuildQemuArgs(rt, true, armCfg, inst, "/iso/test.iso", "/run/20.pid", "/run/20.sock", "/run/20.log", true)
 	if !slices.Contains(kvmArgs, "-enable-kvm") {
-		t.Errorf("atteso -enable-kvm in %v", kvmArgs)
+		t.Errorf("expected -enable-kvm in %v", kvmArgs)
 	}
 	joinedKVM := strings.Join(kvmArgs, " ")
 	if !strings.Contains(joinedKVM, "-machine virt,gic-version=max") || !strings.Contains(joinedKVM, "-cpu host") {
-		t.Errorf("argomenti KVM arm64 inattesi: %s", joinedKVM)
+		t.Errorf("unexpected arm64 KVM arguments: %s", joinedKVM)
 	}
 
 	tcgArgs := BuildQemuArgs(rt, false, armCfg, inst, "", "/run/20.pid", "/run/20.sock", "/run/20.log", true)
 	if slices.Contains(tcgArgs, "-enable-kvm") {
-		t.Errorf("non atteso -enable-kvm in modalità TCG: %v", tcgArgs)
+		t.Errorf("unexpected -enable-kvm in TCG mode: %v", tcgArgs)
 	}
 	if !strings.Contains(strings.Join(tcgArgs, " "), "-cpu cortex-a72") {
-		t.Errorf("atteso -cpu cortex-a72 in modalità TCG: %v", tcgArgs)
+		t.Errorf("expected -cpu cortex-a72 in TCG mode: %v", tcgArgs)
 	}
 }
 
@@ -127,7 +127,7 @@ func TestResolveRuntimeDualModeAndCreateLifecycle(t *testing.T) {
 	paths := setupTestLab(t)
 	amdCfg, _ := config.LoadArch(paths, "amd64")
 
-	// Popola un runtime isolato FHS mock in <runtime>/usr/...
+	// Populate a mock FHS isolated runtime in <runtime>/usr/...
 	binDir := filepath.Join(paths.RuntimeDir, "usr", "bin")
 	fwDir := filepath.Join(paths.RuntimeDir, "usr", "share", "OVMF")
 	modDir := filepath.Join(paths.RuntimeDir, "usr", "lib", "x86_64-linux-gnu", "qemu")
@@ -142,10 +142,10 @@ func TestResolveRuntimeDualModeAndCreateLifecycle(t *testing.T) {
 
 	rt, ok := ResolveRuntime(paths, amdCfg)
 	if !ok || rt.Source != "local" {
-		t.Fatalf("ResolveRuntime doveva preferire il runtime isolato (local), ottenuto ok=%v source=%q", ok, rt.Source)
+		t.Fatalf("ResolveRuntime should prefer isolated runtime (local), got ok=%v source=%q", ok, rt.Source)
 	}
 
-	// Ciclo di vita Create -> List -> ConnectArgv -> Destroy
+	// Create -> List -> ConnectArgv -> Destroy lifecycle
 	var out bytes.Buffer
 	inst, err := Create(paths, CreateOptions{
 		Arch:    "x86_64",
@@ -155,59 +155,59 @@ func TestResolveRuntimeDualModeAndCreateLifecycle(t *testing.T) {
 		},
 	}, &out)
 	if err != nil {
-		t.Fatalf("Create fallito: %v", err)
+		t.Fatalf("Create failed: %v", err)
 	}
 	if inst.VMID != 10 || !inst.HasNVRAM {
-		t.Fatalf("VM creata inattesa: %+v", inst)
+		t.Fatalf("unexpected created VM: %+v", inst)
 	}
 	wantConf := filepath.Join(paths.QemuServerDir, "10.conf")
 	wantDisk := filepath.Join(paths.VMsDir, "10", "disk.qcow2")
 	wantNVRAM := filepath.Join(paths.VMsDir, "10", "nvram.fd")
 	for _, p := range []string{wantConf, wantDisk, wantNVRAM} {
 		if _, stErr := os.Stat(p); stErr != nil {
-			t.Fatalf("file VM atteso mancante %s: %v", p, stErr)
+			t.Fatalf("expected VM file missing %s: %v", p, stErr)
 		}
 	}
 
 	list, err := List(paths, ListOptions{HostArch: "amd64", KVMPath: "/nonexistent"})
 	if err != nil || len(list) != 1 {
-		t.Fatalf("List fallito: len=%d err=%v", len(list), err)
+		t.Fatalf("List failed: len=%d err=%v", len(list), err)
 	}
 	if list[0].VMIDFormatted != "10" || list[0].Accel != "TCG" || list[0].SSHPort != 2210 || list[0].SpicePort != 5910 {
-		t.Errorf("VMStatus inatteso: %+v", list[0])
+		t.Errorf("unexpected VMStatus: %+v", list[0])
 	}
 
 	fakeLook := func(bin string) (string, error) { return "/usr/bin/" + bin, nil }
 	vvPath, err := writeVirtViewerVVFile(paths, inst)
 	if err != nil {
-		t.Fatalf("writeVirtViewerVVFile fallito: %v", err)
+		t.Fatalf("writeVirtViewerVVFile failed: %v", err)
 	}
 	vvData, _ := os.ReadFile(vvPath)
 	if !strings.Contains(string(vvData), "[virt-viewer]\ntype=spice\nhost=127.0.0.1\nport=5910\n") ||
 		strings.Contains(string(vvData), "spice://") {
-		t.Errorf("contenuto .vv inatteso:\n%s", string(vvData))
+		t.Errorf("unexpected .vv content:\n%s", string(vvData))
 	}
 	_, viewerArgv, err := BuildConnectArgv(inst, ConnectViewer, "", vvPath, fakeLook)
 	if err != nil || len(viewerArgv) != 2 || viewerArgv[0] != "remote-viewer" || viewerArgv[1] != vvPath {
-		t.Errorf("BuildConnectArgv viewer (.vv) inatteso: %v err=%v", viewerArgv, err)
+		t.Errorf("unexpected BuildConnectArgv viewer (.vv): %v err=%v", viewerArgv, err)
 	}
 	_, sshArgv, err := BuildConnectArgv(inst, ConnectSSH, "root", "", fakeLook)
 	if err != nil || !slices.Contains(sshArgv, "2210") || !slices.Contains(sshArgv, "root@127.0.0.1") {
-		t.Errorf("BuildConnectArgv ssh inatteso: %v err=%v", sshArgv, err)
+		t.Errorf("unexpected BuildConnectArgv ssh: %v err=%v", sshArgv, err)
 	}
 
 	if err := Destroy(paths, inst, &out); err != nil {
-		t.Fatalf("Destroy fallito: %v", err)
+		t.Fatalf("Destroy failed: %v", err)
 	}
 	if _, stErr := os.Stat(wantConf); !os.IsNotExist(stErr) {
-		t.Errorf("attesa rimozione %s dopo Destroy", wantConf)
+		t.Errorf("expected removal of %s after Destroy", wantConf)
 	}
 	if _, stErr := os.Stat(filepath.Join(paths.VMsDir, "10")); !os.IsNotExist(stErr) {
-		t.Errorf("attesa rimozione vms/10 dopo Destroy")
+		t.Errorf("expected removal of vms/10 after Destroy", )
 	}
 	listAfter, _ := List(paths, ListOptions{})
 	if len(listAfter) != 0 {
-		t.Errorf("attese 0 VM dopo Destroy, trovate %d", len(listAfter))
+		t.Errorf("expected 0 VMs after Destroy, found %d", len(listAfter))
 	}
 }
 
@@ -235,7 +235,7 @@ func TestQMPClientMock(t *testing.T) {
 
 	st, err := QMPQueryStatus(sockPath, time.Second)
 	if err != nil || st != "running" {
-		t.Fatalf("QMPQueryStatus = (%q, %v), atteso (\"running\", nil)", st, err)
+		t.Fatalf("QMPQueryStatus = (%q, %v), want (\"running\", nil)", st, err)
 	}
 }
 
@@ -259,13 +259,13 @@ func TestResolveISOPathWithExternalFHSISODir(t *testing.T) {
 	} {
 		resolved, err := ResolveISOPath(paths, arg, paths.LabDir)
 		if err != nil {
-			t.Fatalf("ResolveISOPath(%q) con ISODir esterna fallito: %v", arg, err)
+			t.Fatalf("ResolveISOPath(%q) with external ISODir failed: %v", arg, err)
 		}
 		if resolved != isoFile {
-			t.Errorf("ResolveISOPath(%q) = %q, atteso %q", arg, resolved, isoFile)
+			t.Errorf("ResolveISOPath(%q) = %q, want %q", arg, resolved, isoFile)
 		}
 		if canon := canonicalizeResolvedISO(paths, arg, resolved); canon != "iso/egg-debian-amd64.iso" {
-			t.Errorf("canonicalizeResolvedISO(%q) = %q, atteso \"iso/egg-debian-amd64.iso\"", arg, canon)
+			t.Errorf("canonicalizeResolvedISO(%q) = %q, want \"iso/egg-debian-amd64.iso\"", arg, canon)
 		}
 	}
 }
@@ -312,16 +312,16 @@ func TestResolveExtractedDebRuntimeEnvAndArgs(t *testing.T) {
 
 	rt, ok := ResolveRuntime(paths, riscvCfg)
 	if !ok || rt.Source != "local" {
-		t.Fatalf("ResolveRuntime su albero .deb estratto fallito: ok=%v rt=%+v", ok, rt)
+		t.Fatalf("ResolveRuntime on extracted .deb tree failed: ok=%v rt=%+v", ok, rt)
 	}
 	if rt.QemuBinPath != filepath.Join(usrBin, "qemu-system-riscv64") {
-		t.Errorf("QemuBinPath = %q, atteso %q", rt.QemuBinPath, filepath.Join(usrBin, "qemu-system-riscv64"))
+		t.Errorf("QemuBinPath = %q, want %q", rt.QemuBinPath, filepath.Join(usrBin, "qemu-system-riscv64"))
 	}
 	if !strings.Contains(rt.LibDir, usrLibMulti) || !strings.Contains(rt.LibDir, rootLibMulti) {
-		t.Errorf("LibDir privo delle directory multiarch attese: %s", rt.LibDir)
+		t.Errorf("LibDir missing expected multiarch directories: %s", rt.LibDir)
 	}
 	if rt.ModuleDir != modDir {
-		t.Errorf("ModuleDir = %q, atteso %q", rt.ModuleDir, modDir)
+		t.Errorf("ModuleDir = %q, want %q", rt.ModuleDir, modDir)
 	}
 
 	env := BuildRuntimeEnv([]string{"PATH=/usr/bin", "LD_LIBRARY_PATH=/custom/lib"}, rt.LibDir, rt.ModuleDir)
@@ -335,10 +335,10 @@ func TestResolveExtractedDebRuntimeEnvAndArgs(t *testing.T) {
 		}
 	}
 	if !strings.HasPrefix(gotLD, rt.LibDir+":/custom/lib") {
-		t.Errorf("LD_LIBRARY_PATH inatteso: %q", gotLD)
+		t.Errorf("unexpected LD_LIBRARY_PATH: %q", gotLD)
 	}
 	if gotMod != modDir {
-		t.Errorf("QEMU_MODULE_DIR = %q, atteso %q", gotMod, modDir)
+		t.Errorf("QEMU_MODULE_DIR = %q, want %q", gotMod, modDir)
 	}
 
 	inst := config.VMInstance{
@@ -352,7 +352,7 @@ func TestResolveExtractedDebRuntimeEnvAndArgs(t *testing.T) {
 	for _, wantShare := range []string{shareQemu, shareSeabios, sbiDir} {
 		idx := slices.Index(args, wantShare)
 		if idx <= 0 || args[idx-1] != "-L" {
-			t.Errorf("atteso '-L %s' in BuildQemuArgs, ottenuto: %v", wantShare, args)
+			t.Errorf("expected '-L %s' in BuildQemuArgs, got: %v", wantShare, args)
 		}
 	}
 }

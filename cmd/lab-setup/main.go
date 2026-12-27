@@ -18,7 +18,7 @@ import (
 	"github.com/pieroproietti/penguins-lab/internal/install"
 )
 
-// AppVersion identifica la versione di lab-setup (sovrascrivibile via -ldflags "-X main.AppVersion=...").
+// AppVersion identifies the lab-setup build version (overridable via -ldflags "-X main.AppVersion=...").
 var AppVersion = "devel"
 
 //go:embed all:payload
@@ -52,11 +52,11 @@ func defaultSetupEnv(argv0 string) setupEnv {
 		progName:    prog,
 		payloadFS:   embeddedPayload,
 		geteuid:     os.Geteuid,
-		getenv:       os.Getenv,
-		lookupUser:   user.Lookup,
-		lookupUID:    user.LookupId,
-		lookupGroup:  user.LookupGroup,
-		chown:        os.Chown,
+		getenv:      os.Getenv,
+		lookupUser:  user.Lookup,
+		lookupUID:   user.LookupId,
+		lookupGroup: user.LookupGroup,
+		chown:       os.Chown,
 		runInteractive: func(in io.Reader, out, errOut io.Writer, bin string, args ...string) error {
 			cmd := exec.Command(bin, args...)
 			cmd.Stdin = in
@@ -96,8 +96,8 @@ func dispatch(args []string, env setupEnv, out io.Writer, errOut io.Writer) int 
 			return 0
 		case "completion":
 			if err := completion.Run(env.progName, completion.TargetLabSetup, args[1:], env.geteuid, out, errOut); err != nil {
-				fmt.Fprintf(errOut, "Errore: %v\n", err)
-				if strings.Contains(err.Error(), "privilegi root") {
+				fmt.Fprintf(errOut, "Error: %v\n", err)
+				if strings.Contains(err.Error(), "root privileges") {
 					return 1
 				}
 				return 2
@@ -115,16 +115,16 @@ func dispatch(args []string, env setupEnv, out io.Writer, errOut io.Writer) int 
 	fsFlags := flag.NewFlagSet(env.progName, flag.ContinueOnError)
 	fsFlags.SetOutput(errOut)
 
-	prefix := fsFlags.String("prefix", env.defaultPrefix, "Directory di destinazione per il binario lab (default: /usr/local/bin)")
-	usrBin := fsFlags.Bool("usr-bin", false, "Forza l'installazione direttamente in /usr/bin")
-	rootFlag := fsFlags.String("root", env.rootDir, "Filesystem radice target (default: /)")
+	prefix := fsFlags.String("prefix", env.defaultPrefix, "Destination directory for the lab binary (default: /usr/local/bin)")
+	usrBin := fsFlags.Bool("usr-bin", false, "Force installation directly into /usr/bin")
+	rootFlag := fsFlags.String("root", env.rootDir, "Target root filesystem (default: /)")
 	var assumeYes bool
-	fsFlags.BoolVar(&assumeYes, "y", false, "Conferma automaticamente senza prompt interattivo [y/N]")
-	fsFlags.BoolVar(&assumeYes, "yes", false, "Alias di -y")
-	noPrereq := fsFlags.Bool("no-prerequisites", false, "Salta la verifica/installazione dei prerequisiti host (lab setup)")
-	uninstallFlag := fsFlags.Bool("uninstall", false, "Disinstalla /usr/local/bin/lab e /usr/lib/penguins-lab/ conservando VM e dati")
-	purgeFlag := fsFlags.Bool("purge", false, "Disinstalla e rimuove anche /var/lib/penguins-lab/ e ~/.local/share/penguins-lab/ (conserva /var/lib/vz/template/iso/)")
-	showVer := fsFlags.Bool("version", false, "Mostra versione e architettura embeddata")
+	fsFlags.BoolVar(&assumeYes, "y", false, "Automatically confirm without interactive prompt [y/N]")
+	fsFlags.BoolVar(&assumeYes, "yes", false, "Alias for -y")
+	noPrereq := fsFlags.Bool("no-prerequisites", false, "Skip host prerequisite check/installation (lab setup)")
+	uninstallFlag := fsFlags.Bool("uninstall", false, "Uninstall /usr/local/bin/lab and /usr/lib/penguins-lab/, keeping VMs and data")
+	purgeFlag := fsFlags.Bool("purge", false, "Uninstall and also remove /var/lib/penguins-lab/ and ~/.local/share/penguins-lab/ (keeps /var/lib/vz/template/iso/)")
+	showVer := fsFlags.Bool("version", false, "Show version and embedded architecture")
 
 	fsFlags.Usage = func() {
 		printUsage(out, env)
@@ -143,7 +143,7 @@ func dispatch(args []string, env setupEnv, out io.Writer, errOut io.Writer) int 
 	}
 
 	if fsFlags.NArg() > 0 {
-		// Consente `uninstall` o `install` anche dopo flag globali (es. `--yes uninstall --purge`)
+		// Allow `uninstall` or `install` after global flags as well (e.g. `--yes uninstall --purge`)
 		tok := fsFlags.Arg(0)
 		if modeSubcmd == "" && (tok == "uninstall" || tok == "install") {
 			modeSubcmd = tok
@@ -155,7 +155,7 @@ func dispatch(args []string, env setupEnv, out io.Writer, errOut io.Writer) int 
 			}
 		}
 		if fsFlags.NArg() > 0 {
-			fmt.Fprintf(errOut, "Argomento non supportato: %q\n\n", fsFlags.Arg(0))
+			fmt.Fprintf(errOut, "Unsupported argument: %q\n\n", fsFlags.Arg(0))
 			printUsage(errOut, env)
 			return 2
 		}
@@ -163,7 +163,7 @@ func dispatch(args []string, env setupEnv, out io.Writer, errOut io.Writer) int 
 
 	isUninstall := modeSubcmd == "uninstall" || *uninstallFlag || *purgeFlag
 	if modeSubcmd == "install" && (*uninstallFlag || *purgeFlag) {
-		fmt.Fprintln(errOut, "Errore: impossibile combinare il sottocomando 'install' con --uninstall o --purge.")
+		fmt.Fprintln(errOut, "Error: cannot combine subcommand 'install' with --uninstall or --purge.")
 		return 2
 	}
 
@@ -198,7 +198,7 @@ func dispatch(args []string, env setupEnv, out io.Writer, errOut io.Writer) int 
 
 	targetPrefix, resolvedExplicit, err := install.ResolvePrefixFlag(rawPrefix, prefixExplicit, *usrBin, fbPrefix)
 	if err != nil {
-		fmt.Fprintf(errOut, "Errore: %v.\n", err)
+		fmt.Fprintf(errOut, "Error: %v.\n", err)
 		return 2
 	}
 
@@ -211,7 +211,7 @@ func dispatch(args []string, env setupEnv, out io.Writer, errOut io.Writer) int 
 		if len(origArgs) > 0 {
 			suggested += " " + strings.Join(origArgs, " ")
 		}
-		fmt.Fprintf(errOut, "Errore: permessi insufficienti (richiesto root, euid=%d).\nEsegui il comando con:\n  %s\n", env.geteuid(), suggested)
+		fmt.Fprintf(errOut, "Error: insufficient permissions (root required, euid=%d).\nRun the command with:\n  %s\n", env.geteuid(), suggested)
 		return 1
 	}
 
@@ -227,7 +227,7 @@ func dispatch(args []string, env setupEnv, out io.Writer, errOut io.Writer) int 
 			LookupUser:     env.lookupUser,
 		}, env.stdin, out)
 		if err != nil {
-			fmt.Fprintf(errOut, "Errore durante la disinstallazione: %v\n", err)
+			fmt.Fprintf(errOut, "Uninstallation error: %v\n", err)
 			return 1
 		}
 		return 0
@@ -255,7 +255,7 @@ func dispatch(args []string, env setupEnv, out io.Writer, errOut io.Writer) int 
 		RunInteractive:  env.runInteractive,
 	}, out, errOut)
 	if err != nil {
-		fmt.Fprintf(errOut, "Errore durante l'installazione: %v\n", err)
+		fmt.Fprintf(errOut, "Installation error: %v\n", err)
 		return 1
 	}
 	return 0
@@ -264,7 +264,7 @@ func dispatch(args []string, env setupEnv, out io.Writer, errOut io.Writer) int 
 func printVersion(out io.Writer, env setupEnv) {
 	payloadStatus := "complete"
 	if summary, err := install.ValidatePayload(env.payloadFS); err != nil {
-		payloadStatus = "development stub (nessun payload embeddato)"
+		payloadStatus = "development stub (no embedded payload)"
 	} else if summary.HasEmbeddedRuntime {
 		payloadStatus = "complete + runtime"
 	}
@@ -291,22 +291,22 @@ func printUsage(out io.Writer, env setupEnv) {
 	}
 
 	fmt.Fprintf(out, "penguins-lab setup (%s) %s (%s/%s)\n", prog, AppVersion, goos, goarch)
-	fmt.Fprintln(out, "Installer statico auto-contenuto per lab, profili archs, runtime QEMU opzionale e directory FHS.")
-	fmt.Fprintln(out, "\nUso:")
-	fmt.Fprintf(out, "  sudo ./%s [opzioni]\n", prog)
+	fmt.Fprintln(out, "Self-contained static installer for lab, arch profiles, optional QEMU runtime, and FHS directories.")
+	fmt.Fprintln(out, "\nUsage:")
+	fmt.Fprintf(out, "  sudo ./%s [options]\n", prog)
 	fmt.Fprintf(out, "  sudo ./%s uninstall [--purge] [-y|--yes]\n", prog)
 	fmt.Fprintf(out, "  ./%s completion [bash|zsh|fish]\n", prog)
-	fmt.Fprintln(out, "\nOpzioni:")
-	fmt.Fprintln(out, "  --prefix <dir>       Directory di destinazione per il binario lab (default: /usr/local/bin)")
-	fmt.Fprintln(out, "  --usr-bin            Forza l'installazione in /usr/bin")
-	fmt.Fprintln(out, "  --root <dir>         Filesystem radice target (default: /)")
-	fmt.Fprintln(out, "  -y, --yes            Conferma automaticamente senza prompt interattivo [y/N]")
-	fmt.Fprintln(out, "  --no-prerequisites   Salta la verifica/installazione pacchetti host (lab setup)")
-	fmt.Fprintln(out, "  --uninstall          Equivalente a 'uninstall' (rimuove binario e /usr/lib/penguins-lab/)")
-	fmt.Fprintln(out, "  --purge              Rimuove anche /var/lib/penguins-lab/ e ~/.local/share/penguins-lab/ (mai /var/lib/vz/template/iso/)")
-	fmt.Fprintln(out, "  -v, --version        Mostra versione e architettura embeddata")
-	fmt.Fprintln(out, "  -h, --help           Mostra questo messaggio di aiuto")
-	fmt.Fprintln(out, "\nEsempi:")
+	fmt.Fprintln(out, "\nOptions:")
+	fmt.Fprintln(out, "  --prefix <dir>       Destination directory for the lab binary (default: /usr/local/bin)")
+	fmt.Fprintln(out, "  --usr-bin            Force installation into /usr/bin")
+	fmt.Fprintln(out, "  --root <dir>         Target root filesystem (default: /)")
+	fmt.Fprintln(out, "  -y, --yes            Automatically confirm without interactive prompt [y/N]")
+	fmt.Fprintln(out, "  --no-prerequisites   Skip host package check/installation (lab setup)")
+	fmt.Fprintln(out, "  --uninstall          Equivalent to 'uninstall' (removes binary and /usr/lib/penguins-lab/)")
+	fmt.Fprintln(out, "  --purge              Also remove /var/lib/penguins-lab/ and ~/.local/share/penguins-lab/ (never /var/lib/vz/template/iso/)")
+	fmt.Fprintln(out, "  -v, --version        Show version and embedded architecture")
+	fmt.Fprintln(out, "  -h, --help           Show this help message")
+	fmt.Fprintln(out, "\nExamples:")
 	fmt.Fprintf(out, "  sudo ./%s\n", prog)
 	fmt.Fprintf(out, "  sudo ./%s -y\n", prog)
 	fmt.Fprintf(out, "  sudo ./%s --no-prerequisites\n", prog)

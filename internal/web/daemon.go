@@ -16,7 +16,7 @@ import (
 	"github.com/pieroproietti/penguins-lab/internal/config"
 )
 
-// DaemonOptions configura l'avvio in background del server Web (`lab start`).
+// DaemonOptions configures background startup of the Web server (`lab start`).
 type DaemonOptions struct {
 	Addr         string
 	Executable   string
@@ -25,17 +25,17 @@ type DaemonOptions struct {
 	ReadyTimeout time.Duration
 }
 
-// PIDFilePath restituisce il percorso del PID file del demone Web (run/web.pid).
+// PIDFilePath returns the Web daemon PID file path (run/web.pid).
 func PIDFilePath(paths config.Paths) string {
 	return filepath.Join(paths.RunDir, "web.pid")
 }
 
-// LogFilePath restituisce il percorso del file di log del demone Web (run/web.log).
+// LogFilePath returns the Web daemon log file path (run/web.log).
 func LogFilePath(paths config.Paths) string {
 	return filepath.Join(paths.RunDir, "web.log")
 }
 
-// GetDaemonStatus verifica se run/web.pid esiste e punta a un processo Web attivo.
+// GetDaemonStatus checks whether run/web.pid exists and points to a running Web process.
 func GetDaemonStatus(paths config.Paths) (pid int, addr string, running bool) {
 	raw, err := os.ReadFile(PIDFilePath(paths))
 	if err != nil {
@@ -55,8 +55,8 @@ func GetDaemonStatus(paths config.Paths) (pid int, addr string, running bool) {
 	return n, detectedAddr, true
 }
 
-// StartDaemon avvia il server Web in background (setsid) registrando PID e log in run/.
-// Se il demone è già attivo, lo segnala su out e termina senza errore.
+// StartDaemon starts the Web server in the background (setsid), recording PID and logs in run/.
+// If the daemon is already running, it reports the URL on out and returns without error.
 func StartDaemon(paths config.Paths, opts DaemonOptions, out io.Writer) error {
 	addr := strings.TrimSpace(opts.Addr)
 	if addr == "" {
@@ -64,7 +64,7 @@ func StartDaemon(paths config.Paths, opts DaemonOptions, out io.Writer) error {
 	}
 
 	if pid, activeAddr, running := GetDaemonStatus(paths); running {
-		fmt.Fprintf(out, "==> Penguins Lab Web UI già attiva su http://%s (PID %d)\n",
+		fmt.Fprintf(out, "==> Penguins Lab Web UI already running on http://%s (PID %d)\n",
 			displayHTTPAddr(activeAddr), pid)
 		return nil
 	}
@@ -74,11 +74,11 @@ func StartDaemon(paths config.Paths, opts DaemonOptions, out io.Writer) error {
 	_ = os.Remove(pidPath)
 
 	if err := os.MkdirAll(paths.RunDir, 0o775); err != nil {
-		return fmt.Errorf("creazione directory run %s: %w", paths.RunDir, err)
+		return fmt.Errorf("create run directory %s: %w", paths.RunDir, err)
 	}
 	if paths.LabDir != "" {
 		if err := os.MkdirAll(paths.LabDir, 0o775); err != nil {
-			return fmt.Errorf("creazione directory dati %s: %w", paths.LabDir, err)
+			return fmt.Errorf("create data directory %s: %w", paths.LabDir, err)
 		}
 	}
 
@@ -86,14 +86,14 @@ func StartDaemon(paths config.Paths, opts DaemonOptions, out io.Writer) error {
 	if exe == "" {
 		resolvedExe, err := os.Executable()
 		if err != nil {
-			return fmt.Errorf("determinazione eseguibile corrente: %w", err)
+			return fmt.Errorf("determine current executable: %w", err)
 		}
 		exe = resolvedExe
 	}
 
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o664)
 	if err != nil {
-		return fmt.Errorf("apertura log %s: %w", logPath, err)
+		return fmt.Errorf("open log %s: %w", logPath, err)
 	}
 	defer logFile.Close()
 
@@ -115,14 +115,14 @@ func StartDaemon(paths config.Paths, opts DaemonOptions, out io.Writer) error {
 	}
 
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("avvio demone Web UI fallito: %w", err)
+		return fmt.Errorf("failed to start Web UI daemon: %w", err)
 	}
 
 	pid := cmd.Process.Pid
 	if err := os.WriteFile(pidPath, []byte(strconv.Itoa(pid)+"\n"), 0o644); err != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-		return fmt.Errorf("scrittura %s: %w", pidPath, err)
+		return fmt.Errorf("write %s: %w", pidPath, err)
 	}
 
 	exitCh := make(chan error, 1)
@@ -154,7 +154,7 @@ func StartDaemon(paths config.Paths, opts DaemonOptions, out io.Writer) error {
 				return formatDaemonExitError(addr, logPath, waitErr)
 			default:
 			}
-			fmt.Fprintf(out, "==> Penguins Lab Web UI avviata su http://%s (PID %d, log: %s)\n",
+			fmt.Fprintf(out, "==> Penguins Lab Web UI started on http://%s (PID %d, log: %s)\n",
 				displayHTTPAddr(addr), pid, logPath)
 			return nil
 		}
@@ -169,11 +169,11 @@ func StartDaemon(paths config.Paths, opts DaemonOptions, out io.Writer) error {
 
 	_ = syscall.Kill(pid, syscall.SIGKILL)
 	_ = os.Remove(pidPath)
-	return fmt.Errorf("timeout avvio Web UI su %s (controlla %s)", addr, logPath)
+	return fmt.Errorf("timed out starting Web UI on %s (check %s)", addr, logPath)
 }
 
-// StopDaemon arresta il demone Web attivo leggendo run/web.pid (SIGTERM con attesa fino a timeout, poi SIGKILL).
-// Se il demone non è attivo o il PID file è stantio, ripulisce run/web.pid senza restituire errore.
+// StopDaemon stops the active Web daemon using run/web.pid (SIGTERM up to timeout, then SIGKILL).
+// If the daemon is not running or the PID file is stale, it cleans up run/web.pid without error.
 func StopDaemon(paths config.Paths, timeout time.Duration, out io.Writer) error {
 	if timeout <= 0 {
 		timeout = 3 * time.Second
@@ -183,22 +183,22 @@ func StopDaemon(paths config.Paths, timeout time.Duration, out io.Writer) error 
 	raw, err := os.ReadFile(pidPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			fmt.Fprintln(out, "==> Penguins Lab Web UI non è attiva.")
+			fmt.Fprintln(out, "==> Penguins Lab Web UI is not running.")
 			return nil
 		}
-		return fmt.Errorf("lettura %s: %w", pidPath, err)
+		return fmt.Errorf("read %s: %w", pidPath, err)
 	}
 
 	pid, convErr := strconv.Atoi(strings.TrimSpace(string(raw)))
 	if convErr != nil || pid <= 0 {
 		_ = os.Remove(pidPath)
-		fmt.Fprintf(out, "==> Penguins Lab Web UI non attiva (rimosso PID file non valido %s).\n", pidPath)
+		fmt.Fprintf(out, "==> Penguins Lab Web UI is not running (removed invalid PID file %s).\n", pidPath)
 		return nil
 	}
 
 	if alive, _ := inspectWebProcess(pid); !alive {
 		_ = os.Remove(pidPath)
-		fmt.Fprintf(out, "==> Penguins Lab Web UI non attiva (rimosso PID file stantio %s, PID %d).\n", pidPath, pid)
+		fmt.Fprintf(out, "==> Penguins Lab Web UI is not running (removed stale PID file %s, PID %d).\n", pidPath, pid)
 		return nil
 	}
 
@@ -208,7 +208,7 @@ func StopDaemon(paths config.Paths, timeout time.Duration, out io.Writer) error 
 		_ = waitForWebExit(pid, 500*time.Millisecond)
 	}
 	_ = os.Remove(pidPath)
-	fmt.Fprintf(out, "==> Penguins Lab Web UI arrestata (PID %d).\n", pid)
+	fmt.Fprintf(out, "==> Penguins Lab Web UI stopped (PID %d).\n", pid)
 	return nil
 }
 
@@ -232,7 +232,7 @@ func inspectWebProcess(pid int) (alive bool, addr string) {
 		return false, ""
 	}
 
-	// Evita falsi positivi su processi zombie in /proc/<pid>/stat
+	// Avoid false positives on zombie processes in /proc/<pid>/stat
 	if statRaw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat")); err == nil {
 		s := string(statRaw)
 		if idx := strings.LastIndexByte(s, ')'); idx >= 0 && idx+2 < len(s) {
@@ -304,7 +304,7 @@ func formatDaemonExitError(addr, logPath string, waitErr error) error {
 		tail = strings.TrimSpace(strings.Join(lines, " | "))
 	}
 	if tail != "" {
-		return fmt.Errorf("demone Web UI su %s terminato subito (%v): %s", addr, waitErr, tail)
+		return fmt.Errorf("Web UI daemon on %s exited immediately (%v): %s", addr, waitErr, tail)
 	}
-	return fmt.Errorf("demone Web UI su %s terminato subito: %w", addr, waitErr)
+	return fmt.Errorf("Web UI daemon on %s exited immediately: %w", addr, waitErr)
 }

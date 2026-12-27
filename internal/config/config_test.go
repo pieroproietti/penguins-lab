@@ -23,8 +23,35 @@ func TestLoadArchsAndProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListArchs fallito: %v", err)
 	}
-	if len(archs) < 3 {
-		t.Fatalf("attese almeno 3 architetture, trovate: %v", archs)
+	if len(archs) < 4 {
+		t.Fatalf("attese almeno 4 architetture, trovate: %v", archs)
+	}
+
+	amd64Cfg, err := LoadArch(paths, "amd64")
+	if err != nil {
+		t.Fatalf("LoadArch amd64: %v", err)
+	}
+	if amd64Cfg.QemuBin != "qemu-system-x86_64" || amd64Cfg.Machine != "q35" || amd64Cfg.HostArch != "amd64" || amd64Cfg.KVMCPU != "host" {
+		t.Fatalf("configurazione amd64 inattesa: %+v", amd64Cfg)
+	}
+	if amd64Cfg.SSHPort != 2267 || amd64Cfg.VNCPort() != 5904 {
+		t.Fatalf("porte amd64 inattese: %+v", amd64Cfg)
+	}
+
+	aliasCfg, err := LoadArch(paths, "x86_64")
+	if err != nil {
+		t.Fatalf("LoadArch alias x86_64: %v", err)
+	}
+	if aliasCfg.Name != "amd64" || aliasCfg.QemuBin != "qemu-system-x86_64" {
+		t.Fatalf("alias x86_64 non normalizzato in amd64: %+v", aliasCfg)
+	}
+
+	loong, err := LoadArch(paths, "loongarch64")
+	if err != nil {
+		t.Fatalf("LoadArch loongarch64: %v", err)
+	}
+	if loong.QemuBin != "qemu-system-loongarch64" || loong.SSHPort != 2266 || loong.VNCPort() != 5903 || loong.HostArch != "" {
+		t.Fatalf("configurazione loongarch64 inattesa: %+v", loong)
 	}
 
 	riscv, err := LoadArch(paths, "riscv64")

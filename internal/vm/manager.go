@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -37,16 +38,28 @@ type State struct {
 
 // StatusRow sintetizza lo stato di un'architettura per `lab status`.
 type StatusRow struct {
-	Arch         string
-	RuntimeReady bool
-	SSHPort      int
-	VNCPort      int
-	Running      bool
-	PID          int
-	ActiveProf   string
-	Daemon       bool
-	QMPStatus    string
-	Disks        []string
+	Arch          string
+	RuntimeReady  bool
+	RuntimeSource string
+	SSHPort       int
+	VNCPort       int
+	Running       bool
+	PID           int
+	ActiveProf    string
+	Daemon        bool
+	QMPStatus     string
+	Disks         []string
+}
+
+// ResolvedRuntime descrive i percorsi effettivi (isolati in ./runtime o di sistema su Debian) per avviare QEMU.
+type ResolvedRuntime struct {
+	Source       string // "local" (./runtime) oppure "system" (/usr)
+	QemuBinPath  string
+	ShareDir     string
+	LibDir       string
+	ModuleDir    string
+	UEFICodePath string
+	UEFIVarsPath string
 }
 
 // InitOptions configura `lab init`.
@@ -77,26 +90,148 @@ type StopOptions struct {
 	Timeout time.Duration
 }
 
-// IsRuntimeReady verifica la presenza di binario QEMU, moduli SPICE e template firmware UEFI per l'architettura.
-func IsRuntimeReady(paths config.Paths, archCfg config.ArchConfig) bool {
+const defaultKVMDevice = "/dev/kvm"
+
+// IsDeviceReadWrite verifica se un device (es. /dev/kvm) è realmente apribile in lettura/scrittura.
+func IsDeviceReadWrite(devPath string) bool {
+	f, err := os.OpenFile(devPath, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	return true
+}
+
+// CanUseKVM restituisce true se l'architettura supporta KVM sull'host corrente e /dev/kvm è accessibile.
+func CanUseKVM(archCfg config.ArchConfig) bool {
+	return canUseKVMWith(archCfg, runtime.GOARCH, defaultKVMDevice)
+}
+
+func canUseKVMWith(archCfg config.ArchConfig, hostArch, kvmPath string) bool {
+	if archCfg.HostArch == "" || archCfg.HostArch != hostArch {
+		return false
+	}
+	return IsDeviceReadWrite(kvmPath)
+}
+
+// ResolveRuntime individua il runtime QEMU e i firmware UEFI dando priorità a ./runtime/
+// e facendo fallback sui pacchetti Debian installati a livello di sistema (es. via './lab setup').
+func ResolveRuntime(paths config.Paths, archCfg config.ArchConfig) (ResolvedRuntime, bool) {
+	if rt, ok := resolveLocalRuntime(paths, archCfg); ok {
+		return rt, true
+	}
+	return resolveSystemRuntime("/", exec.LookPath, archCfg)
+}
+
+func resolveLocalRuntime(paths config.Paths, archCfg config.ArchConfig) (ResolvedRuntime, bool) {
 	binPath := filepath.Join(paths.RuntimeDir, "bin", archCfg.QemuBin)
 	info, err := os.Stat(binPath)
 	if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
-		return false
+		return ResolvedRuntime{}, false
 	}
+	modDir := filepath.Join(paths.RuntimeDir, "lib", "qemu")
 	for _, mod := range []string{"ui-spice-core.so", "chardev-spice.so"} {
-		modPath := filepath.Join(paths.RuntimeDir, "lib", "qemu", mod)
-		if st, err := os.Stat(modPath); err != nil || st.IsDir() {
-			return false
+		if st, err := os.Stat(filepath.Join(modDir, mod)); err != nil || st.IsDir() {
+			return ResolvedRuntime{}, false
 		}
 	}
-	for _, fw := range []string{archCfg.UEFICode, archCfg.UEFIVarsTemplate} {
-		fwPath := filepath.Join(paths.RuntimeDir, "firmware", fw)
-		if st, err := os.Stat(fwPath); err != nil || st.IsDir() {
-			return false
+	codePath := filepath.Join(paths.RuntimeDir, "firmware", archCfg.UEFICode)
+	if st, err := os.Stat(codePath); err != nil || st.IsDir() {
+		return ResolvedRuntime{}, false
+	}
+	varsPath := filepath.Join(paths.RuntimeDir, "firmware", archCfg.UEFIVarsTemplate)
+	if st, err := os.Stat(varsPath); err != nil || st.IsDir() {
+		return ResolvedRuntime{}, false
+	}
+	return ResolvedRuntime{
+		Source:       "local",
+		QemuBinPath:  binPath,
+		ShareDir:     filepath.Join(paths.RuntimeDir, "share", "qemu"),
+		LibDir:       filepath.Join(paths.RuntimeDir, "lib"),
+		ModuleDir:    modDir,
+		UEFICodePath: codePath,
+		UEFIVarsPath: varsPath,
+	}, true
+}
+
+func resolveSystemRuntime(rootDir string, lookPath func(string) (string, error), archCfg config.ArchConfig) (ResolvedRuntime, bool) {
+	binPath, err := lookPath(archCfg.QemuBin)
+	if err != nil || binPath == "" {
+		return ResolvedRuntime{}, false
+	}
+	if info, err := os.Stat(binPath); err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+		return ResolvedRuntime{}, false
+	}
+
+	if !hasSystemSpiceModules(rootDir) {
+		return ResolvedRuntime{}, false
+	}
+
+	for _, extra := range archCfg.ExtraExtractFiles {
+		p := filepath.Join(rootDir, extra.Src)
+		if st, err := os.Stat(p); err != nil || st.IsDir() {
+			return ResolvedRuntime{}, false
 		}
 	}
-	return true
+
+	codePath, ok := firstExistingCandidate(rootDir, archCfg.ExtractUEFICodeCandidates)
+	if !ok {
+		return ResolvedRuntime{}, false
+	}
+	varsPath, ok := firstExistingCandidate(rootDir, archCfg.ExtractUEFIVarsCandidates)
+	if !ok {
+		return ResolvedRuntime{}, false
+	}
+
+	return ResolvedRuntime{
+		Source:       "system",
+		QemuBinPath:  binPath,
+		UEFICodePath: codePath,
+		UEFIVarsPath: varsPath,
+	}, true
+}
+
+func hasSystemSpiceModules(rootDir string) bool {
+	patterns := []string{
+		filepath.Join(rootDir, "usr", "lib", "*", "qemu"),
+		filepath.Join(rootDir, "usr", "lib", "qemu"),
+		filepath.Join(rootDir, "usr", "lib64", "qemu"),
+	}
+	for _, pat := range patterns {
+		dirs, err := filepath.Glob(pat)
+		if err != nil {
+			continue
+		}
+		for _, d := range dirs {
+			okAll := true
+			for _, mod := range []string{"ui-spice-core.so", "chardev-spice.so"} {
+				if st, err := os.Stat(filepath.Join(d, mod)); err != nil || st.IsDir() {
+					okAll = false
+					break
+				}
+			}
+			if okAll {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func firstExistingCandidate(rootDir string, candidates []string) (string, bool) {
+	for _, rel := range candidates {
+		p := filepath.Join(rootDir, rel)
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// IsRuntimeReady verifica la presenza di binario QEMU, moduli SPICE e template firmware UEFI (in ./runtime o nel sistema).
+func IsRuntimeReady(paths config.Paths, archCfg config.ArchConfig) bool {
+	_, ok := ResolveRuntime(paths, archCfg)
+	return ok
 }
 
 func pidFilePath(paths config.Paths, arch string) string {
@@ -320,16 +455,27 @@ func Init(paths config.Paths, opts InitOptions, out io.Writer) error {
 		}
 	}
 
-	varsTemplate := filepath.Join(paths.RuntimeDir, "firmware", archCfg.UEFIVarsTemplate)
+	varsTemplate := ""
+	if rt, ok := ResolveRuntime(paths, archCfg); ok {
+		varsTemplate = rt.UEFIVarsPath
+	} else {
+		localVars := filepath.Join(paths.RuntimeDir, "firmware", archCfg.UEFIVarsTemplate)
+		if st, err := os.Stat(localVars); err == nil && !st.IsDir() {
+			varsTemplate = localVars
+		} else if sysVars, ok := firstExistingCandidate("/", archCfg.ExtractUEFIVarsCandidates); ok {
+			varsTemplate = sysVars
+		}
+	}
+
 	if _, err := os.Stat(varsPath); err == nil {
 		fmt.Fprintf(out, "==> NVRAM già presente: %s\n", varsPath)
-	} else if _, err := os.Stat(varsTemplate); err == nil {
-		fmt.Fprintf(out, "==> Copia NVRAM dedicata da template (%s)...\n", archCfg.UEFIVarsTemplate)
+	} else if varsTemplate != "" {
+		fmt.Fprintf(out, "==> Copia NVRAM dedicata da template (%s)...\n", filepath.Base(varsTemplate))
 		if err := copyFile(varsTemplate, varsPath, 0o664); err != nil {
 			return err
 		}
 	} else {
-		fmt.Fprintf(out, "==> Nota: template firmware non ancora presente; vars.fd verrà copiato al primo start dopo './lab bootstrap %s'.\n", archCfg.Name)
+		fmt.Fprintf(out, "==> Nota: template firmware non ancora presente; vars.fd verrà copiato al primo start dopo './lab setup' o './lab bootstrap %s'.\n", archCfg.Name)
 	}
 
 	return nil
@@ -338,6 +484,25 @@ func Init(paths config.Paths, opts InitOptions, out io.Writer) error {
 // BuildQemuArgs costruisce la lista completa di argomenti da passare a qemu-system-<arch>.
 func BuildQemuArgs(
 	paths config.Paths,
+	archCfg config.ArchConfig,
+	profCfg config.ProfileConfig,
+	diskPath, varsPath, isoPath, pidFile, qmpSock, logFile string,
+	daemon bool,
+) []string {
+	rt, ok := ResolveRuntime(paths, archCfg)
+	if !ok {
+		rt = ResolvedRuntime{
+			Source:       "local",
+			ShareDir:     filepath.Join(paths.RuntimeDir, "share", "qemu"),
+			UEFICodePath: filepath.Join(paths.RuntimeDir, "firmware", archCfg.UEFICode),
+		}
+	}
+	return buildQemuArgsWith(rt, CanUseKVM(archCfg), archCfg, profCfg, diskPath, varsPath, isoPath, pidFile, qmpSock, logFile, daemon)
+}
+
+func buildQemuArgsWith(
+	rt ResolvedRuntime,
+	useKVM bool,
 	archCfg config.ArchConfig,
 	profCfg config.ProfileConfig,
 	diskPath, varsPath, isoPath, pidFile, qmpSock, logFile string,
@@ -356,9 +521,25 @@ func BuildQemuArgs(
 		"-name", fmt.Sprintf("%s-%s", archCfg.Name, profCfg.Name),
 		"-pidfile", pidFile,
 		"-qmp", fmt.Sprintf("unix:%s,server=on,wait=off", qmpSock),
-		"-L", filepath.Join(paths.RuntimeDir, "share", "qemu"),
-		"-machine", archCfg.Machine,
-		"-cpu", archCfg.CPU,
+	}
+	if rt.ShareDir != "" {
+		args = append(args, "-L", rt.ShareDir)
+	}
+
+	args = append(args, "-machine", archCfg.Machine)
+
+	cpuModel := archCfg.CPU
+	if useKVM {
+		if archCfg.KVMCPU != "" {
+			cpuModel = archCfg.KVMCPU
+		} else {
+			cpuModel = "host"
+		}
+		args = append(args, "-enable-kvm")
+	}
+
+	args = append(args,
+		"-cpu", cpuModel,
 		"-m", profCfg.RAM,
 		"-smp", strconv.Itoa(profCfg.SMP),
 		"-spice", fmt.Sprintf("port=%d,addr=%s,disable-ticketing=on", archCfg.VNCPort(), profCfg.VNCHost),
@@ -366,7 +547,7 @@ func BuildQemuArgs(
 		"-chardev", "spicevmc,id=vdagent,name=vdagent",
 		"-device", "virtserialport,chardev=vdagent,name=com.redhat.spice.0",
 		"-k", profCfg.Keymap,
-	}
+	)
 
 	switch displayDev {
 	case "none":
@@ -381,7 +562,7 @@ func BuildQemuArgs(
 		"-device", "qemu-xhci",
 		"-device", "usb-kbd",
 		"-device", "usb-tablet",
-		"-drive", fmt.Sprintf("if=pflash,format=raw,unit=0,readonly=on,file=%s", filepath.Join(paths.RuntimeDir, "firmware", archCfg.UEFICode)),
+		"-drive", fmt.Sprintf("if=pflash,format=raw,unit=0,readonly=on,file=%s", rt.UEFICodePath),
 		"-drive", fmt.Sprintf("if=pflash,format=raw,unit=1,file=%s", varsPath),
 		"-drive", fmt.Sprintf("file=%s,format=qcow2,if=none,id=hd0", diskPath),
 		"-device", "virtio-blk-pci,drive=hd0,bootindex=1",
@@ -458,8 +639,9 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 		archCfg.VNCDisplay = opts.VNCDisplay
 	}
 
-	if !IsRuntimeReady(paths, archCfg) {
-		return fmt.Errorf("runtime o firmware UEFI mancanti per '%s'.\nEsegui prima: ./lab bootstrap %s", archCfg.Name, archCfg.Name)
+	rt, rtOK := ResolveRuntime(paths, archCfg)
+	if !rtOK {
+		return fmt.Errorf("runtime o firmware UEFI mancanti per '%s'.\nSu Debian esegui './lab setup' (pacchetti di sistema) oppure './lab bootstrap %s' (runtime locale isolato)", archCfg.Name, archCfg.Name)
 	}
 
 	if pid, activeState, running := GetRunningPID(paths, archCfg); running {
@@ -502,9 +684,8 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 	}
 
 	if _, err := os.Stat(varsPath); os.IsNotExist(err) {
-		varsTemplate := filepath.Join(paths.RuntimeDir, "firmware", archCfg.UEFIVarsTemplate)
-		fmt.Fprintf(out, "==> Inizializzazione NVRAM dedicata %s da %s...\n", varsPath, archCfg.UEFIVarsTemplate)
-		if err := copyFile(varsTemplate, varsPath, 0o664); err != nil {
+		fmt.Fprintf(out, "==> Inizializzazione NVRAM dedicata %s da %s...\n", varsPath, filepath.Base(rt.UEFIVarsPath))
+		if err := copyFile(rt.UEFIVarsPath, varsPath, 0o664); err != nil {
 			return err
 		}
 	}
@@ -514,9 +695,10 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 	logFile := LogFilePath(paths, archCfg.Name)
 	_ = os.Remove(qmpSock)
 
+	useKVM := CanUseKVM(archCfg)
 	vncPort := archCfg.VNCPort()
-	qemuBinPath := filepath.Join(paths.RuntimeDir, "bin", archCfg.QemuBin)
-	qemuArgs := BuildQemuArgs(paths, archCfg, profCfg, diskPath, varsPath, isoPath, pidFile, qmpSock, logFile, opts.Daemon)
+	qemuBinPath := rt.QemuBinPath
+	qemuArgs := buildQemuArgsWith(rt, useKVM, archCfg, profCfg, diskPath, varsPath, isoPath, pidFile, qmpSock, logFile, opts.Daemon)
 
 	st := State{
 		Arch:      archCfg.Name,
@@ -542,18 +724,25 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 	if opts.Daemon {
 		modeLabel = "daemon"
 	}
+	if useKVM {
+		modeLabel += ", KVM"
+	}
 	fmt.Fprintf(out, "==> Avvio %s/%s [%s] (%d vCPU, %s RAM, SSH %s:%d, SPICE %s:%d)...\n",
 		archCfg.Name, profCfg.Name, modeLabel, profCfg.SMP, profCfg.RAM, profCfg.SSHBind, archCfg.SSHPort, profCfg.VNCHost, vncPort)
+	if archCfg.HostArch != "" && archCfg.HostArch == runtime.GOARCH && !useKVM {
+		fmt.Fprintln(out, "==> Nota: /dev/kvm non accessibile, avvio in emulazione software TCG (esegui './lab setup' per verificare KVM).")
+	}
 	if isoPath != "" {
 		fmt.Fprintf(out, "==> Boot da ISO (%s): %s\n", archCfg.CDROMBus, isoPath)
 	}
 
-	libDir := filepath.Join(paths.RuntimeDir, "lib")
 	cmd := exec.Command(qemuBinPath, qemuArgs...)
-	cmd.Env = append(os.Environ(),
-		"LD_LIBRARY_PATH="+libDir,
-		"QEMU_MODULE_DIR="+filepath.Join(libDir, "qemu"),
-	)
+	if rt.Source == "local" {
+		cmd.Env = append(os.Environ(),
+			"LD_LIBRARY_PATH="+rt.LibDir,
+			"QEMU_MODULE_DIR="+rt.ModuleDir,
+		)
+	}
 	cmd.Stdout = out
 	cmd.Stderr = errOut
 
@@ -738,11 +927,13 @@ func CollectStatus(paths config.Paths) ([]StatusRow, error) {
 			return nil, err
 		}
 
+		rt, rtOK := ResolveRuntime(paths, archCfg)
 		row := StatusRow{
-			Arch:         a,
-			RuntimeReady: IsRuntimeReady(paths, archCfg),
-			SSHPort:      archCfg.SSHPort,
-			VNCPort:      archCfg.VNCPort(),
+			Arch:          a,
+			RuntimeReady:  rtOK,
+			RuntimeSource: rt.Source,
+			SSHPort:       archCfg.SSHPort,
+			VNCPort:       archCfg.VNCPort(),
 		}
 
 		if pid, st, running := GetRunningPID(paths, archCfg); running {
@@ -972,6 +1163,9 @@ func splitResolution(res string) (string, string) {
 }
 
 func createQcow2(diskPath, size string, out io.Writer) error {
+	if _, err := exec.LookPath("qemu-img"); err != nil {
+		return fmt.Errorf("comando 'qemu-img' non trovato (installa 'qemu-utils' con './lab setup'): %w", err)
+	}
 	cmd := exec.Command("qemu-img", "create", "-f", "qcow2", diskPath, size)
 	cmd.Stdout = out
 	cmd.Stderr = out

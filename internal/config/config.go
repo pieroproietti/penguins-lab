@@ -88,6 +88,8 @@ type ArchConfig struct {
 	QemuBin                   string             `yaml:"qemu_bin"`
 	Machine                   string             `yaml:"machine"`
 	CPU                       string             `yaml:"cpu"`
+	HostArch                  string             `yaml:"host_arch,omitempty"`
+	KVMCPU                    string             `yaml:"kvm_cpu,omitempty"`
 	SSHPort                   int                `yaml:"ssh_port"`
 	VNCDisplay                int                `yaml:"vnc_display"`
 	CDROMBus                  string             `yaml:"cdrom_bus"`
@@ -175,9 +177,29 @@ func IsKnownProfile(paths Paths, candidate string) bool {
 	return err == nil && !info.IsDir()
 }
 
+// NormalizeArch converte eventuali alias comuni (es. x86_64 -> amd64) nel nome canonico in archs/.
+func NormalizeArch(arch string) string {
+	switch strings.ToLower(strings.TrimSpace(arch)) {
+	case "x86_64", "x86-64":
+		return "amd64"
+	case "aarch64":
+		return "arm64"
+	case "loong64":
+		return "loongarch64"
+	default:
+		return arch
+	}
+}
+
 // LoadArch carica la configurazione YAML dell'architettura richiesta.
 func LoadArch(paths Paths, arch string) (ArchConfig, error) {
 	confPath := filepath.Join(paths.ArchsDir, arch, "arch.yaml")
+	if _, err := os.Stat(confPath); os.IsNotExist(err) {
+		if norm := NormalizeArch(arch); norm != arch {
+			arch = norm
+			confPath = filepath.Join(paths.ArchsDir, arch, "arch.yaml")
+		}
+	}
 	data, err := os.ReadFile(confPath)
 	if err != nil {
 		if os.IsNotExist(err) {

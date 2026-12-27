@@ -15,22 +15,25 @@ func NewRootCmd() *cobra.Command {
 		Short:         "Penguins Lab — Gestore multi-architettura QEMU (senza privilegi di root)",
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		Long: `Penguins Lab — Gestore multi-architettura QEMU + UEFI EDK2 (senza privilegi di root).
+		Long: `Penguins Lab — Gestore multi-architettura QEMU + UEFI EDK2 (Debian standard e Proxmox).
 
-Permette di scaricare ed estrarre runtime QEMU isolati da pacchetti Debian (.deb),
-gestire dischi qcow2 e NVRAM dedicate per profilo (furnace, test) ed eseguire più
-architetture in contemporanea in foreground o in background (-d/--daemon) con QMP.`,
-		Example: `  ./lab bootstrap riscv64
-  ./lab start riscv64 test iso/egg-debian-riscv64.iso
+Su Debian standard puoi verificare e installare i pacchetti di sistema e KVM con './lab setup' (o './lab deps');
+su Proxmox (o senza privilegi di root) puoi scaricare ed estrarre runtime QEMU isolati con './lab bootstrap'.
+Gestisce dischi qcow2 e NVRAM dedicate per profilo (furnace, test) ed esegue più architetture
+in contemporanea (amd64, arm64, loongarch64, riscv64) in foreground o in background (-d/--daemon) con QMP.`,
+		Example: `  ./lab setup
+  ./lab start amd64 test iso/egg-debian-amd64.iso
+  ./lab bootstrap riscv64
   ./lab start riscv64 furnace -d
   ./lab logs riscv64 -f
-  ./lab connect riscv64
-  ./lab connect riscv64 viewer
-  ./lab stop riscv64
-  ./lab reset riscv64 test`,
+  ./lab connect amd64
+  ./lab connect amd64 viewer
+  ./lab stop amd64
+  ./lab reset amd64 test`,
 	}
 
 	rootCmd.AddCommand(
+		newSetupCmd(),
 		newBootstrapCmd(),
 		newStatusCmd(),
 		newInitCmd(),

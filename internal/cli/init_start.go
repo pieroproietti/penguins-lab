@@ -23,7 +23,11 @@ func printStatusTable(paths config.Paths, out io.Writer) error {
 	for _, r := range rows {
 		rtState := "mancante"
 		if r.RuntimeReady {
-			rtState = "pronto"
+			if r.RuntimeSource == "system" {
+				rtState = "sistema"
+			} else {
+				rtState = "pronto"
+			}
 		}
 
 		runState := "ferma"
@@ -105,8 +109,9 @@ func newStartCmd() *cobra.Command {
 	)
 
 	cmd := &cobra.Command{
-		Use:   "start <arch> [profilo] [file.iso]",
-		Short: "Avvia una VM in foreground o in background (-d/--daemon)",
+		Use:     "start <arch> [profilo] [file.iso]",
+		Aliases: []string{"up"},
+		Short:   "Avvia una VM in foreground o in background (-d/--daemon)",
 		Args:  cobra.RangeArgs(1, 3),
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			switch len(args) {

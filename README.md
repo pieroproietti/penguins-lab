@@ -1,6 +1,6 @@
-# Penguins Lab — Emulazione Multi-Architettura su QEMU (Go + Cobra)
+# Penguins Lab — Emulazione e Virtualizzazione Multi-Architettura su QEMU (Go + Cobra)
 
-Laboratorio portabile scritto in **Go** (senza privilegi di `root` e senza conflitti con `pve-qemu-kvm` su host Proxmox) per eseguire, installare e testare sistemi Linux e ISO live su diverse architetture tramite QEMU + UEFI EDK2 + QMP.
+Laboratorio portabile scritto in **Go** per eseguire, installare e testare sistemi Linux e ISO live su diverse architetture (`amd64`, `arm64`, `loongarch64`, `riscv64`) tramite QEMU + UEFI EDK2 + QMP, sia su una **normale installazione Debian** (con pacchetti di sistema e accelerazione hardware KVM) sia in modalità isolata senza privilegi di `root` su host **Proxmox VE** (senza conflitti con `pve-qemu-kvm`).
 
 ---
 
@@ -13,6 +13,7 @@ Ogni architettura ha porte dedicate così da poter eseguire **più architetture 
 | `riscv64` | `qemu-system-riscv64` | `virt,acpi=off` / `rv64` | `2264` | `5901` (`:1`) | [archs/riscv64/README.md](archs/riscv64/README.md) |
 | `arm64` | `qemu-system-aarch64` | `virt` / `cortex-a72` | `2265` | `5902` (`:2`) | [archs/arm64/README.md](archs/arm64/README.md) |
 | `loongarch64` | `qemu-system-loongarch64` | `virt` / `la464` | `2266` | `5903` (`:3`) | [archs/loongarch64/README.md](archs/loongarch64/README.md) |
+| `amd64` (`x86_64`) | `qemu-system-x86_64` | `q35` / `host` (KVM) o `max` (TCG) | `2267` | `5904` (`:4`) | [archs/amd64/README.md](archs/amd64/README.md) |
 
 ---
 
@@ -36,18 +37,34 @@ make build
 # oppure: go build -o lab ./cmd/lab
 ```
 
-### 1. Bootstrap del runtime QEMU e dei firmware UEFI
+### 1A. Su Debian standard: verifica e installazione prerequisiti (`setup` / `deps`)
 
-Scarica i `.deb` ufficiali Debian ed estrae eseguibili, librerie condivise e template UEFI puliti in `./runtime/` (ignorata da Git):
+Verifica la presenza dei pacchetti Debian richiesti (`qemu-system-x86`, `ovmf`, `qemu-utils`, `qemu-system-misc`, `qemu-system-riscv`, `qemu-system-arm`, `qemu-system-modules-spice`, `openssh-client`, `virt-viewer`, ecc.) e i permessi di `/dev/kvm` (gruppo `kvm`), proponendo o eseguendo `apt-get install` solo per ciò che manca:
+
+```bash
+# Verifica interattiva di tutte le architetture e proposta installazione pacchetti mancanti
+./lab setup
+# (oppure tramite l'alias './lab deps')
+
+# Solo verifica diagnostica senza installare nulla
+./lab setup --check
+
+# Verifica/installazione limitata a una singola architettura (es. amd64) senza conferma interattiva
+./lab setup amd64 -y
+```
+
+### 1B. Su Proxmox (o runtime isolato rootless): bootstrap da pacchetti `.deb`
+
+Scarica i `.deb` ufficiali Debian ed estrae eseguibili, librerie condivise e template UEFI puliti in `./runtime/` (ignorata da Git, ha priorità rispetto ai binari di sistema se presente):
 
 ```bash
 # Bootstrap di una singola architettura
 ./lab bootstrap riscv64
 
-# Oppure di tutte le architetture configurate (riscv64, arm64, loongarch64)
+# Oppure di tutte le architetture configurate (amd64, arm64, loongarch64, riscv64)
 ./lab bootstrap all
 
-# Controlla stato di runtime, porte, dischi e istanze attive
+# Controlla stato di runtime (pronto/sistema/mancante), porte, dischi e istanze attive
 ./lab status
 ```
 
@@ -124,9 +141,10 @@ penguins-lab/
 ├── internal/
 │   ├── cli/                   # Comandi Cobra e completamento dinamico (arch, profili, ISO)
 │   ├── config/                # Caricamento YAML di architetture e profili + override env
+│   ├── setup/                 # Verifica prerequisiti Debian, /dev/kvm e installazione apt-get
 │   ├── bootstrap/             # Estrazione rootless di runtime/ da pacchetti .deb Debian
 │   ├── qmp/                   # Client QMP su Unix socket (system_powerdown, query-status)
-│   └── vm/                    # Gestione ciclo di vita VM, PID/state, log seriali e connessioni
+│   └── vm/                    # Gestione ciclo di vita VM, KVM/TCG, PID/state, log e connessioni
 ├── archs/<arch>/
 │   ├── arch.yaml              # Configurazione dichiarativa QEMU, UEFI e pacchetti .deb
 │   └── README.md              # Note architetturali e quirk UEFI

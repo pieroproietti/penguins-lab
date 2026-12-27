@@ -162,6 +162,7 @@ func NewServer(paths config.Paths, opts Options) (*Server, error) {
 	mux.HandleFunc("POST /api/vms/{vmid}/reboot", s.handleRebootVM)
 	mux.HandleFunc("DELETE /api/vms/{vmid}", s.handleDestroyVM)
 	mux.HandleFunc("GET /api/vms/{vmid}/logs", s.handleVMLogs)
+	mux.HandleFunc("GET /api/vms/{vmid}/spice", s.handleVMSpice)
 	mux.HandleFunc("/api/", s.handleNotFoundAPI)
 	mux.Handle("/", http.FileServer(http.FS(staticSub)))
 
@@ -674,6 +675,73 @@ func (s *Server) handleVMLogs(w http.ResponseWriter, r *http.Request) {
 		Exists:  exists,
 		Content: content,
 	})
+}
+
+func (s *Server) handleVMSpice(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathVMID(w, r)
+	if !ok {
+		return
+	}
+	inst, err := config.ResolveVMID(s.paths, id)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
+		return
+	}
+	config.ApplyVMDefaults(&inst.VMConfig)
+
+	archCfg, err := config.LoadArch(s.paths, inst.Arch)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, ActionResponse{OK: false, Error: err.Error()})
+		return
+	}
+
+	_, st, running := vm.GetRunningState(s.paths, inst, archCfg)
+	if !running {
+		writeJSON(w, http.StatusConflict, ActionResponse{
+			OK:    false,
+			VMID:  inst.VMID,
+			Error: fmt.Sprintf("la VM %s (%s/%s) non è in esecuzione", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile),
+		})
+		return
+	}
+
+	spiceHost := resolveSpiceConnectHost(inst.SpiceHost, r.Host)
+	spicePort := inst.SpicePort
+	if st.SpicePort > 0 {
+		spicePort = st.SpicePort
+	}
+	vmidFormatted := config.FormatVMID(inst.VMID)
+	name := fmt.Sprintf("%s-%s", inst.Arch, inst.Profile)
+
+	body := fmt.Sprintf(
+		"[virt-viewer]\ntype=spice\nhost=%s\nport=%d\ntitle=%s (VM %s)\ndelete-this-file=1\n",
+		spiceHost,
+		spicePort,
+		name,
+		vmidFormatted,
+	)
+
+	w.Header().Set("Content-Type", "application/x-virt-viewer; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"vm-%s.vv\"", vmidFormatted))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, body)
+}
+
+func resolveSpiceConnectHost(configuredHost, reqHost string) string {
+	h := strings.TrimSpace(configuredHost)
+	if h != "" && h != "0.0.0.0" && h != "::" {
+		return h
+	}
+	candidate := strings.TrimSpace(reqHost)
+	if hostOnly, _, err := net.SplitHostPort(candidate); err == nil {
+		candidate = hostOnly
+	}
+	candidate = strings.Trim(candidate, "[]")
+	if candidate != "" && candidate != "0.0.0.0" && candidate != "::" && candidate != "example.com" {
+		return candidate
+	}
+	return config.DefaultSpiceHost
 }
 
 func parsePathVMID(w http.ResponseWriter, r *http.Request) (int, bool) {

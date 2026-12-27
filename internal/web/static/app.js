@@ -379,7 +379,10 @@
       els.actStart.disabled = state.busy || vm.running;
       els.actStop.disabled = state.busy || !vm.running;
       els.actReboot.disabled = state.busy || !vm.running;
-      els.actConnect.disabled = false;
+      els.actConnect.disabled = state.busy || !vm.running;
+      els.actConnect.title = vm.running
+        ? "Scarica file .vv per aprire la console SPICE (virt-viewer)"
+        : "Avvia la VM per aprire la console SPICE";
       els.actSSH.disabled = false;
       els.actDestroy.disabled = state.busy;
       els.tabsNav.classList.remove("hidden");
@@ -546,6 +549,13 @@
     const sshHost = vm.ssh_bind && vm.ssh_bind !== "0.0.0.0" ? vm.ssh_bind : "127.0.0.1";
     const sshUser = vm.ssh_user || (state.host && state.host.default_ssh_user) || "artisan";
     const spiceHost = vm.spice_host && vm.spice_host !== "0.0.0.0" ? vm.spice_host : "127.0.0.1";
+    const spiceURL = spiceEndpointURL(vm);
+    const spiceSubHTML = vm.running
+      ? '<a href="' + esc(spiceURL) + '" data-spice-link="1" style="color:var(--accent);text-decoration:none;">Scarica vm-' + esc(vm.vmid_formatted) + ".vv</a>"
+      : esc(spiceHost) + ":" + vm.spice_port + " (ferma)";
+    const spiceViewerHTML = vm.running
+      ? '<a class="btn btn-sm btn-accent" href="' + esc(spiceURL) + '" data-spice-link="1">▣ Apri SPICE (.vv)</a> &nbsp;<code>lab connect ' + esc(vm.vmid_formatted) + "</code> (" + esc(spiceHost) + ":" + vm.spice_port + ")"
+      : '<code>lab connect ' + esc(vm.vmid_formatted) + "</code> (" + esc(spiceHost) + ":" + vm.spice_port + " — avvia la VM per scaricare <code>.vv</code>)";
     const effectiveISO = getEffectiveVMISO(vm);
     const startedRow = vm.started_at
       ? '<tr><td class="kv-key">Avviata il</td><td class="mono">' + esc(String(vm.started_at).replace("T", " ")) + "</td></tr>"
@@ -563,7 +573,7 @@
         '<div class="stat-sub">Allocato: ' + esc(vm.has_disk ? formatBytes(vm.disk_bytes) : "non presente") + "</div></div>" +
       '<div class="stat-card"><div class="stat-label">SSH & SPICE</div>' +
         '<div class="stat-value mono">:' + vm.ssh_port + " / :" + vm.spice_port + "</div>" +
-        '<div class="stat-sub mono">spice://' + esc(spiceHost) + ":" + vm.spice_port + "</div></div>"
+        '<div class="stat-sub mono">' + spiceSubHTML + "</div></div>"
     );
 
     setHTMLIfChanged(titleEl, esc("Riepilogo VM " + vm.vmid_formatted + " (" + vm.name + ")"));
@@ -574,7 +584,7 @@
       '<tr><td class="kv-key">Binario QEMU</td><td class="mono">' + esc(vm.qemu_bin) + " — " + esc(rtDesc) + "</td></tr>" +
       '<tr><td class="kv-key">Immagine ISO</td><td class="mono">' + esc(effectiveISO || "Nessuna (boot da disco UEFI)") + "</td></tr>" +
       startedRow +
-      '<tr><td class="kv-key">Viewer SPICE</td><td class="mono"><code>lab connect ' + esc(vm.vmid_formatted) + "</code> (spice://" + esc(spiceHost) + ":" + vm.spice_port + ")</td></tr>" +
+      '<tr><td class="kv-key">Viewer SPICE</td><td class="mono">' + spiceViewerHTML + "</td></tr>" +
       '<tr><td class="kv-key">Accesso SSH</td><td class="mono"><code>lab connect ssh ' + esc(vm.vmid_formatted) + "</code> (ssh -p " + vm.ssh_port + " " + esc(sshUser) + "@" + esc(sshHost) + ")</td></tr>" +
       '<tr><td class="kv-key">Log Seriale</td><td class="mono">' + esc(vm.log_file) + "</td></tr>"
     );
@@ -774,7 +784,7 @@
                 '<input type="checkbox" id="chk-log-follow"' + (state.autoRefreshLogs ? " checked" : "") + "> Auto-refresh" +
               "</label>" +
               '<button type="button" class="btn btn-sm" id="btn-reload-log">↻ Ricarica Log</button>' +
-              '<button type="button" class="btn btn-sm btn-accent" id="btn-console-spice">▣ Apri SPICE</button>' +
+              '<button type="button" class="btn btn-sm btn-accent" id="btn-console-spice">▣ Apri SPICE (.vv)</button>' +
             "</div>" +
           "</div>" +
           '<pre class="log-pre" id="log-pre"></pre>' +
@@ -788,7 +798,17 @@
         await loadCurrentLogs();
         renderVMConsole(vm);
       });
-      document.getElementById("btn-console-spice").addEventListener("click", () => openConnectModal(vm, "viewer"));
+      document.getElementById("btn-console-spice").addEventListener("click", () => {
+        openSpiceConsole(currentVM() || vm);
+      });
+    }
+
+    const btnSpice = document.getElementById("btn-console-spice");
+    if (btnSpice) {
+      btnSpice.disabled = state.busy || !vm.running;
+      btnSpice.title = vm.running
+        ? "Scarica " + spiceEndpointURL(vm) + " (virt-viewer)"
+        : "Avvia la VM per aprire la console SPICE";
     }
 
     if (pre && pre.textContent !== content) {
@@ -837,22 +857,81 @@
     }
   }
 
+  function spiceEndpointURL(vm) {
+    return "/api/vms/" + encodeURIComponent(vm.vmid_formatted) + "/spice";
+  }
+
+  function ensureSpiceDownloadFrame() {
+    let frame = document.getElementById("lab-spice-dl-frame");
+    if (!frame) {
+      frame = document.createElement("iframe");
+      frame.id = "lab-spice-dl-frame";
+      frame.name = "lab-spice-dl-frame";
+      frame.style.display = "none";
+      frame.setAttribute("aria-hidden", "true");
+      frame.addEventListener("load", () => {
+        try {
+          const doc = frame.contentDocument || (frame.contentWindow && frame.contentWindow.document);
+          const raw = doc && doc.body ? (doc.body.textContent || "").trim() : "";
+          if (!raw) return;
+          let errMsg = raw;
+          try {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.error) errMsg = parsed.error;
+          } catch (_) {
+            // Risposta errore non JSON
+          }
+          showBanner("Errore console SPICE: " + errMsg, true);
+          refreshAll(true);
+        } catch (_) {
+          // Ignora frame vuoto
+        }
+      });
+      document.body.appendChild(frame);
+    }
+    return frame;
+  }
+
+  function openSpiceConsole(vm) {
+    if (!vm) return;
+    if (!vm.running) {
+      showBanner("La VM " + vm.vmid_formatted + " non è in esecuzione: avviala prima di aprire la console SPICE.", true);
+      return;
+    }
+    ensureSpiceDownloadFrame();
+    const link = document.createElement("a");
+    link.href = spiceEndpointURL(vm);
+    link.target = "lab-spice-dl-frame";
+    link.rel = "noopener";
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
   function openConnectModal(vm, mode) {
-    const spiceHost = vm.spice_host && vm.spice_host !== "0.0.0.0" ? vm.spice_host : "127.0.0.1";
     const sshHost = vm.ssh_bind && vm.ssh_bind !== "0.0.0.0" ? vm.ssh_bind : "127.0.0.1";
     const sshUser = vm.ssh_user || (state.host && state.host.default_ssh_user) || "artisan";
-    const spiceURI = "spice://" + spiceHost + ":" + vm.spice_port;
+    const spiceURL = spiceEndpointURL(vm);
     const cliViewer = "./lab connect " + vm.vmid_formatted;
     const cliSSH = "./lab connect ssh " + vm.vmid_formatted;
     const rawSSH = "ssh -p " + vm.ssh_port + " " + sshUser + "@" + sshHost;
 
     if (mode === "viewer") {
       openModal("Connect SPICE — VM " + vm.vmid_formatted + " (" + vm.name + ")",
-        '<p style="margin-top:0;color:var(--text-muted);">Apri il client grafico SPICE (<code>remote-viewer</code>) o copia il comando CLI:</p>' +
-        '<div class="cmd-box"><code class="mono">' + esc(spiceURI) + '</code><a class="btn btn-sm btn-accent" href="' + esc(spiceURI) + '">Apri URI</a></div>' +
+        '<p style="margin-top:0;color:var(--text-muted);">Scarica il file <code>.vv</code> per aprire <code>remote-viewer</code> (virt-viewer) o copia il comando CLI:</p>' +
+        '<div class="cmd-box"><code class="mono">' + esc(spiceURL) + '</code><a class="btn btn-sm btn-accent" href="' + esc(spiceURL) + '" id="modal-spice-dl">Scarica .vv</a></div>' +
         '<div class="cmd-box"><code class="mono">' + esc(cliViewer) + '</code><button type="button" class="btn btn-sm" data-copy="' + esc(cliViewer) + '">Copia</button></div>' +
         '<div class="modal-actions"><button type="button" class="btn" id="modal-cancel">Chiudi</button></div>'
       );
+      const dlBtn = document.getElementById("modal-spice-dl");
+      if (dlBtn) {
+        dlBtn.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          closeModal();
+          openSpiceConsole(vm);
+        });
+      }
     } else {
       openModal("Connessione SSH — VM " + vm.vmid_formatted + " (" + vm.name + ")",
         '<p style="margin-top:0;color:var(--text-muted);">Connettiti via SSH alla porta inoltrata sull\'host:</p>' +
@@ -1068,7 +1147,7 @@
   });
   els.actConnect.addEventListener("click", () => {
     const vm = currentVM();
-    if (vm) openConnectModal(vm, "viewer");
+    if (vm) openSpiceConsole(vm);
   });
   els.actSSH.addEventListener("click", () => {
     const vm = currentVM();
@@ -1113,6 +1192,13 @@
   });
 
   els.content.addEventListener("click", (ev) => {
+    const spiceLink = ev.target.closest("[data-spice-link]");
+    if (spiceLink && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && ev.button === 0) {
+      ev.preventDefault();
+      const vm = currentVM();
+      if (vm) openSpiceConsole(vm);
+      return;
+    }
     const btnArch = ev.target.closest("[data-create-arch]");
     if (btnArch) {
       openCreateModal(btnArch.getAttribute("data-create-arch") || "", btnArch.getAttribute("data-create-iso") || "");

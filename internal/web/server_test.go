@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -269,6 +271,13 @@ func TestEmbeddedFrontendAssetsSyntaxAndDOMBindings(t *testing.T) {
 
 	assertBalancedJSTokens(t, "app.js", jsSrc)
 
+	if strings.Contains(jsSrc, "spice://") {
+		t.Errorf("app.js non deve più dipendere dal protocollo spice://")
+	}
+	if !strings.Contains(jsSrc, "/spice") {
+		t.Errorf("app.js deve usare l'endpoint /api/vms/{vmid}/spice")
+	}
+
 	if start := strings.Index(htmlSrc, "<script>"); start >= 0 {
 		body := htmlSrc[start+len("<script>"):]
 		if end := strings.Index(body, "</script>"); end >= 0 {
@@ -408,5 +417,100 @@ func assertBalancedJSTokens(t *testing.T, name, src string) {
 	if len(stack) > 0 {
 		top := stack[len(stack)-1]
 		t.Fatalf("%s:%d parentesi %q rimasta aperta", name, top.line, top.ch)
+	}
+}
+
+func TestWebSpiceVVDownloadEndpoint(t *testing.T) {
+	srv, paths := setupWebTestServer(t)
+	h := srv.Handler()
+
+	// 1. VMID non valido -> 400
+	reqBad := httptest.NewRequest(http.MethodGet, "/api/vms/999/spice", nil)
+	recBad := httptest.NewRecorder()
+	h.ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("GET /api/vms/999/spice code=%d, atteso 400", recBad.Code)
+	}
+
+	// 2. VM inesistente -> 404
+	req404 := httptest.NewRequest(http.MethodGet, "/api/vms/01/spice", nil)
+	rec404 := httptest.NewRecorder()
+	h.ServeHTTP(rec404, req404)
+	if rec404.Code != http.StatusNotFound {
+		t.Fatalf("GET /api/vms/01/spice (inesistente) code=%d, atteso 404", rec404.Code)
+	}
+
+	// Crea VM 01 (amd64/eggs)
+	reqCreate := httptest.NewRequest(http.MethodPost, "/api/vms",
+		bytes.NewBufferString(`{"arch":"amd64","profile":"eggs","vmid":1}`))
+	recCreate := httptest.NewRecorder()
+	h.ServeHTTP(recCreate, reqCreate)
+	if recCreate.Code != http.StatusCreated {
+		t.Fatalf("POST /api/vms fallito: code=%d body=%s", recCreate.Code, recCreate.Body.String())
+	}
+
+	// 3. VM esistente ma ferma -> 409 Conflict
+	req409 := httptest.NewRequest(http.MethodGet, "/api/vms/01/spice", nil)
+	rec409 := httptest.NewRecorder()
+	h.ServeHTTP(rec409, req409)
+	if rec409.Code != http.StatusConflict {
+		t.Fatalf("GET /api/vms/01/spice (stopped) code=%d, atteso 409; body=%s", rec409.Code, rec409.Body.String())
+	}
+
+	// Simula processo QEMU attivo per VM 01
+	sleepBin, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatalf("sleep non trovato nel PATH: %v", err)
+	}
+	fakeQemu := filepath.Join(t.TempDir(), "qemu-system-x86_64")
+	if err := os.Symlink(sleepBin, fakeQemu); err != nil {
+		t.Fatalf("symlink fake qemu: %v", err)
+	}
+	proc := exec.Command(fakeQemu, "60")
+	if err := proc.Start(); err != nil {
+		t.Fatalf("avvio processo mock qemu: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = proc.Process.Kill()
+		_, _ = proc.Process.Wait()
+	})
+
+	if err := os.MkdirAll(paths.RunDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(paths.RunDir, "01.pid"), []byte(strconv.Itoa(proc.Process.Pid)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. VM running -> 200 OK con header e body INI virt-viewer
+	for _, target := range []string{"/api/vms/01/spice", "/api/vms/1/spice"} {
+		reqOK := httptest.NewRequest(http.MethodGet, target, nil)
+		recOK := httptest.NewRecorder()
+		h.ServeHTTP(recOK, reqOK)
+		if recOK.Code != http.StatusOK {
+			t.Fatalf("GET %s code=%d, atteso 200; body=%s", target, recOK.Code, recOK.Body.String())
+		}
+
+		if gotCT := recOK.Header().Get("Content-Type"); gotCT != "application/x-virt-viewer; charset=utf-8" {
+			t.Errorf("Content-Type = %q, atteso %q", gotCT, "application/x-virt-viewer; charset=utf-8")
+		}
+		if gotCD := recOK.Header().Get("Content-Disposition"); gotCD != `attachment; filename="vm-01.vv"` {
+			t.Errorf("Content-Disposition = %q, atteso %q", gotCD, `attachment; filename="vm-01.vv"`)
+		}
+		if gotCC := recOK.Header().Get("Cache-Control"); gotCC != "no-store" {
+			t.Errorf("Cache-Control = %q, atteso %q", gotCC, "no-store")
+		}
+
+		wantBody := strings.Join([]string{
+			"[virt-viewer]",
+			"type=spice",
+			"host=127.0.0.1",
+			"port=5901",
+			"title=amd64-eggs (VM 01)",
+			"delete-this-file=1",
+		}, "\n") + "\n"
+		if recOK.Body.String() != wantBody {
+			t.Errorf("body .vv inatteso:\ngot:\n%s\nwant:\n%s", recOK.Body.String(), wantBody)
+		}
 	}
 }

@@ -134,3 +134,72 @@ func TestCLIGlobalHomeFlag(t *testing.T) {
 		t.Fatalf("atteso errore per --home senza valore")
 	}
 }
+
+func TestCLIUninstallAndPurgeConfirmation(t *testing.T) {
+	tmpRoot := t.TempDir()
+	binDir := filepath.Join(tmpRoot, "usr/local/bin")
+	staticDir := filepath.Join(tmpRoot, "usr/lib/penguins-lab/archs/amd64")
+	stateDir := filepath.Join(tmpRoot, "var/lib/penguins-lab")
+	vmDisk := filepath.Join(stateDir, "vms/amd64/test/disk.qcow2")
+	pveISO := filepath.Join(tmpRoot, "var/lib/vz/template/iso")
+	sharedISO := filepath.Join(pveISO, "egg-test.iso")
+
+	for _, d := range []string{binDir, staticDir, filepath.Dir(vmDisk), pveISO} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.WriteFile(filepath.Join(binDir, "lab"), []byte("bin"), 0o755)
+	_ = os.WriteFile(filepath.Join(staticDir, "arch.yaml"), []byte("qemu_bin: qemu-system-x86_64\n"), 0o644)
+	_ = os.WriteFile(vmDisk, []byte("qcow2"), 0o644)
+	_ = os.WriteFile(sharedISO, []byte("iso"), 0o644)
+
+	var out, errBuf bytes.Buffer
+	app := App{
+		Geteuid: func() int { return 1000 },
+		In:      strings.NewReader(""),
+		Out:     &out,
+		Err:     &errBuf,
+	}
+
+	// Su root=/ senza privilegi root deve rifiutare e suggerire 'sudo lab uninstall'
+	if err := app.Run([]string{"uninstall"}); err == nil || !strings.Contains(err.Error(), "sudo lab uninstall") {
+		t.Fatalf("atteso errore permessi root con suggerimento sudo, ottenuto: %v", err)
+	}
+
+	// Uninstall senza --purge su --root <tmpRoot>: rimuove lab e /usr/lib/penguins-lab, conserva VM e ISO
+	app.Geteuid = func() int { return 0 }
+	if err := app.Run([]string{"uninstall", "--root", tmpRoot}); err != nil {
+		t.Fatalf("lab uninstall fallito: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(binDir, "lab")); !os.IsNotExist(err) {
+		t.Fatalf("attesa rimozione binario lab")
+	}
+	if _, err := os.Stat(filepath.Join(tmpRoot, "usr/lib/penguins-lab")); !os.IsNotExist(err) {
+		t.Fatalf("attesa rimozione /usr/lib/penguins-lab")
+	}
+	if _, err := os.Stat(vmDisk); err != nil {
+		t.Fatalf("lab uninstall senza --purge deve conservare %s: %v", vmDisk, err)
+	}
+
+	// lab uninstall --purge senza --yes chiede conferma: 'n' annulla
+	app.In = strings.NewReader("n\n")
+	if err := app.Run([]string{"uninstall", "--purge", "--root", tmpRoot}); err == nil {
+		t.Fatalf("atteso annullamento su --purge senza conferma")
+	}
+	if _, err := os.Stat(vmDisk); err != nil {
+		t.Fatalf("VM non doveva essere eliminata dopo risposta 'n'")
+	}
+
+	// lab uninstall --purge --yes rimuove /var/lib/penguins-lab ma conserva /var/lib/vz/template/iso
+	app.In = strings.NewReader("")
+	if err := app.Run([]string{"uninstall", "--purge", "--yes", "--root", tmpRoot}); err != nil {
+		t.Fatalf("lab uninstall --purge --yes fallito: %v", err)
+	}
+	if _, err := os.Stat(stateDir); !os.IsNotExist(err) {
+		t.Fatalf("attesa rimozione %s con --purge --yes", stateDir)
+	}
+	if _, err := os.Stat(sharedISO); err != nil {
+		t.Fatalf("/var/lib/vz/template/iso non deve mai essere toccata: %v", err)
+	}
+}

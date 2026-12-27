@@ -18,14 +18,29 @@ Orchestratore **QEMU/KVM multi-architettura** in stile **Proxmox VE** pensato pe
 - **KVM nativo automatico + fallback TCG**: usa `-enable-kvm -cpu host` quando `runtime.GOARCH` coincide con l'architettura della VM e `/dev/kvm` è accessibile in R/W; usa emulazione TCG sulle altre architetture.
 - **Risoluzione runtime dual-mode**: priorità a `./runtime/` (isolato/rootless) con fallback automatico sui pacchetti Debian di sistema.
 
-## Compilazione, installazione FHS e test
+## Compilazione, installer `lab-setup-<arch>`, disinstallazione FHS e test
+
+Allineato allo schema di `penguins-eggs`, `penguins-lab` genera un installer statico auto-contenuto per architettura (`lab-setup-<arch>`) che incorpora il binario `lab`, i profili `archs/` (ed eventuale `runtime/`):
 
 ```bash
-make build          # compila ./lab per l'host corrente (-ldflags="-s -w")
-make build-all      # cross-compila lab-amd64, lab-arm64, lab-riscv64, lab-loong64
-make test           # esegue tutti gli unit test (go test -count=1 ./...)
-sudo make install   # installa /usr/local/bin/lab, /usr/lib/penguins-lab/archs e /var/lib/penguins-lab/{vms,run}
-sudo make uninstall # rimuove binario e asset statici (PURGE=1 rimuove anche /var/lib/penguins-lab)
+make build              # compila ./lab per l'host corrente (-ldflags="-s -w")
+make build-all          # cross-compila lab-amd64, lab-arm64, lab-riscv64, lab-loong64
+make setup              # genera l'installer statico ./lab-setup-<host_arch> (o TARGET_ARCH=arm64)
+make setup-all          # genera lab-setup-amd64, lab-setup-arm64, lab-setup-riscv64, lab-setup-loong64
+make release            # prepara tutti i binari e gli installer per architettura in dist/
+make test               # esegue tutti gli unit test (go test -count=1 ./...)
+
+# Installazione FHS tramite installer auto-contenuto
+sudo ./lab-setup-amd64              # installa /usr/local/bin/lab, /usr/lib/penguins-lab/{archs,runtime}
+                                    # prepara /var/lib/penguins-lab/{vms,run} per SUDO_USER e verifica ISO
+sudo ./lab-setup-amd64 -y           # installa automaticamente anche eventuali pacchetti host mancanti
+sudo ./lab-setup-amd64 --no-prerequisites
+
+# Disinstallazione (disponibile identica sia da `lab` sia da `lab-setup-<arch>`)
+sudo lab uninstall                  # ferma il demone web, rimuove binario e /usr/lib/penguins-lab/ (conserva VM e ISO)
+sudo lab uninstall --purge          # rimuove anche /var/lib/penguins-lab/ e ~/.local/share/penguins-lab/ (con conferma; MAI /var/lib/vz/template/iso/)
+sudo ./lab-setup-amd64 uninstall
+sudo ./lab-setup-amd64 uninstall --purge
 ```
 
 ### Schema percorsi FHS e risoluzione
@@ -71,4 +86,8 @@ Ogni comando che opera su una VM accetta `<target>` sia come **`<vmid>`** (es. `
 
 # Oppure avvia la Web UI in foreground su http://127.0.0.1:7006 (per debug)
 ./lab web
+
+# Disinstalla lab dal sistema (con --purge rimuove anche VM e dati, preservando /var/lib/vz/template/iso/)
+sudo lab uninstall
+sudo lab uninstall --purge
 ```

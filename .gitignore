@@ -4,6 +4,10 @@
 /lab-arm64
 /lab-riscv64
 /lab-loong64
+/lab-setup
+/lab-setup-*
+/cmd/lab-setup/payload/*
+!/cmd/lab-setup/payload/.gitkeep
 /bin/
 /dist/
 *.test

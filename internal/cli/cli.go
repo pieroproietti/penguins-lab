@@ -9,15 +9,21 @@ import (
 	"time"
 
 	"github.com/pieroproietti/penguins-lab/internal/config"
+	"github.com/pieroproietti/penguins-lab/internal/install"
 	"github.com/pieroproietti/penguins-lab/internal/setup"
 	"github.com/pieroproietti/penguins-lab/internal/vm"
 	"github.com/pieroproietti/penguins-lab/internal/web"
 )
 
+// AppVersion identifica la versione di build di `lab` (sovrascrivibile via -ldflags "-X github.com/pieroproietti/penguins-lab/internal/cli.AppVersion=...").
+var AppVersion = "devel"
+
 // App incapsula gli stream I/O e la risoluzione percorsi per la CLI `lab`.
 type App struct {
 	PathsFinder   func() (config.Paths, error)
 	PathsWithHome func(home string) (config.Paths, error)
+	Geteuid       func() int
+	Getenv        func(string) string
 	In            io.Reader
 	Out           io.Writer
 	Err           io.Writer
@@ -65,6 +71,9 @@ func (a App) Run(args []string) error {
 	case "help", "-h", "--help":
 		a.printUsage()
 		return nil
+	case "version", "-v", "--version":
+		fmt.Fprintf(a.Out, "penguins-lab (lab) %s\n", AppVersion)
+		return nil
 	case "list", "status":
 		return a.runList(rest)
 	case "create", "init":
@@ -83,6 +92,8 @@ func (a App) Run(args []string) error {
 		return a.runDestroy(rest)
 	case "setup", "deps":
 		return a.runSetup(rest)
+	case "uninstall":
+		return a.runUninstall(rest)
 	case "web":
 		return a.runWeb(rest)
 	default:
@@ -113,7 +124,9 @@ Comandi (<target> accetta sia <vmid> es. 10 o 01, sia <arch> <profilo>):
   connect ssh <target> [utente]        Apre una sessione SSH verso la VM
   destroy <target> [--yes]             Elimina definitivamente una VM (con conferma o --yes)
   setup [--check] [-y|--yes] [--no-gui] Verifica/installa pacchetti Debian e /dev/kvm (alias: deps)
+  uninstall [--purge] [-y|--yes]       Disinstalla lab e /usr/lib/penguins-lab (--purge rimuove anche VM/dati)
   web [--addr 127.0.0.1:7006]          Avvia la Web UI in foreground (per debug)
+  version                              Mostra la versione di penguins-lab
 `)
 }
 
@@ -565,6 +578,105 @@ func (a App) runSetup(args []string) error {
 		AssumeYes: assumeYes,
 		NoGUI:     noGUI,
 	}, a.In, a.Out, a.Err)
+}
+
+func (a App) runUninstall(args []string) error {
+	var (
+		purge          bool
+		assumeYes      bool
+		usrBin         bool
+		prefix         string
+		prefixExplicit bool
+		rootDir        = "/"
+	)
+
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		switch {
+		case tok == "-h" || tok == "--help":
+			fmt.Fprint(a.Out, `Uso:
+  sudo lab uninstall [opzioni]
+
+Ferma il demone Web UI se attivo e rimuove /usr/local/bin/lab e /usr/lib/penguins-lab/,
+conservando /var/lib/penguins-lab/ (VM e config) e /var/lib/vz/template/iso/.
+
+Opzioni:
+  --purge            Rimuove anche /var/lib/penguins-lab/ e ~/.local/share/penguins-lab/ (senza mai toccare /var/lib/vz/template/iso/)
+  -y, --yes          Salta la richiesta di conferma interattiva per --purge
+  --prefix <dir>     Directory di installazione del binario (default: /usr/local/bin, più controllo /usr/bin)
+  --usr-bin          Punta esplicitamente a /usr/bin
+  --root <dir>       Filesystem radice target (default: /)
+  -h, --help         Mostra questo messaggio di aiuto
+`)
+			return nil
+		case tok == "--purge":
+			purge = true
+		case tok == "-y" || tok == "--yes":
+			assumeYes = true
+		case tok == "--usr-bin":
+			usrBin = true
+		case tok == "--prefix" || strings.HasPrefix(tok, "--prefix="):
+			val, next, err := takeFlagVal(args, i, "--prefix")
+			if err != nil {
+				return err
+			}
+			i = next
+			prefix = val
+			prefixExplicit = true
+		case tok == "--root" || strings.HasPrefix(tok, "--root="):
+			val, next, err := takeFlagVal(args, i, "--root")
+			if err != nil {
+				return err
+			}
+			i = next
+			rootDir = val
+		default:
+			return fmt.Errorf("opzione o argomento non supportato per 'uninstall': %s", tok)
+		}
+	}
+
+	cleanRoot := strings.TrimSpace(rootDir)
+	if cleanRoot == "" {
+		cleanRoot = "/"
+	}
+
+	defPrefix := install.DefaultInstallPrefix
+	fbPrefix := install.FallbackInstallPrefix
+	if cleanRoot != "/" {
+		defPrefix = strings.TrimRight(cleanRoot, "/") + defPrefix
+		fbPrefix = strings.TrimRight(cleanRoot, "/") + fbPrefix
+	}
+	rawPrefix := prefix
+	if !prefixExplicit {
+		rawPrefix = defPrefix
+	}
+
+	targetPrefix, resolvedExplicit, err := install.ResolvePrefixFlag(rawPrefix, prefixExplicit, usrBin, fbPrefix)
+	if err != nil {
+		return err
+	}
+
+	geteuid := a.Geteuid
+	if geteuid == nil {
+		geteuid = os.Geteuid
+	}
+	if cleanRoot == "/" && geteuid() != 0 {
+		suggested := "sudo lab uninstall"
+		if len(args) > 0 {
+			suggested += " " + strings.Join(args, " ")
+		}
+		return fmt.Errorf("permessi insufficienti (richiesto root, euid=%d).\nEsegui il comando con:\n  %s", geteuid(), suggested)
+	}
+
+	return install.Uninstall(install.UninstallOptions{
+		TargetPrefix:   targetPrefix,
+		PrefixExplicit: resolvedExplicit,
+		FallbackPrefix: fbPrefix,
+		RootDir:        cleanRoot,
+		Purge:          purge,
+		AssumeYes:      assumeYes,
+		Getenv:         a.Getenv,
+	}, a.In, a.Out)
 }
 
 func (a App) runWeb(args []string) error {

@@ -178,15 +178,15 @@ func IsKnownProfile(paths Paths, candidate string) bool {
 	return err == nil && !info.IsDir()
 }
 
-// NormalizeArch converte eventuali alias comuni (es. x86_64 -> amd64) nel nome canonico in archs/.
+// NormalizeArch converte eventuali alias comuni (es. x86_64 -> amd64, loongarch64 -> loong64) nel nome canonico in archs/.
 func NormalizeArch(arch string) string {
 	switch strings.ToLower(strings.TrimSpace(arch)) {
 	case "x86_64", "x86-64":
 		return "amd64"
 	case "aarch64":
 		return "arm64"
-	case "loong64":
-		return "loongarch64"
+	case "loongarch64", "loongarch":
+		return "loong64"
 	default:
 		return arch
 	}

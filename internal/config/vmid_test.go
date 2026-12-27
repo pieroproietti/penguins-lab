@@ -19,11 +19,11 @@ func setupTempLab(t *testing.T) Paths {
 
 	// Copia configurazioni minime per tutte le architetture più un'architettura custom di fallback
 	archSpecs := map[string]string{
-		"amd64":       "qemu_bin: qemu-system-x86_64\nmachine: q35\ncpu: max\nssh_port: 2267\nvnc_display: 4\nuefi_code: OVMF_CODE.fd\nuefi_vars_template: OVMF_VARS.fd\n",
-		"arm64":       "qemu_bin: qemu-system-aarch64\nmachine: virt\ncpu: cortex-a72\nssh_port: 2265\nvnc_display: 2\nuefi_code: AAVMF_CODE.fd\nuefi_vars_template: AAVMF_VARS.fd\n",
-		"riscv64":     "qemu_bin: qemu-system-riscv64\nmachine: virt,acpi=off\ncpu: rv64\nssh_port: 2264\nvnc_display: 1\nuefi_code: RISCV_VIRT_CODE.fd\nuefi_vars_template: RISCV_VIRT_VARS.fd\n",
-		"loongarch64": "qemu_bin: qemu-system-loongarch64\nmachine: virt\ncpu: la464\nssh_port: 2266\nvnc_display: 3\nuefi_code: LOONGARCH_VIRT_CODE.fd\nuefi_vars_template: LOONGARCH_VIRT_VARS.fd\n",
-		"ppc64el":     "qemu_bin: qemu-system-ppc64\nmachine: pseries\ncpu: POWER9\nssh_port: 2268\nvnc_display: 5\nuefi_code: SLOF.fd\nuefi_vars_template: SLOF_VARS.fd\n",
+		"amd64":   "qemu_bin: qemu-system-x86_64\nmachine: q35\ncpu: max\nssh_port: 2267\nvnc_display: 4\nuefi_code: OVMF_CODE.fd\nuefi_vars_template: OVMF_VARS.fd\n",
+		"arm64":   "qemu_bin: qemu-system-aarch64\nmachine: virt\ncpu: cortex-a72\nssh_port: 2265\nvnc_display: 2\nuefi_code: AAVMF_CODE.fd\nuefi_vars_template: AAVMF_VARS.fd\n",
+		"riscv64": "qemu_bin: qemu-system-riscv64\nmachine: virt,acpi=off\ncpu: rv64\nssh_port: 2264\nvnc_display: 1\nuefi_code: RISCV_VIRT_CODE.fd\nuefi_vars_template: RISCV_VIRT_VARS.fd\n",
+		"loong64": "qemu_bin: qemu-system-loongarch64\nmachine: virt\ncpu: la464\nssh_port: 2266\nvnc_display: 3\nuefi_code: LOONGARCH_VIRT_CODE.fd\nuefi_vars_template: LOONGARCH_VIRT_VARS.fd\n",
+		"ppc64el": "qemu_bin: qemu-system-ppc64\nmachine: pseries\ncpu: POWER9\nssh_port: 2268\nvnc_display: 5\nuefi_code: SLOF.fd\nuefi_vars_template: SLOF_VARS.fd\n",
 	}
 	for name, body := range archSpecs {
 		dir := filepath.Join(paths.ArchsDir, name)
@@ -100,7 +100,7 @@ func TestValidateFormatAndParseVMID(t *testing.T) {
 	}
 
 	// Nomi di architetture non devono essere trattati come VMID
-	for _, arch := range []string{"amd64", "x86_64", "arm64", "riscv64", "loongarch64", "all"} {
+	for _, arch := range []string{"amd64", "x86_64", "arm64", "riscv64", "loong64", "loongarch64", "all"} {
 		_, isVMID, err := ParseVMIDArg(arch)
 		if isVMID || err != nil {
 			t.Fatalf("ParseVMIDArg(%q) non doveva essere numerico: isVMID=%v err=%v", arch, isVMID, err)
@@ -117,13 +117,13 @@ func TestAutoAssignmentRangesAndGapReuse(t *testing.T) {
 		profile string
 		wantID  int
 	}{
-		{"amd64", "furnace", 1},
-		{"amd64", "test", 2},
+		{"amd64", "furnace", 10},
+		{"amd64", "test", 11},
 		{"arm64", "furnace", 20},
+		{"loong64", "furnace", 30},
 		{"riscv64", "furnace", 40},
 		{"riscv64", "test", 41},
-		{"loongarch64", "furnace", 60},
-		{"ppc64el", "furnace", 80},
+		{"ppc64el", "furnace", 50},
 	}
 
 	for _, exp := range expected {
@@ -140,13 +140,18 @@ func TestAutoAssignmentRangesAndGapReuse(t *testing.T) {
 		}
 	}
 
+	// Verifica normalizzazione alias sui range VMID
+	if minID, maxID := ArchVMIDRange("loongarch64"); minID != 30 || maxID != 39 {
+		t.Fatalf("ArchVMIDRange('loongarch64') = (%d, %d), atteso (30, 39)", minID, maxID)
+	}
+
 	// Richiamare EnsureVM su una VM esistente deve mantenere invariato il suo VMID
 	same, changed, err := EnsureVM(paths, "riscv64", "furnace", 0)
 	if err != nil || changed || same.VMID != 40 {
 		t.Fatalf("EnsureVM idempotente fallito: same=%+v changed=%v err=%v", same, changed, err)
 	}
 
-	// Se la VM 01 viene rimossa mentre la 02 resta attiva, una nuova VM amd64 deve riutilizzare 01 (primo libero)
+	// Se la VM 10 viene rimossa mentre la 11 resta attiva, una nuova VM amd64 deve riutilizzare 10 (primo libero)
 	if err := os.RemoveAll(filepath.Join(paths.VMsDir, "amd64", "furnace")); err != nil {
 		t.Fatal(err)
 	}
@@ -154,14 +159,14 @@ func TestAutoAssignmentRangesAndGapReuse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureVM su slot liberato fallito: %v", err)
 	}
-	if !changed || reused.VMID != 1 {
-		t.Fatalf("atteso riuso del primo ID libero 1 nel range amd64, ottenuto %d", reused.VMID)
+	if !changed || reused.VMID != 10 {
+		t.Fatalf("atteso riuso del primo ID libero 10 nel range amd64, ottenuto %d", reused.VMID)
 	}
 
 	// Risoluzione tramite ResolveVMID
-	got, err := ResolveVMID(paths, 1)
+	got, err := ResolveVMID(paths, 10)
 	if err != nil || got.Arch != "amd64" || got.Profile != "extra" {
-		t.Fatalf("ResolveVMID(1) inatteso: got=%+v err=%v", got, err)
+		t.Fatalf("ResolveVMID(10) inatteso: got=%+v err=%v", got, err)
 	}
 }
 
@@ -183,8 +188,8 @@ func TestDuplicateAndOutOfRangeDetection(t *testing.T) {
 	}
 
 	// Duplicato forzato manualmente su disco tra due file vm.yaml
-	dupCfg := VMConfigPath(paths, "loongarch64", "test")
-	if err := SaveVMConfig(dupCfg, VMConfig{VMID: 5, Arch: "loongarch64", Profile: "test"}); err != nil {
+	dupCfg := VMConfigPath(paths, "loong64", "test")
+	if err := SaveVMConfig(dupCfg, VMConfig{VMID: 5, Arch: "loong64", Profile: "test"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := LoadAllVMs(paths); err == nil || !strings.Contains(err.Error(), "duplicato") {

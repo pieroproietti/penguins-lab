@@ -91,15 +91,15 @@ func isNumericToken(s string) bool {
 func ArchVMIDRange(arch string) (minID, maxID int) {
 	switch NormalizeArch(arch) {
 	case "amd64":
-		return 1, 19
+		return 10, 19
 	case "arm64":
-		return 20, 39
+		return 20, 29
+	case "loong64":
+		return 30, 39
 	case "riscv64":
-		return 40, 59
-	case "loongarch64":
-		return 60, 79
+		return 40, 49
 	default:
-		return 80, 99
+		return 50, 99
 	}
 }
 
@@ -385,7 +385,7 @@ func ResolveVMID(paths Paths, vmid int) (VMInstance, error) {
 	return VMInstance{}, fmt.Errorf("nessuna VM configurata con vmid %s (controlla './lab status' o inizializzala con './lab init <arch> [profilo]')", FormatVMID(vmid))
 }
 
-// SortArchsByRange ordina i nomi delle architetture in base al range crescente di VMID (amd64, arm64, riscv64, loongarch64, altre).
+// SortArchsByRange ordina i nomi delle architetture in base al range crescente di VMID (amd64, arm64, loong64, riscv64, altre).
 func SortArchsByRange(archs []string) {
 	sortArchsByVMIDRange(archs)
 }

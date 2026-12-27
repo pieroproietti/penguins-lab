@@ -20,16 +20,16 @@ func NewRootCmd() *cobra.Command {
 Su Debian standard puoi verificare e installare i pacchetti di sistema e KVM con './lab setup' (o './lab deps');
 su Proxmox (o senza privilegi di root) puoi scaricare ed estrarre runtime QEMU isolati con './lab bootstrap'.
 Gestisce dischi qcow2 e NVRAM dedicate per profilo (furnace, test) ed esegue più architetture
-in contemporanea (amd64, arm64, loongarch64, riscv64) in foreground o in background (-d/--daemon) con QMP.`,
+in contemporanea (amd64, arm64, loong64, riscv64) in foreground o in background (-d/--daemon) con QMP.`,
 		Example: `  ./lab setup
   ./lab init amd64 furnace
-  ./lab start 01 -d
+  ./lab start 10 -d
   ./lab start amd64 test iso/egg-debian-amd64.iso
   ./lab status
-  ./lab ssh 01
-  ./lab connect 01 viewer
-  ./lab stop 01
-  ./lab destroy 02`,
+  ./lab ssh 10
+  ./lab connect 10 viewer
+  ./lab stop 10
+  ./lab destroy 11`,
 	}
 
 	rootCmd.AddCommand(

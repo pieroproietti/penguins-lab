@@ -1,20 +1,20 @@
 # Penguins Lab — Emulazione e Virtualizzazione Multi-Architettura su QEMU (Go + Cobra)
 
-Laboratorio portabile scritto in **Go** per eseguire, installare e testare sistemi Linux e ISO live su diverse architetture (`amd64`, `arm64`, `loongarch64`, `riscv64`) tramite QEMU + UEFI EDK2 + QMP, sia su una **normale installazione Debian** (con pacchetti di sistema e accelerazione hardware KVM) sia in modalità isolata senza privilegi di `root` su host **Proxmox VE** (senza conflitti con `pve-qemu-kvm`).
+Laboratorio portabile scritto in **Go** per eseguire, installare e testare sistemi Linux e ISO live su diverse architetture (`amd64`, `arm64`, `loong64`, `riscv64`) tramite QEMU + UEFI EDK2 + QMP, sia su una **normale installazione Debian** (con pacchetti di sistema e accelerazione hardware KVM) sia in modalità isolata senza privilegi di `root` su host **Proxmox VE** (senza conflitti con `pve-qemu-kvm`).
 
 ---
 
 ## Architetture, porte e fasce VMID
 
-Ogni architettura ha porte dedicate e una fascia `VMID` riservata (`01–99`, separata dal range `100+` di Proxmox VE) così da poter eseguire e indirizzare **più architetture in contemporanea** sia tramite `<arch> [profilo]` sia direttamente per `<vmid>` (es. `./lab start 01`, `./lab ssh 40`, `./lab stop 60`):
+Ogni architettura ha porte dedicate e una fascia `VMID` riservata (`10–49`, all'interno del range valido `01–99` separato dal range `100+` di Proxmox VE) così da poter eseguire e indirizzare **più architetture in contemporanea** sia tramite `<arch> [profilo]` sia direttamente per `<vmid>` (es. `./lab start 10`, `./lab ssh 30`, `./lab stop 40`):
 
 | Architettura | Fascia `VMID` | Binario QEMU | Macchina / CPU | SSH (`0.0.0.0`) | SPICE (`127.0.0.1`) | Note firmware |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `amd64` (`x86_64`) | `01–19` | `qemu-system-x86_64` | `q35` / `host` (KVM) o `max` (TCG) | `2267` | `5904` (`:4`) | [archs/amd64/README.md](archs/amd64/README.md) |
-| `arm64` | `20–39` | `qemu-system-aarch64` | `virt` / `cortex-a72` | `2265` | `5902` (`:2`) | [archs/arm64/README.md](archs/arm64/README.md) |
-| `riscv64` | `40–59` | `qemu-system-riscv64` | `virt,acpi=off` / `rv64` | `2264` | `5901` (`:1`) | [archs/riscv64/README.md](archs/riscv64/README.md) |
-| `loongarch64` | `60–79` | `qemu-system-loongarch64` | `virt` / `la464` | `2266` | `5903` (`:3`) | [archs/loongarch64/README.md](archs/loongarch64/README.md) |
-| *(altre/custom)* | `80–99` | — | — | — | — | — |
+| `amd64` (`x86_64`) | `10–19` | `qemu-system-x86_64` | `q35` / `host` (KVM) o `max` (TCG) | `2267` | `5904` (`:4`) | [archs/amd64/README.md](archs/amd64/README.md) |
+| `arm64` (`aarch64`) | `20–29` | `qemu-system-aarch64` | `virt` / `cortex-a72` | `2265` | `5902` (`:2`) | [archs/arm64/README.md](archs/arm64/README.md) |
+| `loong64` (`loongarch64`) | `30–39` | `qemu-system-loongarch64` | `virt` / `la464` | `2266` | `5903` (`:3`) | [archs/loong64/README.md](archs/loong64/README.md) |
+| `riscv64` | `40–49` | `qemu-system-riscv64` | `virt,acpi=off` / `rv64` | `2264` | `5901` (`:1`) | [archs/riscv64/README.md](archs/riscv64/README.md) |
+| *(altre/custom)* | `50–99` | — | — | — | — | — |
 
 ---
 
@@ -62,7 +62,7 @@ Scarica i `.deb` ufficiali Debian ed estrae eseguibili, librerie condivise e tem
 # Bootstrap di una singola architettura
 ./lab bootstrap riscv64
 
-# Oppure di tutte le architetture configurate (amd64, arm64, loongarch64, riscv64)
+# Oppure di tutte le architetture configurate (amd64, arm64, loong64, riscv64)
 ./lab bootstrap all
 
 # Controlla stato di runtime (pronto/sistema/mancante), porte, dischi e istanze attive
@@ -81,9 +81,9 @@ ln -s /var/lib/vz/template/iso iso
 # Avvia la VM di test facendo boot da una ISO (assegna automaticamente il primo VMID libero nel range)
 ./lab start riscv64 test iso/immagine-riscv64.iso
 
-# Avvia una VM esistente direttamente tramite il suo VMID (con o senza zero iniziale: 40, 01, 1...)
+# Avvia una VM esistente direttamente tramite il suo VMID (es. 40, 10, o anche 05/5 se assegnato manualmente)
 ./lab start 40 -d
-./lab up 01 iso/immagine-amd64.iso -d
+./lab up 10 iso/immagine-amd64.iso -d
 
 # Segui in tempo reale il boot seriale tramite architettura o VMID
 ./lab logs 40 -f

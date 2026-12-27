@@ -84,7 +84,7 @@ var archPkgDescriptions = map[string]string{
 	"qemu-efi-riscv64":     "firmware UEFI EDK2 per riscv64",
 	"opensbi":              "firmware OpenSBI per catena di boot riscv64",
 	"qemu-system-misc":     "emulatori QEMU aggiuntivi (include qemu-system-loongarch64)",
-	"qemu-efi-loongarch64": "firmware UEFI EDK2 per loongarch64",
+	"qemu-efi-loongarch64": "firmware UEFI EDK2 per loong64 (loongarch64)",
 }
 
 // Inspect esegue la verifica non distruttiva di sistema operativo, pacchetti Debian e /dev/kvm.

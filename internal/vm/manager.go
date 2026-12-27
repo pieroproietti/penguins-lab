@@ -1207,7 +1207,7 @@ func TailLogs(paths config.Paths, arch string, lines int, follow bool, out io.Wr
 	f, err := os.Open(logPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return fmt.Errorf("nessun file di log presente per '%s' (%s).\nAvvia la VM con './lab start %s -d' per registrare la console seriale", arch, logPath, arch)
+			return fmt.Errorf("nessun file di log presente per '%s' (%s).\nAvvia la VM con './lab start %s -d' per registrare la console seriale", archCfg.Name, logPath, archCfg.Name)
 		}
 		return err
 	}

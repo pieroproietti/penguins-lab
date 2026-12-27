@@ -407,8 +407,8 @@ func isoMatchesArch(name, arch string) bool {
 		return strings.Contains(n, "arm64") || strings.Contains(n, "aarch64")
 	case "riscv64":
 		return strings.Contains(n, "riscv64") || strings.Contains(n, "riscv")
-	case "loongarch64", "loong64":
-		return strings.Contains(n, "loongarch64") || strings.Contains(n, "loong64") || strings.Contains(n, "loongarch")
+	case "loong64", "loongarch64":
+		return strings.Contains(n, "loong64") || strings.Contains(n, "loongarch64") || strings.Contains(n, "loongarch")
 	case "amd64", "x86_64":
 		return strings.Contains(n, "amd64") || strings.Contains(n, "x86_64") || strings.Contains(n, "x86-64")
 	default:
@@ -422,7 +422,7 @@ func isoHasForeignArch(name string) bool {
 		"amd64", "x86_64", "x86-64",
 		"arm64", "aarch64",
 		"riscv64", "riscv",
-		"loongarch64", "loong64", "loongarch",
+		"loong64", "loongarch64", "loongarch",
 		"i386", "i686", "ppc64", "s390x",
 	} {
 		if strings.Contains(n, token) {

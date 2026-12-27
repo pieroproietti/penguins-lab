@@ -46,12 +46,20 @@ func TestLoadArchsAndProfiles(t *testing.T) {
 		t.Fatalf("alias x86_64 non normalizzato in amd64: %+v", aliasCfg)
 	}
 
-	loong, err := LoadArch(paths, "loongarch64")
+	loong, err := LoadArch(paths, "loong64")
 	if err != nil {
-		t.Fatalf("LoadArch loongarch64: %v", err)
+		t.Fatalf("LoadArch loong64: %v", err)
 	}
-	if loong.QemuBin != "qemu-system-loongarch64" || loong.SSHPort != 2266 || loong.VNCPort() != 5903 || loong.HostArch != "" {
-		t.Fatalf("configurazione loongarch64 inattesa: %+v", loong)
+	if loong.Name != "loong64" || loong.QemuBin != "qemu-system-loongarch64" || loong.SSHPort != 2266 || loong.VNCPort() != 5903 || loong.HostArch != "" {
+		t.Fatalf("configurazione loong64 inattesa: %+v", loong)
+	}
+
+	loongAlias, err := LoadArch(paths, "loongarch64")
+	if err != nil {
+		t.Fatalf("LoadArch alias loongarch64: %v", err)
+	}
+	if loongAlias.Name != "loong64" || loongAlias.QemuBin != "qemu-system-loongarch64" {
+		t.Fatalf("alias loongarch64 non normalizzato in loong64: %+v", loongAlias)
 	}
 
 	riscv, err := LoadArch(paths, "riscv64")

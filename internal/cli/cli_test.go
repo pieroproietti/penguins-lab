@@ -34,6 +34,7 @@ func TestCLIListAndDestroyFlow(t *testing.T) {
 	var out, errBuf bytes.Buffer
 	app := App{
 		PathsFinder: func() (config.Paths, error) { return paths, nil },
+		Geteuid:     func() int { return 0 },
 		In:          strings.NewReader(""),
 		Out:         &out,
 		Err:         &errBuf,
@@ -110,9 +111,10 @@ func TestCLIGlobalHomeFlag(t *testing.T) {
 
 	var out, errBuf bytes.Buffer
 	app := App{
-		In:  strings.NewReader(""),
-		Out: &out,
-		Err: &errBuf,
+		Geteuid: func() int { return 0 },
+		In:      strings.NewReader(""),
+		Out:     &out,
+		Err:     &errBuf,
 	}
 
 	if err := app.Run([]string{"--home", customHome, "create", "amd64", "fhs"}); err != nil {
@@ -230,5 +232,92 @@ func TestCLIUninstallAndPurgeConfirmation(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(compRoot, "usr/share/bash-completion/completions/lab")); !os.IsNotExist(err) {
 		t.Fatalf("completion bash doveva essere rimossa da lab uninstall")
+	}
+}
+
+func TestCLIRequireRootAndAnnotatedHelp(t *testing.T) {
+	root := t.TempDir()
+	paths := config.NewPaths(root)
+	realArchs := filepath.Join("..", "..", "archs")
+	for _, arch := range []string{"amd64", "arm64", "loong64", "riscv64"} {
+		data, err := os.ReadFile(filepath.Join(realArchs, arch, "arch.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dst := filepath.Join(paths.ArchsDir, arch)
+		_ = os.MkdirAll(dst, 0o755)
+		_ = os.WriteFile(filepath.Join(dst, "arch.yaml"), data, 0o644)
+	}
+
+	var out, errBuf bytes.Buffer
+	app := App{
+		PathsFinder: func() (config.Paths, error) { return paths, nil },
+		Geteuid:     func() int { return 1000 },
+		In:          strings.NewReader(""),
+		Out:         &out,
+		Err:         &errBuf,
+	}
+
+	// 1. Comandi privilegiati devono fallire subito con requireRoot e suggerire 'sudo lab <cmd>'
+	privilegedCases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"setup", "riscv64"}, "'setup' richiede privilegi di root. Esegui: sudo lab setup riscv64"},
+		{[]string{"uninstall"}, "'uninstall' richiede privilegi di root. Esegui: sudo lab uninstall"},
+		{[]string{"create", "amd64", "test"}, "'create' richiede privilegi di root. Esegui: sudo lab create amd64 test"},
+		{[]string{"start", "10"}, "'start' richiede privilegi di root. Esegui: sudo lab start 10"},
+		{[]string{"start"}, "'start' richiede privilegi di root. Esegui: sudo lab start"},
+		{[]string{"stop", "10"}, "'stop' richiede privilegi di root. Esegui: sudo lab stop 10"},
+		{[]string{"stop"}, "'stop' richiede privilegi di root. Esegui: sudo lab stop"},
+		{[]string{"reboot", "10"}, "'reboot' richiede privilegi di root. Esegui: sudo lab reboot 10"},
+		{[]string{"destroy", "10"}, "'destroy' richiede privilegi di root. Esegui: sudo lab destroy 10"},
+	}
+	for _, tc := range privilegedCases {
+		err := app.Run(tc.args)
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("Run(%v) da utente non-root = %v, atteso %q", tc.args, err, tc.want)
+		}
+	}
+
+	// 2. Comandi di sola lettura / help / completion devono restare liberi senza sudo
+	unprivilegedCases := [][]string{
+		{"--help"},
+		{"help"},
+		{"version"},
+		{"--version"},
+		{"list"},
+		{"status"},
+		{"completion", "bash"},
+		{"setup", "--check", "riscv64"},
+		{"create", "--help"},
+		{"setup", "--help"},
+		{"uninstall", "--help"},
+	}
+	for _, args := range unprivilegedCases {
+		out.Reset()
+		if err := app.Run(args); err != nil {
+			t.Errorf("Run(%v) senza sudo doveva riuscire, ottenuto errore: %v", args, err)
+		}
+	}
+
+	// 3. Verifica raggruppamento, annotazioni [sudo] e percorsi FHS in 'lab --help'
+	out.Reset()
+	if err := app.Run([]string{"--help"}); err != nil {
+		t.Fatalf("lab --help fallito: %v", err)
+	}
+	helpText := out.String()
+	for _, want := range []string{
+		"Gestione VM",
+		"Demone Web",
+		"Sistema:",
+		"[sudo]",
+		"/usr/lib/penguins-lab/",
+		"/var/lib/penguins-lab/",
+		"/var/lib/vz/template/iso/",
+	} {
+		if !strings.Contains(helpText, want) {
+			t.Errorf("output 'lab --help' privo di %q:\n%s", want, helpText)
+		}
 	}
 }

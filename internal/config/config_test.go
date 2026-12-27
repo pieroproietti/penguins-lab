@@ -175,31 +175,28 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 		}
 	}
 
-	nonRootUID := 1000
-
-	// 1. Modalità installata non-root senza /var/lib/penguins-lab e senza /var/lib/vz/template/iso
+	// 1. Modalità FHS standard senza /var/lib/vz/template/iso -> dati in /var/lib/penguins-lab, fallback ISO in /var/lib/penguins-lab/iso
 	p1, err := ResolvePathsWith(ResolveOptions{
 		CWD:             emptyCWD,
 		UserHomeDir:     userHome,
-		EUID:            &nonRootUID,
 		SystemStaticDir: sysStatic,
 		SystemDataDir:   sysData,
 		ProxmoxISODir:   pveISO,
 	})
 	if err != nil {
-		t.Fatalf("ResolvePathsWith fallback utente fallito: %v", err)
+		t.Fatalf("ResolvePathsWith FHS senza pveISO fallito: %v", err)
 	}
-	wantUserLab := filepath.Join(userHome, ".local", "share", "penguins-lab")
-	if p1.LabDir != wantUserLab ||
-		p1.VMsDir != filepath.Join(wantUserLab, "vms") ||
-		p1.RunDir != filepath.Join(wantUserLab, "run") ||
+	if p1.LabDir != sysData ||
+		p1.QemuServerDir != filepath.Join(sysData, "qemu-server") ||
+		p1.VMsDir != filepath.Join(sysData, "vms") ||
+		p1.RunDir != filepath.Join(sysData, "run") ||
 		p1.ArchsDir != filepath.Join(sysStatic, "archs") ||
 		p1.RuntimeDir != filepath.Join(sysStatic, "runtime") ||
-		p1.ISODir != filepath.Join(wantUserLab, "iso") {
-		t.Fatalf("percorsi fallback utente inattesi: %+v", p1)
+		p1.ISODir != filepath.Join(sysData, "iso") {
+		t.Fatalf("percorsi FHS iniziali inattesi: %+v", p1)
 	}
 
-	// 2. Modalità installata con /var/lib/vz/template/iso leggibile e /var/lib/penguins-lab scrivibile
+	// 2. Modalità FHS con /var/lib/vz/template/iso leggibile -> usa sempre /var/lib/vz/template/iso e /var/lib/penguins-lab
 	if err := os.MkdirAll(pveISO, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -213,40 +210,15 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 	p2, err := ResolvePathsWith(ResolveOptions{
 		CWD:             emptyCWD,
 		UserHomeDir:     userHome,
-		EUID:            &nonRootUID,
 		SystemStaticDir: sysStatic,
 		SystemDataDir:   sysData,
 		ProxmoxISODir:   pveISO,
 	})
 	if err != nil {
-		t.Fatalf("ResolvePathsWith sysData scrivibile fallito: %v", err)
+		t.Fatalf("ResolvePathsWith FHS completo fallito: %v", err)
 	}
 	if p2.LabDir != sysData || p2.ISODir != pveISO || p2.ArchsDir != filepath.Join(sysStatic, "archs") {
 		t.Fatalf("percorsi installati FHS inattesi: %+v", p2)
-	}
-
-	// 2b. Se /var/lib/penguins-lab non è scrivibile per un utente non-root -> fallback su ~/.local/share/penguins-lab
-	if os.Geteuid() != 0 {
-		if err := os.Chmod(sysData, 0o555); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(sysData, 0o755) })
-
-		pRO, err := ResolvePathsWith(ResolveOptions{
-			CWD:             emptyCWD,
-			UserHomeDir:     userHome,
-			EUID:            &nonRootUID,
-			SystemStaticDir: sysStatic,
-			SystemDataDir:   sysData,
-			ProxmoxISODir:   pveISO,
-		})
-		if err != nil {
-			t.Fatalf("ResolvePathsWith sysData read-only fallito: %v", err)
-		}
-		if pRO.LabDir != wantUserLab || pRO.ISODir != pveISO {
-			t.Fatalf("atteso fallback su %s con ISODir=%s, ottenuto: %+v", wantUserLab, pveISO, pRO)
-		}
-		_ = os.Chmod(sysData, 0o755)
 	}
 
 	// 3. Anche se CWD contiene cartelle locali (archs/vms/iso), senza --home vale sempre lo schema FHS
@@ -259,7 +231,6 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 	pFHSFromRepo, err := ResolvePathsWith(ResolveOptions{
 		CWD:             cwdWithLocalDirs,
 		UserHomeDir:     userHome,
-		EUID:            &nonRootUID,
 		SystemStaticDir: sysStatic,
 		SystemDataDir:   sysData,
 		ProxmoxISODir:   pveISO,
@@ -289,7 +260,6 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 		EnvHome:         envHome,
 		CWD:             cwdWithLocalDirs,
 		UserHomeDir:     userHome,
-		EUID:            &nonRootUID,
 		SystemStaticDir: sysStatic,
 		SystemDataDir:   sysData,
 		ProxmoxISODir:   pveISO,
@@ -314,7 +284,6 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 		EnvHome:         envHome,
 		CWD:             cwdWithLocalDirs,
 		UserHomeDir:     userHome,
-		EUID:            &nonRootUID,
 		SystemStaticDir: sysStatic,
 		SystemDataDir:   sysData,
 		ProxmoxISODir:   pveISO,
@@ -336,7 +305,6 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 		EnvISODir:       forcedISO,
 		CWD:             cwdWithLocalDirs,
 		UserHomeDir:     userHome,
-		EUID:            &nonRootUID,
 		SystemStaticDir: sysStatic,
 		SystemDataDir:   sysData,
 		ProxmoxISODir:   pveISO,

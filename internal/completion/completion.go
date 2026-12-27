@@ -181,7 +181,7 @@ func InstallSystemCompletions(opts InstallOptions, out io.Writer) ([]string, err
 		geteuid = os.Geteuid
 	}
 	if cleanRoot == "/" && geteuid() != 0 {
-		return nil, fmt.Errorf("l'installazione di sistema delle completion richiede privilegi root (usa 'sudo %s completion --install')", binName)
+		return nil, fmt.Errorf("'completion --install' richiede privilegi di root. Esegui: sudo %s completion --install", binName)
 	}
 
 	shell := strings.ToLower(strings.TrimSpace(opts.Shell))
@@ -346,9 +346,6 @@ _lab_qemu_server_dirs() {
         return 0
     fi
     [[ -d "/var/lib/penguins-lab/qemu-server" ]] && printf '%s\n' "/var/lib/penguins-lab/qemu-server"
-    if [[ -n "${HOME:-}" && -d "${HOME}/.local/share/penguins-lab/qemu-server" ]]; then
-        printf '%s\n' "${HOME}/.local/share/penguins-lab/qemu-server"
-    fi
 }
 
 _lab_list_vmids() {
@@ -685,7 +682,6 @@ _lab_qemu_server_dirs() {
         return
     fi
     [[ -d "/var/lib/penguins-lab/qemu-server" ]] && print -r -- "/var/lib/penguins-lab/qemu-server"
-    [[ -n "${HOME:-}" && -d "${HOME}/.local/share/penguins-lab/qemu-server" ]] && print -r -- "${HOME}/.local/share/penguins-lab/qemu-server"
 }
 
 _lab_targets() {
@@ -887,13 +883,8 @@ function __lab_vmids
     set -l dirs
     if set -q PENGUINS_LAB_HOME; and test -d "$PENGUINS_LAB_HOME/qemu-server"
         set dirs "$PENGUINS_LAB_HOME/qemu-server"
-    else
-        if test -d /var/lib/penguins-lab/qemu-server
-            set -a dirs /var/lib/penguins-lab/qemu-server
-        end
-        if test -n "$HOME" -a -d "$HOME/.local/share/penguins-lab/qemu-server"
-            set -a dirs "$HOME/.local/share/penguins-lab/qemu-server"
-        end
+    else if test -d /var/lib/penguins-lab/qemu-server
+        set dirs /var/lib/penguins-lab/qemu-server
     end
 
     for d in $dirs

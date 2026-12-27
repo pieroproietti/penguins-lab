@@ -1410,13 +1410,29 @@ func FormatVirtViewerVV(inst config.VMInstance, spiceHost string, spicePort int)
 }
 
 func writeVirtViewerVVFile(paths config.Paths, inst config.VMInstance) (string, error) {
-	if err := os.MkdirAll(paths.RunDir, 0o775); err != nil {
-		return "", fmt.Errorf("creazione directory run %s: %w", paths.RunDir, err)
-	}
-	vvPath := filepath.Join(paths.RunDir, fmt.Sprintf("vm-%s.vv", config.FormatVMID(inst.VMID)))
+	vmidTag := config.FormatVMID(inst.VMID)
 	body := FormatVirtViewerVV(inst, inst.SpiceHost, inst.SpicePort)
-	if err := os.WriteFile(vvPath, []byte(body), 0o600); err != nil {
-		return "", fmt.Errorf("scrittura %s: %w", vvPath, err)
+
+	if err := os.MkdirAll(paths.RunDir, 0o775); err == nil {
+		vvPath := filepath.Join(paths.RunDir, fmt.Sprintf("vm-%s.vv", vmidTag))
+		if wErr := os.WriteFile(vvPath, []byte(body), 0o600); wErr == nil {
+			return vvPath, nil
+		}
+	}
+
+	tmpFile, err := os.CreateTemp("", fmt.Sprintf("vm-%s-*.vv", vmidTag))
+	if err != nil {
+		return "", fmt.Errorf("creazione file temporaneo .vv: %w", err)
+	}
+	vvPath := tmpFile.Name()
+	if _, err := tmpFile.WriteString(body); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(vvPath)
+		return "", err
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(vvPath)
+		return "", err
 	}
 	return vvPath, nil
 }

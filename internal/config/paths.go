@@ -1,11 +1,9 @@
 package config
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 )
 
 const (
@@ -53,7 +51,6 @@ type ResolveOptions struct {
 	EnvISODir       string
 	CWD             string
 	UserHomeDir     string
-	EUID            *int
 	SystemStaticDir string
 	SystemDataDir   string
 	ProxmoxISODir   string
@@ -63,14 +60,13 @@ type ResolveOptions struct {
 //  1. Override esplicito tramite flag `--home <path>` o env `PENGUINS_LAB_HOME`
 //  2. Override esplicito ISO tramite env `PENGUINS_LAB_ISO_DIR`
 //  3. Schema FHS standard: `/usr/lib/penguins-lab/{archs,runtime}`, `/var/lib/vz/template/iso`,
-//     `/var/lib/penguins-lab/{qemu-server,vms,run}` (con fallback utente `~/.local/share/penguins-lab` se non scrivibile)
+//     `/var/lib/penguins-lab/{qemu-server,vms,run}`
 func ResolvePaths(homeFlag string) (Paths, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		cwd = ""
 	}
 	userHome, _ := os.UserHomeDir()
-	euid := os.Geteuid()
 
 	return ResolvePathsWith(ResolveOptions{
 		HomeFlag:        homeFlag,
@@ -78,7 +74,6 @@ func ResolvePaths(homeFlag string) (Paths, error) {
 		EnvISODir:       os.Getenv(EnvLabISODir),
 		CWD:             cwd,
 		UserHomeDir:     userHome,
-		EUID:            &euid,
 		SystemStaticDir: DefaultSystemStaticDir,
 		SystemDataDir:   DefaultSystemDataDir,
 		ProxmoxISODir:   DefaultProxmoxISODir,
@@ -98,11 +93,6 @@ func ResolvePathsWith(opts ResolveOptions) (Paths, error) {
 	pveISO := strings.TrimSpace(opts.ProxmoxISODir)
 	if pveISO == "" {
 		pveISO = DefaultProxmoxISODir
-	}
-
-	euid := os.Geteuid()
-	if opts.EUID != nil {
-		euid = *opts.EUID
 	}
 
 	userHome := strings.TrimSpace(opts.UserHomeDir)
@@ -150,15 +140,7 @@ func ResolvePathsWith(opts ResolveOptions) (Paths, error) {
 	} else {
 		archsDir = filepath.Join(sysStatic, "archs")
 		runtimeDir = filepath.Join(sysStatic, "runtime")
-
-		if isDirWritable(sysData, euid) {
-			dataDir = filepath.Clean(sysData)
-		} else {
-			if userHome == "" {
-				return Paths{}, fmt.Errorf("directory %s non scrivibile e HOME utente non disponibile per il fallback ~/.local/share/penguins-lab", sysData)
-			}
-			dataDir = filepath.Join(userHome, ".local", "share", "penguins-lab")
-		}
+		dataDir = filepath.Clean(sysData)
 
 		if isReadableDir(pveISO) {
 			isoDir = filepath.Clean(pveISO)
@@ -218,35 +200,5 @@ func isReadableDir(dir string) bool {
 		return false
 	}
 	_ = f.Close()
-	return true
-}
-
-const accessWOKXOK = 0x3 // W_OK (2) | X_OK (1)
-
-func isDirWritable(dir string, euid int) bool {
-	st, err := os.Stat(dir)
-	if err != nil {
-		if os.IsNotExist(err) && euid == 0 {
-			parent := filepath.Dir(filepath.Clean(dir))
-			if pst, perr := os.Stat(parent); perr == nil && pst.IsDir() {
-				return syscall.Access(parent, accessWOKXOK) == nil
-			}
-		}
-		return false
-	}
-	if !st.IsDir() {
-		return false
-	}
-	if syscall.Access(dir, accessWOKXOK) != nil {
-		return false
-	}
-	for _, sub := range []string{"qemu-server", "vms", "run"} {
-		subPath := filepath.Join(dir, sub)
-		if sst, serr := os.Stat(subPath); serr == nil {
-			if !sst.IsDir() || syscall.Access(subPath, accessWOKXOK) != nil {
-				return false
-			}
-		}
-	}
 	return true
 }

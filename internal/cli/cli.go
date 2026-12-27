@@ -41,6 +41,26 @@ func Execute() error {
 	return app.Run(os.Args[1:])
 }
 
+func (a App) geteuid() int {
+	if a.Geteuid != nil {
+		return a.Geteuid()
+	}
+	return os.Geteuid()
+}
+
+// requireRoot verifica che il comando venga eseguito con privilegi di root (euid == 0).
+// In assenza di sudo restituisce un messaggio esplicito senza toccare il filesystem.
+func (a App) requireRoot(cmd string, args ...string) error {
+	if a.geteuid() == 0 {
+		return nil
+	}
+	suggested := "sudo lab " + cmd
+	if len(args) > 0 {
+		suggested += " " + strings.Join(args, " ")
+	}
+	return fmt.Errorf("'%s' richiede privilegi di root. Esegui: %s", cmd, suggested)
+}
+
 // Run instrada il sottocomando CLI richiesto applicando eventuali opzioni globali (es. --home).
 func (a App) Run(args []string) error {
 	home, restArgs, err := extractGlobalFlags(args)
@@ -78,9 +98,9 @@ func (a App) Run(args []string) error {
 	case "list", "status":
 		return a.runList(rest)
 	case "create", "init":
-		return a.runCreate(rest)
+		return a.runCreate(sub, rest)
 	case "start", "up":
-		return a.runStart(rest)
+		return a.runStart(sub, rest)
 	case "stop":
 		return a.runStop(rest)
 	case "reboot":
@@ -92,7 +112,7 @@ func (a App) Run(args []string) error {
 	case "destroy":
 		return a.runDestroy(rest)
 	case "setup", "deps":
-		return a.runSetup(rest)
+		return a.runSetup(sub, rest)
 	case "uninstall":
 		return a.runUninstall(rest)
 	case "web":
@@ -105,33 +125,53 @@ func (a App) Run(args []string) error {
 }
 
 func (a App) printUsage() {
-	fmt.Fprint(a.Out, `Penguins Lab — Orchestratore QEMU/KVM multi-architettura in stile Proxmox VE
+	fmt.Fprintf(a.Out, `Penguins Lab (%s) — Orchestratore QEMU/KVM multi-architettura in stile Proxmox VE
 
 Uso:
-  lab [--home <path>] <comando> [argomenti] [opzioni]
+  lab <comando> [argomenti] [opzioni]
+  sudo lab <comando> [argomenti] [opzioni]
 
-Opzioni globali e variabili d'ambiente:
-  --home <path>                        Sovrascrive la directory radice dei dati (e, se presenti, iso/, archs/, runtime/)
-  PENGUINS_LAB_HOME                    Equivalente via ambiente di --home <path>
-  PENGUINS_LAB_ISO_DIR                 Forza la directory delle immagini ISO
+Gestione VM (<vmid> 01–99 oppure <arch> <profilo>):
+  create <arch> <profilo> [--vmid N]     Crea una nuova VM (<vmid>.conf + qcow2)      [sudo]
+  start <vmid> [--iso FILE]              Avvia una VM (alias: up)                     [sudo]
+  stop <vmid> [--force]                  Arresta una VM (ACPI QMP -> SIGTERM)         [sudo]
+  reboot <vmid>                          Riavvia a caldo una VM attiva via QMP        [sudo]
+  destroy <vmid> [--yes]                 Elimina definitivamente VM, disco e config   [sudo]
+  connect <vmid>                         Apre il viewer grafico SPICE (.vv) della VM
+  connect ssh <vmid> [utente]            Apre una sessione SSH verso la VM (alias: ssh)
+  list                                   Elenca tutte le VM e il loro stato (alias: status)
 
-Comandi (<target> accetta sia <vmid> es. 10 o 01, sia <arch> <profilo>):
-  start [--addr 127.0.0.1:7006]        Avvia la Web UI in background (run/web.pid, run/web.log)
-  stop                                 Arresta il demone Web UI in background
-  list (alias: status)                 Elenca le VM (VMID, ARCH, PROFILE, STATUS, ACCEL, SSH, SPICE)
-  create <arch> <profilo> [--vmid N]   Crea una nuova VM (auto-VMID 10-49 per architettura)
-  start <target> [--iso FILE]          Avvia una VM (alias: up)
-  stop <target> [--force]              Arresta una VM (ACPI QMP -> SIGTERM, o hard stop con --force)
-  reboot <target>                      Riavvia a caldo una VM attiva via QMP
-  connect <target>                     Apre il viewer grafico SPICE della VM
-  connect ssh <target> [utente]        Apre una sessione SSH verso la VM
-  destroy <target> [--yes]             Elimina definitivamente una VM (con conferma o --yes)
-  setup [--check] [-y|--yes] [--no-gui] Verifica/installa pacchetti Debian e /dev/kvm (alias: deps)
-  uninstall [--purge] [-y|--yes]       Disinstalla lab e /usr/lib/penguins-lab (--purge rimuove anche VM/dati)
-  web [--addr 127.0.0.1:7006]          Avvia la Web UI in foreground (per debug)
-  completion [bash|zsh|fish]           Genera o installa script di autocompletion shell
-  version                              Mostra la versione di penguins-lab
-`)
+Demone Web (http://%s):
+  start [--addr %s]          Avvia il demone Web UI in background         [sudo]
+  stop                                   Arresta il demone Web UI in background       [sudo]
+  web [--addr %s]            Avvia il server Web UI in foreground
+
+Sistema:
+  setup [arch...|host|all] [--check]     Prepara pacchetti QEMU/UEFI o runtime PVE    [sudo]
+  uninstall [--purge] [--yes]            Disinstalla lab e gli asset di sistema       [sudo]
+  completion [bash|zsh|fish]             Genera script di autocompletion shell
+  version                                Mostra la versione di penguins-lab
+  help                                   Mostra questo messaggio di aiuto
+
+Opzioni globali:
+  --home <path> / PENGUINS_LAB_HOME      Override directory dati (es. per test isolati)
+  PENGUINS_LAB_ISO_DIR                   Override directory immagini ISO
+
+Percorsi FHS standard:
+  /usr/local/bin/lab                     Binario CLI e server Web UI integrato
+  /usr/lib/penguins-lab/                 Profili architetture (archs/) e runtime isolato (runtime/)
+  /var/lib/penguins-lab/                 Config VM (qemu-server/<vmid>.conf), dischi (vms/<vmid>/) e stato (run/)
+  /var/lib/vz/template/iso/              Storage immagini ISO condiviso con Proxmox VE / penguins-eggs
+`, AppVersion, web.DefaultAddr, web.DefaultAddr, web.DefaultAddr)
+}
+
+func hasHelpFlag(args []string) bool {
+	for _, tok := range args {
+		if tok == "-h" || tok == "--help" {
+			return true
+		}
+	}
+	return false
 }
 
 func (a App) runList(args []string) error {
@@ -161,7 +201,15 @@ func (a App) runList(args []string) error {
 	return nil
 }
 
-func (a App) runCreate(args []string) error {
+func (a App) runCreate(sub string, args []string) error {
+	if hasHelpFlag(args) {
+		fmt.Fprintln(a.Out, "Uso: sudo lab create <arch> <profilo> [--vmid N] [--size 32G] [--ram 4G] [--smp 4] [--iso FILE]")
+		return nil
+	}
+	if err := a.requireRoot(sub, args...); err != nil {
+		return err
+	}
+
 	var (
 		vmid     int
 		diskSize string
@@ -174,9 +222,6 @@ func (a App) runCreate(args []string) error {
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
 		switch {
-		case tok == "-h" || tok == "--help":
-			fmt.Fprintln(a.Out, "Uso: lab create <arch> <profilo> [--vmid N] [--size 32G] [--ram 4G] [--smp 4] [--iso FILE]")
-			return nil
 		case tok == "--vmid" || strings.HasPrefix(tok, "--vmid="):
 			val, next, err := takeFlagVal(args, i, "--vmid")
 			if err != nil {
@@ -228,7 +273,7 @@ func (a App) runCreate(args []string) error {
 	}
 
 	if len(pos) != 2 {
-		return fmt.Errorf("uso: lab create <arch> <profilo> [--vmid N]")
+		return fmt.Errorf("uso: sudo lab create <arch> <profilo> [--vmid N]")
 	}
 
 	paths, err := a.PathsFinder()
@@ -249,7 +294,15 @@ func (a App) runCreate(args []string) error {
 	return err
 }
 
-func (a App) runStart(args []string) error {
+func (a App) runStart(sub string, args []string) error {
+	if hasHelpFlag(args) {
+		fmt.Fprintf(a.Out, "Uso:\n  sudo lab start [--addr %s]                                  (avvia il demone Web UI in background)\n  sudo lab start <vmid | arch profilo> [--iso FILE] [--ram 4G] [--smp 4] [--foreground] (avvia una VM)\n", web.DefaultAddr)
+		return nil
+	}
+	if err := a.requireRoot(sub, args...); err != nil {
+		return err
+	}
+
 	var (
 		addr       string
 		hasAddr    bool
@@ -263,9 +316,6 @@ func (a App) runStart(args []string) error {
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
 		switch {
-		case tok == "-h" || tok == "--help":
-			fmt.Fprintf(a.Out, "Uso:\n  lab start [--addr %s]                                  (avvia Web UI in background)\n  lab start <vmid | arch profilo> [--iso FILE] [--ram 4G] [--smp 4] [--foreground] (avvia una VM)\n", web.DefaultAddr)
-			return nil
 		case tok == "--addr" || strings.HasPrefix(tok, "--addr="):
 			val, next, err := takeFlagVal(args, i, "--addr")
 			if err != nil {
@@ -323,7 +373,7 @@ func (a App) runStart(args []string) error {
 		return web.StartDaemon(paths, web.DaemonOptions{Addr: addr}, a.Out)
 	}
 	if hasAddr {
-		return fmt.Errorf("--addr è supportato solo per il demone Web UI ('lab start [--addr ...]')")
+		return fmt.Errorf("--addr è supportato solo per il demone Web UI ('sudo lab start [--addr ...]')")
 	}
 
 	inst, rem, err := config.ResolveTarget(paths, pos)
@@ -349,6 +399,14 @@ func (a App) runStart(args []string) error {
 }
 
 func (a App) runStop(args []string) error {
+	if hasHelpFlag(args) {
+		fmt.Fprintln(a.Out, "Uso:\n  sudo lab stop                                 (arresta il demone Web UI)\n  sudo lab stop <vmid | arch profilo> [--force] (arresta una VM)")
+		return nil
+	}
+	if err := a.requireRoot("stop", args...); err != nil {
+		return err
+	}
+
 	var (
 		force      bool
 		all        bool
@@ -360,9 +418,6 @@ func (a App) runStop(args []string) error {
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
 		switch {
-		case tok == "-h" || tok == "--help":
-			fmt.Fprintln(a.Out, "Uso:\n  lab stop                                 (arresta il demone Web UI)\n  lab stop <vmid | arch profilo> [--force] (arresta una VM)")
-			return nil
 		case tok == "-f" || tok == "--force":
 			force = true
 		case tok == "--all":
@@ -424,12 +479,16 @@ func (a App) runStop(args []string) error {
 }
 
 func (a App) runReboot(args []string) error {
+	if hasHelpFlag(args) {
+		fmt.Fprintln(a.Out, "Uso: sudo lab reboot <vmid | arch profilo>")
+		return nil
+	}
+	if err := a.requireRoot("reboot", args...); err != nil {
+		return err
+	}
+
 	var pos []string
 	for _, tok := range args {
-		if tok == "-h" || tok == "--help" {
-			fmt.Fprintln(a.Out, "Uso: lab reboot <vmid | arch profilo>")
-			return nil
-		}
 		if strings.HasPrefix(tok, "-") {
 			return fmt.Errorf("opzione sconosciuta per 'reboot': %s", tok)
 		}
@@ -454,7 +513,7 @@ func (a App) runConnect(args []string, forceSSH bool) error {
 	var pos []string
 	for _, tok := range args {
 		if tok == "-h" || tok == "--help" {
-			fmt.Fprintln(a.Out, "Uso:\n  lab connect <target>            (viewer SPICE)\n  lab connect ssh <target> [user] (SSH)")
+			fmt.Fprintln(a.Out, "Uso:\n  lab connect <vmid | arch profilo>            (viewer SPICE .vv)\n  lab connect ssh <vmid | arch profilo> [user] (SSH)")
 			return nil
 		}
 		if strings.HasPrefix(tok, "-") {
@@ -502,6 +561,14 @@ func (a App) runConnect(args []string, forceSSH bool) error {
 }
 
 func (a App) runDestroy(args []string) error {
+	if hasHelpFlag(args) {
+		fmt.Fprintln(a.Out, "Uso: sudo lab destroy <vmid | arch profilo> [-y|--yes]")
+		return nil
+	}
+	if err := a.requireRoot("destroy", args...); err != nil {
+		return err
+	}
+
 	var (
 		assumeYes bool
 		pos       []string
@@ -509,9 +576,6 @@ func (a App) runDestroy(args []string) error {
 
 	for _, tok := range args {
 		switch tok {
-		case "-h", "--help":
-			fmt.Fprintln(a.Out, "Uso: lab destroy <vmid | arch profilo> [-y|--yes]")
-			return nil
 		case "-y", "--yes":
 			assumeYes = true
 		default:
@@ -545,7 +609,7 @@ func (a App) runDestroy(args []string) error {
 	return vm.Destroy(paths, inst, a.Out)
 }
 
-func (a App) runSetup(args []string) error {
+func (a App) runSetup(sub string, args []string) error {
 	var (
 		checkOnly bool
 		assumeYes bool
@@ -556,7 +620,7 @@ func (a App) runSetup(args []string) error {
 	for _, tok := range args {
 		switch tok {
 		case "-h", "--help":
-			fmt.Fprintln(a.Out, "Uso: lab setup [--check] [-y|--yes] [--no-gui] [arch...|host|all]")
+			fmt.Fprintln(a.Out, "Uso: sudo lab setup [arch...|host|all] [--check] [-y|--yes] [--no-gui]")
 			return nil
 		case "--check":
 			checkOnly = true
@@ -572,15 +636,23 @@ func (a App) runSetup(args []string) error {
 		}
 	}
 
+	if !checkOnly {
+		if err := a.requireRoot(sub, args...); err != nil {
+			return err
+		}
+	}
+
 	paths, err := a.PathsFinder()
 	if err != nil {
 		return err
 	}
+	euid := a.geteuid()
 	return setup.Run(paths, setup.Options{
 		Archs:     archs,
 		CheckOnly: checkOnly,
 		AssumeYes: assumeYes,
 		NoGUI:     noGUI,
+		EUID:      &euid,
 	}, a.In, a.Out, a.Err)
 }
 
@@ -601,7 +673,7 @@ func (a App) runUninstall(args []string) error {
 			fmt.Fprint(a.Out, `Uso:
   sudo lab uninstall [opzioni]
 
-Ferma il demone Web UI se attivo e rimuove /usr/local/bin/lab e /usr/lib/penguins-lab/,
+Ferma il demone Web UI se attivo e rimuove /usr/local/bin/lab, le autocompletion shell e /usr/lib/penguins-lab/,
 conservando /var/lib/penguins-lab/ (VM e config) e /var/lib/vz/template/iso/.
 
 Opzioni:
@@ -644,6 +716,12 @@ Opzioni:
 		cleanRoot = "/"
 	}
 
+	if cleanRoot == "/" {
+		if err := a.requireRoot("uninstall", args...); err != nil {
+			return err
+		}
+	}
+
 	defPrefix := install.DefaultInstallPrefix
 	fbPrefix := install.FallbackInstallPrefix
 	if cleanRoot != "/" {
@@ -658,18 +736,6 @@ Opzioni:
 	targetPrefix, resolvedExplicit, err := install.ResolvePrefixFlag(rawPrefix, prefixExplicit, usrBin, fbPrefix)
 	if err != nil {
 		return err
-	}
-
-	geteuid := a.Geteuid
-	if geteuid == nil {
-		geteuid = os.Geteuid
-	}
-	if cleanRoot == "/" && geteuid() != 0 {
-		suggested := "sudo lab uninstall"
-		if len(args) > 0 {
-			suggested += " " + strings.Join(args, " ")
-		}
-		return fmt.Errorf("permessi insufficienti (richiesto root, euid=%d).\nEsegui il comando con:\n  %s", geteuid(), suggested)
 	}
 
 	return install.Uninstall(install.UninstallOptions{
@@ -711,7 +777,7 @@ func (a App) runWeb(args []string) error {
 }
 
 func (a App) runCompletion(args []string) error {
-	return completion.Run("lab", completion.TargetLab, args, a.Geteuid, a.Out, a.Err)
+	return completion.Run("lab", completion.TargetLab, args, a.geteuid, a.Out, a.Err)
 }
 
 func extractGlobalFlags(args []string) (home string, rest []string, err error) {

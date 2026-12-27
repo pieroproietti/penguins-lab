@@ -246,10 +246,15 @@ func SaveVMConfig(cfgPath string, cfg VMConfig) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o775); err != nil {
+	dir := filepath.Dir(cfgPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(cfgPath, []byte(content), 0o664)
+	_ = os.Chmod(dir, 0o755)
+	if err := os.WriteFile(cfgPath, []byte(content), 0o644); err != nil {
+		return err
+	}
+	return os.Chmod(cfgPath, 0o644)
 }
 
 // LoadAllVMs legge `<data_dir>/qemu-server/<vmid>.conf`, valida range 01–99 e univocità,

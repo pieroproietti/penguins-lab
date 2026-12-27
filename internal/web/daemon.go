@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/pieroproietti/penguins-lab/internal/config"
+	"github.com/pieroproietti/penguins-lab/internal/i18n"
 )
 
 // DaemonOptions configures background startup of the Web server (`lab start`).
@@ -64,8 +65,7 @@ func StartDaemon(paths config.Paths, opts DaemonOptions, out io.Writer) error {
 	}
 
 	if pid, activeAddr, running := GetDaemonStatus(paths); running {
-		fmt.Fprintf(out, "==> Penguins Lab Web UI already running on http://%s (PID %d)\n",
-			displayHTTPAddr(activeAddr), pid)
+		fmt.Fprintln(out, i18n.T("cli.web.already_running", "addr", displayHTTPAddr(activeAddr), "pid", pid))
 		return nil
 	}
 
@@ -109,6 +109,7 @@ func StartDaemon(paths config.Paths, opts DaemonOptions, out io.Writer) error {
 	cmd.Env = append(os.Environ(),
 		config.EnvLabHome+"="+paths.LabDir,
 		config.EnvLabISODir+"="+paths.ISODir,
+		i18n.EnvLang+"="+i18n.Current(),
 	)
 	if len(opts.ExtraEnv) > 0 {
 		cmd.Env = append(cmd.Env, opts.ExtraEnv...)
@@ -154,8 +155,7 @@ func StartDaemon(paths config.Paths, opts DaemonOptions, out io.Writer) error {
 				return formatDaemonExitError(addr, logPath, waitErr)
 			default:
 			}
-			fmt.Fprintf(out, "==> Penguins Lab Web UI started on http://%s (PID %d, log: %s)\n",
-				displayHTTPAddr(addr), pid, logPath)
+			fmt.Fprintln(out, i18n.T("cli.web.started", "addr", displayHTTPAddr(addr), "pid", pid, "log", logPath))
 			return nil
 		}
 
@@ -183,7 +183,7 @@ func StopDaemon(paths config.Paths, timeout time.Duration, out io.Writer) error 
 	raw, err := os.ReadFile(pidPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			fmt.Fprintln(out, "==> Penguins Lab Web UI is not running.")
+			fmt.Fprintln(out, i18n.T("cli.web.not_running"))
 			return nil
 		}
 		return fmt.Errorf("read %s: %w", pidPath, err)
@@ -208,7 +208,7 @@ func StopDaemon(paths config.Paths, timeout time.Duration, out io.Writer) error 
 		_ = waitForWebExit(pid, 500*time.Millisecond)
 	}
 	_ = os.Remove(pidPath)
-	fmt.Fprintf(out, "==> Penguins Lab Web UI stopped (PID %d).\n", pid)
+	fmt.Fprintln(out, i18n.T("cli.web.stopped", "pid", pid))
 	return nil
 }
 

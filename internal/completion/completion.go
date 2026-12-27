@@ -450,7 +450,7 @@ _lab_completions() {
     for (( i=1; i < COMP_CWORD; i++ )); do
         word="${COMP_WORDS[i]}"
         case "${word}" in
-            --home|--vmid|--size|-s|--ram|--smp|--iso|--addr|--timeout|--prefix|--root)
+            --home|--lang|--vmid|--size|-s|--ram|--smp|--iso|--addr|--timeout|--prefix|--root)
                 (( i++ ))
                 continue
                 ;;
@@ -469,6 +469,10 @@ _lab_completions() {
     case "${prev}" in
         --home|--prefix|--root)
             _lab_complete_dirs "${cur}"
+            return 0
+            ;;
+        --lang)
+            COMPREPLY=( $(compgen -W "de en es fr it pl pt bg ru uk ja zh fa" -- "${cur}") )
             return 0
             ;;
         --iso)
@@ -500,7 +504,7 @@ _lab_completions() {
     # 2. No subcommand selected yet
     if [[ -z "${cmd}" ]]; then
         if [[ "${cur}" == -* ]]; then
-            COMPREPLY=( $(compgen -W "--home --help -h --version -v" -- "${cur}") )
+            COMPREPLY=( $(compgen -W "--home --lang --help -h --version -v" -- "${cur}") )
         else
             COMPREPLY=( $(compgen -W "${top_cmds}" -- "${cur}") )
         fi
@@ -740,6 +744,7 @@ _lab() {
         if [[ "${words[CURRENT]}" == -* ]]; then
             _arguments \
                 '--home[Data root directory]:dir:_files -/' \
+                '--lang[Set CLI language]:lang:(de en es fr it pl pt bg ru uk ja zh fa)' \
                 '--help[Show help]' \
                 '-h[Show help]' \
                 '--version[Show version]' \
@@ -753,8 +758,8 @@ _lab() {
     local subcmd="" i=2
     while (( i < CURRENT )); do
         case "${words[i]}" in
-            --home) (( i += 2 )); continue ;;
-            --home=*) (( i++ )); continue ;;
+            --home|--lang) (( i += 2 )); continue ;;
+            --home=*|--lang=*) (( i++ )); continue ;;
             -*) (( i++ )); continue ;;
             *) subcmd="${words[i]}"; break ;;
         esac
@@ -904,6 +909,7 @@ end
 
 # Global flags
 complete -c lab -l home -r -a "(__fish_complete_directories)" -d "Override data root directory"
+complete -c lab -l lang -xa "de en es fr it pl pt bg ru uk ja zh fa" -d "Set CLI language"
 complete -c lab -s h -l help -d "Show help"
 complete -c lab -s v -l version -d "Show version"
 

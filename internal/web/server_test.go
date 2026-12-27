@@ -9,11 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/pieroproietti/penguins-lab/internal/config"
+	"github.com/pieroproietti/penguins-lab/internal/i18n"
 	"github.com/pieroproietti/penguins-lab/internal/vm"
 )
 
@@ -257,7 +259,7 @@ func TestEmbeddedFrontendAssetsSyntaxAndDOMBindings(t *testing.T) {
 	}
 
 	requiredStaticIDs := []string{
-		"topbar-pills", "resource-tree", "selected-label", "view-tabs",
+		"topbar-pills", "lang-select", "resource-tree", "selected-label", "view-tabs",
 		"status-banner", "content-pane", "btn-refresh",
 		"act-start", "act-stop", "act-reboot", "act-connect",
 		"act-ssh", "act-destroy", "act-create",
@@ -282,6 +284,70 @@ func TestEmbeddedFrontendAssetsSyntaxAndDOMBindings(t *testing.T) {
 		body := htmlSrc[start+len("<script>"):]
 		if end := strings.Index(body, "</script>"); end >= 0 {
 			assertBalancedJSTokens(t, "index.html inline <script>", body[:end])
+		}
+	}
+
+	// Verify header <select id="lang-select"> includes all 13 native labels and RTL/localStorage hooks in app.js
+	for _, loc := range i18n.Locales() {
+		wantOpt := `value="` + loc.Code + `"`
+		if !strings.Contains(htmlSrc, wantOpt) || !strings.Contains(htmlSrc, loc.NativeLabel) {
+			t.Errorf("index.html language <select> missing option %s (%s)", loc.Code, loc.NativeLabel)
+		}
+	}
+	for _, hook := range []string{
+		"navigator.language",
+		"localStorage",
+		"/api/i18n/",
+		`document.documentElement.dir = code === "fa" ? "rtl" : "ltr"`,
+	} {
+		if !strings.Contains(jsSrc, hook) {
+			t.Errorf("app.js missing i18n integration hook %q", hook)
+		}
+	}
+}
+
+func TestWebI18nCatalogEndpoint(t *testing.T) {
+	srv, _ := setupWebTestServer(t)
+	h := srv.Handler()
+
+	enRef := i18n.Catalog("en")
+	if len(enRef) == 0 {
+		t.Fatal("empty reference en catalog")
+	}
+
+	for _, code := range append(i18n.Codes(), "zh-CN", "pt_BR", "unknown") {
+		req := httptest.NewRequest(http.MethodGet, "/api/i18n/"+code, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/i18n/%s status = %d, want 200", code, rec.Code)
+		}
+		var got map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("GET /api/i18n/%s invalid JSON: %v", code, err)
+		}
+		if len(got) != len(enRef) {
+			t.Errorf("GET /api/i18n/%s key count = %d, want %d", code, len(got), len(enRef))
+		}
+		if code == "unknown" && got["web.topbar.refresh"] != enRef["web.topbar.refresh"] {
+			t.Errorf("GET /api/i18n/unknown did not fall back to en: got %q, want %q",
+				got["web.topbar.refresh"], enRef["web.topbar.refresh"])
+		}
+	}
+
+	// Verify every t("web....") lookup in app.js exists in en.json.
+	reqJS := httptest.NewRequest(http.MethodGet, "/app.js", nil)
+	recJS := httptest.NewRecorder()
+	h.ServeHTTP(recJS, reqJS)
+	tCallRe := regexp.MustCompile(`\bt\(\s*"(web\.[a-zA-Z0-9_.]+)"`)
+	matches := tCallRe.FindAllStringSubmatch(recJS.Body.String(), -1)
+	if len(matches) == 0 {
+		t.Fatal("expected t(\"web.*\") lookups in app.js")
+	}
+	for _, m := range matches {
+		key := m[1]
+		if _, ok := enRef[key]; !ok {
+			t.Errorf("app.js references translation key %q missing from en.json", key)
 		}
 	}
 }

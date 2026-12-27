@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" dir="ltr">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -12,7 +12,7 @@
       <span class="pve-logo">PL</span>
       <div class="pve-brand-text">
         <strong>Penguins Lab</strong>
-        <span class="pve-sub">Multi-Arch Virtual Environment</span>
+        <span class="pve-sub" id="brand-subtitle">Multi-Arch Virtual Environment</span>
       </div>
     </div>
 
@@ -21,6 +21,21 @@
     </div>
 
     <div class="pve-top-actions">
+      <select class="lang-select" id="lang-select" title="Language" aria-label="Language">
+        <option value="de">Deutsch</option>
+        <option value="en" selected>English</option>
+        <option value="es">Español</option>
+        <option value="fr">Français</option>
+        <option value="it">Italiano</option>
+        <option value="pl">Polski</option>
+        <option value="pt">Português</option>
+        <option value="bg">Български</option>
+        <option value="ru">Русский</option>
+        <option value="uk">Українська</option>
+        <option value="ja">日本語</option>
+        <option value="zh">中文</option>
+        <option value="fa">فارسی</option>
+      </select>
       <button type="button" class="btn btn-ghost" id="btn-refresh" title="Refresh status">↻ Refresh</button>
     </div>
   </header>
@@ -28,7 +43,7 @@
   <div class="pve-workspace">
     <!-- Zone 1: Resource tree sidebar -->
     <aside class="pve-sidebar">
-      <div class="sidebar-header">Datacenter</div>
+      <div class="sidebar-header" id="sidebar-datacenter">Datacenter</div>
       <div class="tree-container" id="resource-tree"></div>
     </aside>
 

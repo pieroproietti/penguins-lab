@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/pieroproietti/penguins-lab/internal/completion"
 	"github.com/pieroproietti/penguins-lab/internal/config"
+	"github.com/pieroproietti/penguins-lab/internal/i18n"
 	"github.com/pieroproietti/penguins-lab/internal/install"
 	"github.com/pieroproietti/penguins-lab/internal/setup"
 	"github.com/pieroproietti/penguins-lab/internal/vm"
@@ -34,6 +36,7 @@ type App struct {
 func Execute() error {
 	app := App{
 		PathsWithHome: config.ResolvePaths,
+		Getenv:        os.Getenv,
 		In:            os.Stdin,
 		Out:           os.Stdout,
 		Err:           os.Stderr,
@@ -48,6 +51,13 @@ func (a App) geteuid() int {
 	return os.Geteuid()
 }
 
+func (a App) getenv(key string) string {
+	if a.Getenv != nil {
+		return a.Getenv(key)
+	}
+	return os.Getenv(key)
+}
+
 // requireRoot verifies that the command runs with root privileges (euid == 0).
 // Without sudo it returns a clear message without touching the filesystem.
 func (a App) requireRoot(cmd string, args ...string) error {
@@ -58,15 +68,19 @@ func (a App) requireRoot(cmd string, args ...string) error {
 	if len(args) > 0 {
 		suggested += " " + strings.Join(args, " ")
 	}
-	return fmt.Errorf("'%s' requires root privileges. Run: %s", cmd, suggested)
+	return errors.New(i18n.T("cli.err.root_required", "cmd", cmd, "suggested", suggested))
 }
 
-// Run dispatches the requested CLI subcommand while applying global options (e.g. --home).
+// Run dispatches the requested CLI subcommand while applying global options (e.g. --home, --lang).
 func (a App) Run(args []string) error {
-	home, restArgs, err := extractGlobalFlags(args)
+	// Prime locale from environment first so flag-parsing errors are localized too.
+	i18n.SetLocale(i18n.Resolve("", a.getenv))
+
+	home, lang, restArgs, err := extractGlobalFlags(args, a.getenv)
 	if err != nil {
 		return err
 	}
+	i18n.SetLocale(i18n.Resolve(lang, a.getenv))
 	args = restArgs
 
 	origFinder := a.PathsFinder
@@ -120,49 +134,83 @@ func (a App) Run(args []string) error {
 	case "completion":
 		return a.runCompletion(rest)
 	default:
-		return fmt.Errorf("unknown command %q (run 'lab help' for available commands)", sub)
+		return errors.New(i18n.T("cli.err.unknown_command", "cmd", sub))
 	}
 }
 
 func (a App) printUsage() {
-	fmt.Fprintf(a.Out, `Penguins Lab (%s) — Proxmox VE-style multi-architecture QEMU/KVM orchestrator
+	fmt.Fprintf(a.Out, `%s
 
-Usage:
+%s
   lab <command> [arguments] [options]
   sudo lab <command> [arguments] [options]
 
-VM Management (<vmid> 01–99 or <arch> <profile>):
-  create <arch> <profile> [--vmid N]     Create a new VM (<vmid>.conf + qcow2)        [sudo]
-  start <vmid> [--iso FILE]              Start a VM (alias: up)                       [sudo]
-  stop <vmid> [--force]                  Stop a VM (ACPI QMP -> SIGTERM)              [sudo]
-  reboot <vmid>                          Warm-reboot a running VM via QMP             [sudo]
-  destroy <vmid> [--yes]                 Permanently delete VM, disk, and config      [sudo]
-  connect <vmid>                         Open the graphical SPICE viewer (.vv)
-  connect ssh <vmid> [user]              Open an SSH session to the VM (alias: ssh)
-  list                                   List all VMs and their status (alias: status)
+%s
+  create <arch> <profile> [--vmid N]     %-44s [sudo]
+  start <vmid> [--iso FILE]              %-44s [sudo]
+  stop <vmid> [--force]                  %-44s [sudo]
+  reboot <vmid>                          %-44s [sudo]
+  destroy <vmid> [--yes]                 %-44s [sudo]
+  connect <vmid>                         %s
+  connect ssh <vmid> [user]              %s
+  list                                   %s
 
-Web Daemon (http://%s):
-  start [--addr %s]          Start the Web UI daemon in the background    [sudo]
-  stop                                   Stop the background Web UI daemon            [sudo]
-  web [--addr %s]            Run the Web UI server in the foreground
+%s
+  start [--addr %s]          %-44s [sudo]
+  stop                                   %-44s [sudo]
+  web [--addr %s]            %s
 
-System:
-  setup [arch...|host|all] [--check]     Prepare QEMU/UEFI packages or PVE runtime    [sudo]
-  uninstall [--purge] [--yes]            Uninstall lab and system assets              [sudo]
-  completion [bash|zsh|fish]             Generate shell autocompletion scripts
-  version                                Show penguins-lab version
-  help                                   Show this help message
+%s
+  setup [arch...|host|all] [--check]     %-44s [sudo]
+  uninstall [--purge] [--yes]            %-44s [sudo]
+  completion [bash|zsh|fish]             %s
+  version                                %s
+  help                                   %s
 
-Global options:
-  --home <path> / PENGUINS_LAB_HOME      Override data directory (e.g. for isolated tests)
-  PENGUINS_LAB_ISO_DIR                   Override ISO images directory
+%s
+  --home <path> / PENGUINS_LAB_HOME      %s
+  --lang <code> / PENGUINS_LAB_LANG      %s
+  PENGUINS_LAB_ISO_DIR                   %s
 
-Standard FHS paths:
-  /usr/local/bin/lab                     CLI binary and built-in Web UI server
-  /usr/lib/penguins-lab/                 Architecture profiles (archs/) and isolated runtime (runtime/)
-  /var/lib/penguins-lab/                 VM configs (qemu-server/<vmid>.conf), disks (vms/<vmid>/), and state (run/)
-  /var/lib/vz/template/iso/              ISO storage shared with Proxmox VE / penguins-eggs
-`, AppVersion, web.DefaultAddr, web.DefaultAddr, web.DefaultAddr)
+%s
+  /usr/local/bin/lab                     %s
+  /usr/lib/penguins-lab/                 %s
+  /var/lib/penguins-lab/                 %s
+  /var/lib/vz/template/iso/              %s
+`,
+		i18n.T("cli.help.tagline", "version", AppVersion),
+		i18n.T("cli.help.usage"),
+		i18n.T("cli.help.section_vm"),
+		i18n.T("cli.help.cmd_create"),
+		i18n.T("cli.help.cmd_start_vm"),
+		i18n.T("cli.help.cmd_stop_vm"),
+		i18n.T("cli.help.cmd_reboot"),
+		i18n.T("cli.help.cmd_destroy"),
+		i18n.T("cli.help.cmd_connect"),
+		i18n.T("cli.help.cmd_connect_ssh"),
+		i18n.T("cli.help.cmd_list"),
+		i18n.T("cli.help.section_web", "addr", web.DefaultAddr),
+		web.DefaultAddr,
+		i18n.T("cli.help.cmd_start_web"),
+		i18n.T("cli.help.cmd_stop_web"),
+		web.DefaultAddr,
+		i18n.T("cli.help.cmd_web"),
+		i18n.T("cli.help.section_system"),
+		i18n.T("cli.help.cmd_setup"),
+		i18n.T("cli.help.cmd_uninstall"),
+		i18n.T("cli.help.cmd_completion"),
+		i18n.T("cli.help.cmd_version"),
+		i18n.T("cli.help.cmd_help"),
+		i18n.T("cli.help.section_global"),
+		i18n.T("cli.help.opt_home"),
+		i18n.T("cli.help.opt_lang"),
+		i18n.T("cli.help.opt_iso_dir"),
+		i18n.T("cli.help.section_fhs"),
+		i18n.T("cli.help.fhs_bin"),
+		i18n.T("cli.help.fhs_lib"),
+		i18n.T("cli.help.fhs_var"),
+		i18n.T("cli.help.fhs_iso"),
+	)
 }
 
 func hasHelpFlag(args []string) bool {
@@ -180,7 +228,7 @@ func (a App) runList(args []string) error {
 			fmt.Fprintln(a.Out, "Usage: lab list (alias: status)")
 			return nil
 		}
-		return fmt.Errorf("unsupported argument for 'list': %s", tok)
+		return errors.New(i18n.T("cli.err.unsupported_arg", "cmd", "list", "arg", tok))
 	}
 
 	paths, err := a.PathsFinder()
@@ -230,7 +278,7 @@ func (a App) runCreate(sub string, args []string) error {
 			i = next
 			n, convErr := strconv.Atoi(val)
 			if convErr != nil {
-				return fmt.Errorf("invalid --vmid %q", val)
+				return errors.New(i18n.T("cli.err.invalid_flag_value", "flag", "--vmid", "val", val))
 			}
 			vmid = n
 		case tok == "--size" || tok == "-s" || strings.HasPrefix(tok, "--size="):
@@ -255,7 +303,7 @@ func (a App) runCreate(sub string, args []string) error {
 			i = next
 			n, convErr := strconv.Atoi(val)
 			if convErr != nil || n <= 0 {
-				return fmt.Errorf("invalid --smp %q", val)
+				return errors.New(i18n.T("cli.err.invalid_flag_value", "flag", "--smp", "val", val))
 			}
 			smp = n
 		case tok == "--iso" || strings.HasPrefix(tok, "--iso="):
@@ -266,7 +314,7 @@ func (a App) runCreate(sub string, args []string) error {
 			i = next
 			iso = val
 		case strings.HasPrefix(tok, "-"):
-			return fmt.Errorf("unknown option for 'create': %s", tok)
+			return errors.New(i18n.T("cli.err.unknown_option", "cmd", "create", "opt", tok))
 		default:
 			pos = append(pos, tok)
 		}
@@ -350,11 +398,11 @@ func (a App) runStart(sub string, args []string) error {
 			i = next
 			n, convErr := strconv.Atoi(val)
 			if convErr != nil || n <= 0 {
-				return fmt.Errorf("invalid --smp %q", val)
+				return errors.New(i18n.T("cli.err.invalid_flag_value", "flag", "--smp", "val", val))
 			}
 			smp = n
 		case strings.HasPrefix(tok, "-"):
-			return fmt.Errorf("unknown option for 'start': %s", tok)
+			return errors.New(i18n.T("cli.err.unknown_option", "cmd", "start", "opt", tok))
 		default:
 			pos = append(pos, tok)
 		}
@@ -368,12 +416,12 @@ func (a App) runStart(sub string, args []string) error {
 	// No target arguments: start the built-in Web UI daemon.
 	if len(pos) == 0 {
 		if iso != "" || ram != "" || smp > 0 || foreground {
-			return fmt.Errorf("specify a VM target (<vmid> or <arch> <profile>) for --iso/--ram/--smp/--foreground")
+			return errors.New(i18n.T("cli.err.start_vm_flags_need_target"))
 		}
 		return web.StartDaemon(paths, web.DaemonOptions{Addr: addr}, a.Out)
 	}
 	if hasAddr {
-		return fmt.Errorf("--addr is only supported for the Web UI daemon ('sudo lab start [--addr ...]')")
+		return errors.New(i18n.T("cli.err.addr_only_web"))
 	}
 
 	inst, rem, err := config.ResolveTarget(paths, pos)
@@ -381,7 +429,7 @@ func (a App) runStart(sub string, args []string) error {
 		return err
 	}
 	if len(rem) > 1 {
-		return fmt.Errorf("too many arguments for 'start': %s", strings.Join(rem, " "))
+		return errors.New(i18n.T("cli.err.too_many_args", "cmd", "start", "args", strings.Join(rem, " ")))
 	}
 	if len(rem) == 1 && iso == "" {
 		iso = rem[0]
@@ -430,12 +478,12 @@ func (a App) runStop(args []string) error {
 			i = next
 			secs, convErr := strconv.Atoi(val)
 			if convErr != nil || secs <= 0 {
-				return fmt.Errorf("invalid --timeout %q", val)
+				return errors.New(i18n.T("cli.err.invalid_flag_value", "flag", "--timeout", "val", val))
 			}
 			timeout = time.Duration(secs) * time.Second
 			hasTimeout = true
 		case strings.HasPrefix(tok, "-"):
-			return fmt.Errorf("unknown option for 'stop': %s", tok)
+			return errors.New(i18n.T("cli.err.unknown_option", "cmd", "stop", "opt", tok))
 		default:
 			pos = append(pos, tok)
 		}
@@ -473,7 +521,7 @@ func (a App) runStop(args []string) error {
 		return err
 	}
 	if len(rem) > 0 {
-		return fmt.Errorf("unexpected arguments for 'stop': %s", strings.Join(rem, " "))
+		return errors.New(i18n.T("cli.err.unexpected_args", "cmd", "stop", "args", strings.Join(rem, " ")))
 	}
 	return vm.Stop(paths, inst, vm.StopOptions{Force: force, Timeout: timeout}, a.Out)
 }
@@ -490,7 +538,7 @@ func (a App) runReboot(args []string) error {
 	var pos []string
 	for _, tok := range args {
 		if strings.HasPrefix(tok, "-") {
-			return fmt.Errorf("unknown option for 'reboot': %s", tok)
+			return errors.New(i18n.T("cli.err.unknown_option", "cmd", "reboot", "opt", tok))
 		}
 		pos = append(pos, tok)
 	}
@@ -504,7 +552,7 @@ func (a App) runReboot(args []string) error {
 		return err
 	}
 	if len(rem) > 0 {
-		return fmt.Errorf("unexpected arguments for 'reboot': %s", strings.Join(rem, " "))
+		return errors.New(i18n.T("cli.err.unexpected_args", "cmd", "reboot", "args", strings.Join(rem, " ")))
 	}
 	return vm.Reboot(paths, inst, a.Out)
 }
@@ -517,7 +565,7 @@ func (a App) runConnect(args []string, forceSSH bool) error {
 			return nil
 		}
 		if strings.HasPrefix(tok, "-") {
-			return fmt.Errorf("unknown option for 'connect': %s", tok)
+			return errors.New(i18n.T("cli.err.unknown_option", "cmd", "connect", "opt", tok))
 		}
 		pos = append(pos, tok)
 	}
@@ -551,7 +599,7 @@ func (a App) runConnect(args []string, forceSSH bool) error {
 		rem = nil
 	}
 	if len(rem) > 0 {
-		return fmt.Errorf("unexpected arguments for 'connect': %s", strings.Join(rem, " "))
+		return errors.New(i18n.T("cli.err.unexpected_args", "cmd", "connect", "args", strings.Join(rem, " ")))
 	}
 
 	return vm.Connect(paths, inst, vm.ConnectOptions{
@@ -580,7 +628,7 @@ func (a App) runDestroy(args []string) error {
 			assumeYes = true
 		default:
 			if strings.HasPrefix(tok, "-") {
-				return fmt.Errorf("unknown option for 'destroy': %s", tok)
+				return errors.New(i18n.T("cli.err.unknown_option", "cmd", "destroy", "opt", tok))
 			}
 			pos = append(pos, tok)
 		}
@@ -595,14 +643,17 @@ func (a App) runDestroy(args []string) error {
 		return err
 	}
 	if len(rem) > 0 {
-		return fmt.Errorf("unexpected arguments for 'destroy': %s", strings.Join(rem, " "))
+		return errors.New(i18n.T("cli.err.unexpected_args", "cmd", "destroy", "args", strings.Join(rem, " ")))
 	}
 
 	if !assumeYes {
-		fmt.Fprintf(a.Out, "Permanently delete VM %s (%s/%s)? [y/N] ",
-			config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+		fmt.Fprint(a.Out, i18n.T("cli.destroy.confirm",
+			"vmid", config.FormatVMID(inst.VMID),
+			"arch", inst.Arch,
+			"profile", inst.Profile,
+		))
 		if !setup.Confirm(a.In) {
-			return fmt.Errorf("operation canceled")
+			return errors.New(i18n.T("cli.err.canceled"))
 		}
 	}
 
@@ -630,7 +681,7 @@ func (a App) runSetup(sub string, args []string) error {
 			noGUI = true
 		default:
 			if strings.HasPrefix(tok, "-") {
-				return fmt.Errorf("unknown option for 'setup': %s", tok)
+				return errors.New(i18n.T("cli.err.unknown_option", "cmd", "setup", "opt", tok))
 			}
 			archs = append(archs, tok)
 		}
@@ -765,7 +816,7 @@ func (a App) runWeb(args []string) error {
 			i = next
 			addr = val
 		default:
-			return fmt.Errorf("unknown option for 'web': %s", tok)
+			return errors.New(i18n.T("cli.err.unknown_option", "cmd", "web", "opt", tok))
 		}
 	}
 
@@ -780,7 +831,7 @@ func (a App) runCompletion(args []string) error {
 	return completion.Run("lab", completion.TargetLab, args, a.geteuid, a.Out, a.Err)
 }
 
-func extractGlobalFlags(args []string) (home string, rest []string, err error) {
+func extractGlobalFlags(args []string, getenv func(string) string) (home string, lang string, rest []string, err error) {
 	rest = make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
@@ -791,18 +842,31 @@ func extractGlobalFlags(args []string) (home string, rest []string, err error) {
 		if tok == "--home" || strings.HasPrefix(tok, "--home=") {
 			val, next, flagErr := takeFlagVal(args, i, "--home")
 			if flagErr != nil {
-				return "", nil, flagErr
+				return "", "", nil, flagErr
 			}
 			if val == "" {
-				return "", nil, fmt.Errorf("missing value for --home")
+				return "", "", nil, errors.New(i18n.T("cli.err.missing_flag_value", "flag", "--home"))
 			}
 			home = val
 			i = next
 			continue
 		}
+		if tok == "--lang" || strings.HasPrefix(tok, "--lang=") {
+			val, next, flagErr := takeFlagVal(args, i, "--lang")
+			if flagErr != nil {
+				return "", "", nil, flagErr
+			}
+			if val == "" {
+				return "", "", nil, errors.New(i18n.T("cli.err.missing_flag_value", "flag", "--lang"))
+			}
+			lang = val
+			i18n.SetLocale(i18n.Resolve(lang, getenv))
+			i = next
+			continue
+		}
 		rest = append(rest, tok)
 	}
-	return home, rest, nil
+	return home, lang, rest, nil
 }
 
 func tokFlagName(tok string) string {
@@ -817,12 +881,12 @@ func takeFlagVal(args []string, idx int, flagName string) (string, int, error) {
 	if eq := strings.IndexByte(tok, '='); eq >= 0 {
 		val := strings.TrimSpace(tok[eq+1:])
 		if val == "" {
-			return "", idx, fmt.Errorf("missing value for %s", flagName)
+			return "", idx, errors.New(i18n.T("cli.err.missing_flag_value", "flag", flagName))
 		}
 		return val, idx, nil
 	}
 	if idx+1 >= len(args) {
-		return "", idx, fmt.Errorf("missing value for %s", flagName)
+		return "", idx, errors.New(i18n.T("cli.err.missing_flag_value", "flag", flagName))
 	}
 	return strings.TrimSpace(args[idx+1]), idx + 1, nil
 }

@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/pieroproietti/penguins-lab/internal/config"
+	"github.com/pieroproietti/penguins-lab/internal/i18n"
 	"github.com/pieroproietti/penguins-lab/internal/vm"
 )
 
@@ -260,12 +261,12 @@ func Run(paths config.Paths, opts Options, in io.Reader, out, errOut io.Writer) 
 	}
 
 	if len(rep.MissingPkgs) == 0 {
-		fmt.Fprintln(out, "\n==> All required Debian packages are installed.")
+		fmt.Fprintf(out, "\n%s\n", i18n.T("cli.setup.all_installed"))
 		return nil
 	}
 
 	preview := formatAptPreview(rep.MissingPkgs, euid, lookPath)
-	fmt.Fprintf(out, "\n==> Missing packages (%d): %s\n", len(rep.MissingPkgs), strings.Join(rep.MissingPkgs, " "))
+	fmt.Fprintf(out, "\n%s\n", i18n.T("cli.setup.missing_pkgs", "count", len(rep.MissingPkgs), "pkgs", strings.Join(rep.MissingPkgs, " ")))
 	fmt.Fprintf(out, "    Command: %s\n", preview)
 
 	if opts.CheckOnly {
@@ -274,18 +275,18 @@ func Run(paths config.Paths, opts Options, in io.Reader, out, errOut io.Writer) 
 
 	proceed := opts.AssumeYes
 	if !proceed {
-		fmt.Fprintf(out, "\nInstall the %d missing packages now via apt-get? [y/N] ", len(rep.MissingPkgs))
+		fmt.Fprintf(out, "\n%s", i18n.T("cli.setup.confirm_install", "count", len(rep.MissingPkgs)))
 		proceed = Confirm(in)
 	}
 	if !proceed {
-		fmt.Fprintln(out, "==> Installation canceled.")
+		fmt.Fprintln(out, i18n.T("cli.setup.install_canceled"))
 		return nil
 	}
 
 	if err := runAptInstall(rep.MissingPkgs, euid, lookPath, runCmd, in, out, errOut); err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "==> Installation completed successfully.")
+	fmt.Fprintln(out, i18n.T("cli.setup.install_done"))
 	return nil
 }
 
@@ -364,8 +365,8 @@ func runProxmoxIsolatedSetup(
 	in io.Reader,
 	out, errOut io.Writer,
 ) error {
-	fmt.Fprintln(out, "\n==> Proxmox VE host detected (pve-qemu-kvm / qemu-server): Proxmox VE guard active.")
-	fmt.Fprintln(out, "    apt-get install is disabled to protect pve-qemu-kvm and host system packages.")
+	fmt.Fprintf(out, "\n%s\n", i18n.T("cli.setup.pve_detected"))
+	fmt.Fprintln(out, i18n.T("cli.setup.pve_apt_disabled"))
 	fmt.Fprintf(out, "    Isolated runtime: %s\n", paths.RuntimeDir)
 
 	pkgCheck := opts.PkgChecker
@@ -897,8 +898,8 @@ func printReport(rep Report, out io.Writer) {
 	if osName == "" {
 		osName = "Linux"
 	}
-	fmt.Fprintf(out, "==> Penguins Lab Setup — %s (%s host)\n", osName, rep.HostArch)
-	fmt.Fprintf(out, "==> Checked architectures: %s\n\n", strings.Join(rep.Archs, ", "))
+	fmt.Fprintln(out, i18n.T("cli.setup.header", "os", osName, "arch", rep.HostArch))
+	fmt.Fprintf(out, "%s\n\n", i18n.T("cli.setup.checked_archs", "archs", strings.Join(rep.Archs, ", ")))
 
 	fmt.Fprintln(out, "[Debian Packages]")
 	for _, p := range rep.Packages {

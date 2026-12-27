@@ -95,6 +95,27 @@ code, .mono {
   gap: 8px;
 }
 
+.lang-select {
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid #38465b;
+  border-radius: 4px;
+  padding: 5px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lang-select:hover {
+  background: #18202b;
+  border-color: #4b5d78;
+}
+
+.lang-select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
 /* Main 3-Zone Workspace */
 .pve-workspace {
   display: grid;
@@ -583,4 +604,26 @@ code, .mono {
   border-radius: 4px;
   padding: 8px 10px;
   margin-bottom: 10px;
+}
+
+/* RTL Layout Support (e.g. Persian / fa) */
+html[dir="rtl"] .pve-sidebar {
+  border-right: none;
+  border-left: 1px solid var(--border);
+}
+
+html[dir="rtl"] .pve-table th,
+html[dir="rtl"] .pve-table td {
+  text-align: right;
+}
+
+html[dir="rtl"] .mono,
+html[dir="rtl"] code {
+  direction: ltr;
+  unicode-bidi: embed;
+}
+
+html[dir="rtl"] .log-pre {
+  direction: ltr;
+  text-align: left;
 }

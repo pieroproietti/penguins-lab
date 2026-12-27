@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/pieroproietti/penguins-lab/internal/config"
+	"github.com/pieroproietti/penguins-lab/internal/i18n"
 	"github.com/pieroproietti/penguins-lab/internal/vm"
 )
 
@@ -151,6 +152,8 @@ func NewServer(paths config.Paths, opts Options) (*Server, error) {
 	}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/i18n/{lang}", s.handleI18n)
+	mux.HandleFunc("GET /api/i18n", s.handleI18n)
 	mux.HandleFunc("GET /api/host", s.handleHost)
 	mux.HandleFunc("GET /api/vms", s.handleListVMs)
 	mux.HandleFunc("GET /api/isos", s.handleListISOs)
@@ -197,8 +200,8 @@ func ListenAndServe(paths config.Paths, opts Options, out io.Writer) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	fmt.Fprintf(out, "==> Penguins Lab Web UI listening on http://%s\n", ln.Addr().String())
-	fmt.Fprintf(out, "    Host: %s | Lab: %s | Ctrl+C to quit\n", srv.hostArch, paths.LabDir)
+	fmt.Fprintln(out, i18n.T("cli.web.listening", "addr", ln.Addr().String()))
+	fmt.Fprintln(out, i18n.T("cli.web.listening_sub", "arch", srv.hostArch, "dir", paths.LabDir))
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -217,7 +220,7 @@ func ListenAndServe(paths config.Paths, opts Options, out io.Writer) error {
 	case serveErr := <-errCh:
 		return serveErr
 	case sig := <-sigCh:
-		fmt.Fprintf(out, "\n==> Signal %s received, shutting down Web UI...\n", sig)
+		fmt.Fprintf(out, "\n%s\n", i18n.T("cli.web.shutting_down", "sig", sig))
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(ctx)
@@ -227,6 +230,11 @@ func ListenAndServe(paths config.Paths, opts Options, out io.Writer) error {
 
 func (s *Server) handleNotFoundAPI(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: "API endpoint not found"})
+}
+
+func (s *Server) handleI18n(w http.ResponseWriter, r *http.Request) {
+	lang := r.PathValue("lang")
+	writeJSON(w, http.StatusOK, i18n.Catalog(lang))
 }
 
 func (s *Server) handleHost(w http.ResponseWriter, _ *http.Request) {

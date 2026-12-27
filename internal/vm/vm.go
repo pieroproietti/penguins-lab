@@ -19,6 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/pieroproietti/penguins-lab/internal/config"
+	"github.com/pieroproietti/penguins-lab/internal/i18n"
 )
 
 // DefaultKVMDevice is the standard Linux device node for KVM hardware acceleration.
@@ -798,7 +799,7 @@ func Create(paths config.Paths, opts CreateOptions, out io.Writer) (config.VMIns
 	}
 
 	if _, err := os.Stat(diskPath); os.IsNotExist(err) {
-		fmt.Fprintf(out, "==> Creating qcow2 disk %s (%s)...\n", diskPath, vmCfg.DiskSize)
+		fmt.Fprintln(out, i18n.T("cli.vm.creating_disk", "path", diskPath, "size", vmCfg.DiskSize))
 		if err := creator(diskPath, vmCfg.DiskSize, out); err != nil {
 			_ = os.RemoveAll(vmDir)
 			return config.VMInstance{}, err
@@ -821,8 +822,16 @@ func Create(paths config.Paths, opts CreateOptions, out io.Writer) (config.VMIns
 		return config.VMInstance{}, err
 	}
 
-	fmt.Fprintf(out, "==> Created VM %s (%s/%s) — %d vCPU, %s RAM, %s disk, SSH :%d, SPICE :%d\n",
-		config.FormatVMID(vmid), archCfg.Name, profile, vmCfg.SMP, vmCfg.RAM, vmCfg.DiskSize, vmCfg.SSHPort, vmCfg.SpicePort)
+	fmt.Fprintln(out, i18n.T("cli.vm.created",
+		"vmid", config.FormatVMID(vmid),
+		"arch", archCfg.Name,
+		"profile", profile,
+		"smp", vmCfg.SMP,
+		"ram", vmCfg.RAM,
+		"disk", vmCfg.DiskSize,
+		"ssh", vmCfg.SSHPort,
+		"spice", vmCfg.SpicePort,
+	))
 
 	return config.VMInstance{
 		VMConfig:   vmCfg,
@@ -1002,7 +1011,7 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 		return err
 	}
 	if _, err := os.Stat(inst.DiskPath); os.IsNotExist(err) {
-		fmt.Fprintf(out, "==> Creating qcow2 disk %s (%s)...\n", inst.DiskPath, inst.DiskSize)
+		fmt.Fprintln(out, i18n.T("cli.vm.creating_disk", "path", inst.DiskPath, "size", inst.DiskSize))
 		if err := createQcow2(paths, inst.DiskPath, inst.DiskSize, out); err != nil {
 			return err
 		}
@@ -1047,10 +1056,18 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 		return fmt.Errorf("save runtime state: %w", err)
 	}
 
-	fmt.Fprintf(out, "==> Starting VM %s (%s/%s) [%s, %d vCPU, %s RAM, SSH :%d, SPICE :%d]...\n",
-		config.FormatVMID(inst.VMID), archCfg.Name, inst.Profile, accel, inst.SMP, inst.RAM, inst.SSHPort, inst.SpicePort)
+	fmt.Fprintln(out, i18n.T("cli.vm.starting",
+		"vmid", config.FormatVMID(inst.VMID),
+		"arch", archCfg.Name,
+		"profile", inst.Profile,
+		"accel", accel,
+		"smp", inst.SMP,
+		"ram", inst.RAM,
+		"ssh", inst.SSHPort,
+		"spice", inst.SpicePort,
+	))
 	if isoPath != "" {
-		fmt.Fprintf(out, "==> Booting from ISO: %s\n", isoPath)
+		fmt.Fprintln(out, i18n.T("cli.vm.booting_iso", "path", isoPath))
 	}
 
 	cmd := exec.Command(rt.QemuBinPath, qemuArgs...)
@@ -1071,7 +1088,7 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 				_ = saveState(paths, st)
 			}
 		}
-		fmt.Fprintf(out, "==> VM %s started in the background (PID %d).\n", config.FormatVMID(inst.VMID), st.PID)
+		fmt.Fprintln(out, i18n.T("cli.vm.started_bg", "vmid", config.FormatVMID(inst.VMID), "pid", st.PID))
 		return nil
 	}
 
@@ -1112,7 +1129,7 @@ func Stop(paths config.Paths, inst config.VMInstance, opts StopOptions, out io.W
 	pid, st, running := GetRunningState(paths, inst, archCfg)
 	if !running {
 		cleanupRunFiles(paths, inst.VMID)
-		fmt.Fprintf(out, "==> VM %s (%s/%s) is already stopped.\n", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+		fmt.Fprintln(out, i18n.T("cli.vm.already_stopped", "vmid", config.FormatVMID(inst.VMID), "arch", inst.Arch, "profile", inst.Profile))
 		return nil
 	}
 
@@ -1129,29 +1146,29 @@ func Stop(paths config.Paths, inst config.VMInstance, opts StopOptions, out io.W
 	if !opts.Force {
 		if _, err := os.Stat(qmpSock); err == nil {
 			if err := QMPPowerdown(qmpSock, 1500*time.Millisecond); err == nil {
-				fmt.Fprintf(out, "==> [VM %s] Sent ACPI/QMP powerdown (PID %d)...\n", config.FormatVMID(inst.VMID), pid)
+				fmt.Fprintln(out, i18n.T("cli.vm.sent_acpi", "vmid", config.FormatVMID(inst.VMID), "pid", pid))
 				if waitForExit(pid, timeout) {
 					cleanupRunFiles(paths, inst.VMID)
-					fmt.Fprintf(out, "==> [VM %s] Stopped cleanly.\n", config.FormatVMID(inst.VMID))
+					fmt.Fprintln(out, i18n.T("cli.vm.stopped_cleanly", "vmid", config.FormatVMID(inst.VMID)))
 					return nil
 				}
 			}
 		}
 	}
 
-	fmt.Fprintf(out, "==> [VM %s] Sending SIGTERM to PID %d...\n", config.FormatVMID(inst.VMID), pid)
+	fmt.Fprintln(out, i18n.T("cli.vm.sending_sigterm", "vmid", config.FormatVMID(inst.VMID), "pid", pid))
 	_ = syscall.Kill(pid, syscall.SIGTERM)
 	if waitForExit(pid, timeout) {
 		cleanupRunFiles(paths, inst.VMID)
-		fmt.Fprintf(out, "==> [VM %s] Stopped.\n", config.FormatVMID(inst.VMID))
+		fmt.Fprintln(out, i18n.T("cli.vm.stopped", "vmid", config.FormatVMID(inst.VMID)))
 		return nil
 	}
 
-	fmt.Fprintf(out, "==> [VM %s] Sending SIGKILL to PID %d...\n", config.FormatVMID(inst.VMID), pid)
+	fmt.Fprintln(out, i18n.T("cli.vm.sending_sigkill", "vmid", config.FormatVMID(inst.VMID), "pid", pid))
 	_ = syscall.Kill(pid, syscall.SIGKILL)
 	_ = waitForExit(pid, 2*time.Second)
 	cleanupRunFiles(paths, inst.VMID)
-	fmt.Fprintf(out, "==> [VM %s] Forcefully terminated.\n", config.FormatVMID(inst.VMID))
+	fmt.Fprintln(out, i18n.T("cli.vm.force_terminated", "vmid", config.FormatVMID(inst.VMID)))
 	return nil
 }
 
@@ -1172,7 +1189,7 @@ func Reboot(paths config.Paths, inst config.VMInstance, out io.Writer) error {
 	if err := QMPReset(qmpSock, 2*time.Second); err != nil {
 		return fmt.Errorf("QMP reboot failed for VM %s (PID %d): %w", config.FormatVMID(inst.VMID), pid, err)
 	}
-	fmt.Fprintf(out, "==> [VM %s] Sent QMP reboot (system_reset) to PID %d.\n", config.FormatVMID(inst.VMID), pid)
+	fmt.Fprintln(out, i18n.T("cli.vm.sent_reboot", "vmid", config.FormatVMID(inst.VMID), "pid", pid))
 	return nil
 }
 
@@ -1223,8 +1240,12 @@ func Destroy(paths config.Paths, inst config.VMInstance, out io.Writer) error {
 	if targetDesc == "" {
 		targetDesc = inst.Dir
 	}
-	fmt.Fprintf(out, "==> Destroyed VM %s (%s/%s) (%s).\n",
-		config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, targetDesc)
+	fmt.Fprintln(out, i18n.T("cli.vm.destroyed",
+		"vmid", config.FormatVMID(inst.VMID),
+		"arch", inst.Arch,
+		"profile", inst.Profile,
+		"target", targetDesc,
+	))
 	return nil
 }
 
@@ -1509,11 +1530,20 @@ func Connect(paths config.Paths, inst config.VMInstance, opts ConnectOptions, ou
 	}
 
 	if mode == ConnectSSH {
-		fmt.Fprintf(out, "==> Connecting via SSH to VM %s (%s/%s) on port %d...\n",
-			config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, inst.SSHPort)
+		fmt.Fprintln(out, i18n.T("cli.vm.connecting_ssh",
+			"vmid", config.FormatVMID(inst.VMID),
+			"arch", inst.Arch,
+			"profile", inst.Profile,
+			"port", inst.SSHPort,
+		))
 	} else {
-		fmt.Fprintf(out, "==> Opening SPICE viewer (.vv) for VM %s (%s/%s) at %s:%d...\n",
-			config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, inst.SpiceHost, inst.SpicePort)
+		fmt.Fprintln(out, i18n.T("cli.vm.opening_spice",
+			"vmid", config.FormatVMID(inst.VMID),
+			"arch", inst.Arch,
+			"profile", inst.Profile,
+			"host", inst.SpiceHost,
+			"port", inst.SpicePort,
+		))
 	}
 
 	execFn := opts.ExecFunc

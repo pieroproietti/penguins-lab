@@ -35,6 +35,7 @@ func TestCLIListAndDestroyFlow(t *testing.T) {
 	app := App{
 		PathsFinder: func() (config.Paths, error) { return paths, nil },
 		Geteuid:     func() int { return 0 },
+		Getenv:      func(string) string { return "" },
 		In:          strings.NewReader(""),
 		Out:         &out,
 		Err:         &errBuf,
@@ -112,6 +113,7 @@ func TestCLIGlobalHomeFlag(t *testing.T) {
 	var out, errBuf bytes.Buffer
 	app := App{
 		Geteuid: func() int { return 0 },
+		Getenv:  func(string) string { return "" },
 		In:      strings.NewReader(""),
 		Out:     &out,
 		Err:     &errBuf,
@@ -162,6 +164,7 @@ func TestCLIUninstallAndPurgeConfirmation(t *testing.T) {
 	var out, errBuf bytes.Buffer
 	app := App{
 		Geteuid: func() int { return 1000 },
+		Getenv:  func(string) string { return "" },
 		In:      strings.NewReader(""),
 		Out:     &out,
 		Err:     &errBuf,
@@ -253,6 +256,7 @@ func TestCLIRequireRootAndAnnotatedHelp(t *testing.T) {
 	app := App{
 		PathsFinder: func() (config.Paths, error) { return paths, nil },
 		Geteuid:     func() int { return 1000 },
+		Getenv:      func(string) string { return "" },
 		In:          strings.NewReader(""),
 		Out:         &out,
 		Err:         &errBuf,
@@ -319,5 +323,111 @@ func TestCLIRequireRootAndAnnotatedHelp(t *testing.T) {
 		if !strings.Contains(helpText, want) {
 			t.Errorf("'lab --help' output missing %q:\n%s", want, helpText)
 		}
+	}
+}
+
+func TestCLILangFlagAndEnvLocaleSupport(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	env := map[string]string{}
+	app := App{
+		Geteuid: func() int { return 1000 },
+		Getenv:  func(k string) string { return env[k] },
+		In:      strings.NewReader(""),
+		Out:     &out,
+		Err:     &errBuf,
+	}
+	t.Cleanup(func() {
+		env = map[string]string{}
+		_ = app.Run([]string{"--lang", "en", "version"})
+	})
+
+	// 1. Verify --lang works for multiple locales while keeping command names, flags, [sudo], and FHS paths in English.
+	cases := []struct {
+		lang       string
+		wantPhrase string
+	}{
+		{"de", "Verwendung:"},
+		{"es", "Uso:"},
+		{"fr", "Utilisation :"},
+		{"it", "Gestione VM"},
+		{"pl", "Użycie:"},
+		{"pt", "Gerenciamento de VMs"},
+		{"bg", "Употреба:"},
+		{"ru", "Использование:"},
+		{"uk", "Використання:"},
+		{"ja", "使用方法:"},
+		{"zh_CN.UTF-8", "用法:"},
+		{"fa", "نحوه استفاده:"},
+	}
+
+	englishInvariants := []string{
+		"create <arch> <profile> [--vmid N]",
+		"start <vmid> [--iso FILE]",
+		"stop <vmid> [--force]",
+		"uninstall [--purge] [--yes]",
+		"--home <path> / PENGUINS_LAB_HOME",
+		"--lang <code> / PENGUINS_LAB_LANG",
+		"[sudo]",
+		"/usr/local/bin/lab",
+		"/usr/lib/penguins-lab/",
+		"/var/lib/penguins-lab/",
+		"/var/lib/vz/template/iso/",
+	}
+
+	for _, tc := range cases {
+		out.Reset()
+		if err := app.Run([]string{"--lang", tc.lang, "--help"}); err != nil {
+			t.Fatalf("lab --lang %s --help failed: %v", tc.lang, err)
+		}
+		got := out.String()
+		if !strings.Contains(got, tc.wantPhrase) {
+			t.Errorf("lab --lang %s --help missing localized %q:\n%s", tc.lang, tc.wantPhrase, got)
+		}
+		for _, inv := range englishInvariants {
+			if !strings.Contains(got, inv) {
+				t.Errorf("lab --lang %s --help must keep English token %q:\n%s", tc.lang, inv, got)
+			}
+		}
+	}
+
+	// 2. Verify environment variable precedence: --lang > PENGUINS_LAB_LANG > LC_ALL > LANG
+	env["LANG"] = "pt_BR.UTF-8"
+	out.Reset()
+	if err := app.Run([]string{"help"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Gerenciamento de VMs") {
+		t.Errorf("expected Portuguese from LANG=pt_BR.UTF-8, got:\n%s", out.String())
+	}
+
+	env["LC_ALL"] = "ja_JP.UTF-8"
+	out.Reset()
+	if err := app.Run([]string{"help"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "使用方法:") {
+		t.Errorf("expected Japanese from LC_ALL=ja_JP.UTF-8 overriding LANG, got:\n%s", out.String())
+	}
+
+	env["PENGUINS_LAB_LANG"] = "zh_CN.UTF-8"
+	out.Reset()
+	if err := app.Run([]string{"help"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "用法:") {
+		t.Errorf("expected Simplified Chinese from PENGUINS_LAB_LANG=zh_CN.UTF-8, got:\n%s", out.String())
+	}
+
+	out.Reset()
+	if err := app.Run([]string{"help", "--lang=de"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Verwendung:") {
+		t.Errorf("expected German from --lang=de overriding env vars, got:\n%s", out.String())
+	}
+
+	// 3. Missing value for --lang must return an error
+	if err := app.Run([]string{"--lang"}); err == nil {
+		t.Fatalf("expected error for --lang without value")
 	}
 }

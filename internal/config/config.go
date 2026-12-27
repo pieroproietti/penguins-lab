@@ -87,6 +87,7 @@ type ArchConfig struct {
 	Description               string             `yaml:"description"`
 	QemuBin                   string             `yaml:"qemu_bin"`
 	Machine                   string             `yaml:"machine"`
+	KVMMachine                string             `yaml:"kvm_machine,omitempty"`
 	CPU                       string             `yaml:"cpu"`
 	HostArch                  string             `yaml:"host_arch,omitempty"`
 	KVMCPU                    string             `yaml:"kvm_cpu,omitempty"`
@@ -178,29 +179,46 @@ func IsKnownProfile(paths Paths, candidate string) bool {
 	return err == nil && !info.IsDir()
 }
 
-// NormalizeArch converte eventuali alias comuni (es. x86_64 -> amd64, loongarch64 -> loong64) nel nome canonico in archs/.
+// NormalizeArch converte eventuali alias comuni (es. x86_64 -> amd64, aarch64 -> arm64, loongarch64 -> loong64)
+// nel nome canonico usato in archs/ e in runtime.GOARCH.
 func NormalizeArch(arch string) string {
-	switch strings.ToLower(strings.TrimSpace(arch)) {
-	case "x86_64", "x86-64":
+	s := strings.ToLower(strings.TrimSpace(arch))
+	switch s {
+	case "amd64", "x86_64", "x86-64":
 		return "amd64"
-	case "aarch64":
+	case "arm64", "aarch64":
 		return "arm64"
-	case "loongarch64", "loongarch":
+	case "riscv64", "riscv":
+		return "riscv64"
+	case "loong64", "loongarch64", "loongarch":
 		return "loong64"
 	default:
-		return arch
+		return s
+	}
+}
+
+// HostMultiarchTriple restituisce la tripla multiarch Debian/GNU corrispondente all'architettura Go/Debian.
+func HostMultiarchTriple(arch string) string {
+	switch NormalizeArch(arch) {
+	case "amd64":
+		return "x86_64-linux-gnu"
+	case "arm64":
+		return "aarch64-linux-gnu"
+	case "riscv64":
+		return "riscv64-linux-gnu"
+	case "loong64":
+		return "loongarch64-linux-gnu"
+	default:
+		return NormalizeArch(arch) + "-linux-gnu"
 	}
 }
 
 // LoadArch carica la configurazione YAML dell'architettura richiesta.
 func LoadArch(paths Paths, arch string) (ArchConfig, error) {
-	confPath := filepath.Join(paths.ArchsDir, arch, "arch.yaml")
-	if _, err := os.Stat(confPath); os.IsNotExist(err) {
-		if norm := NormalizeArch(arch); norm != arch {
-			arch = norm
-			confPath = filepath.Join(paths.ArchsDir, arch, "arch.yaml")
-		}
+	if norm := NormalizeArch(arch); norm != "" {
+		arch = norm
 	}
+	confPath := filepath.Join(paths.ArchsDir, arch, "arch.yaml")
 	data, err := os.ReadFile(confPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -216,6 +234,9 @@ func LoadArch(paths Paths, arch string) (ArchConfig, error) {
 	}
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return ArchConfig{}, fmt.Errorf("parsing %s: %w", confPath, err)
+	}
+	if cfg.HostArch != "" {
+		cfg.HostArch = NormalizeArch(cfg.HostArch)
 	}
 	if cfg.CDROMBus == "" {
 		cfg.CDROMBus = "virtio-scsi"

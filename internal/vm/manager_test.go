@@ -3,11 +3,22 @@ package vm
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
 	"github.com/pieroproietti/penguins-lab/internal/config"
 )
+
+func repoRoot(t *testing.T) config.Paths {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("impossibile determinare il percorso del test")
+	}
+	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+	return config.NewPaths(root)
+}
 
 func TestBuildQemuArgs(t *testing.T) {
 	paths := config.NewPaths("/lab")
@@ -239,5 +250,112 @@ func TestResolveISOPath(t *testing.T) {
 	}
 	if got != isoFile {
 		t.Fatalf("atteso %s, ottenuto %s", isoFile, got)
+	}
+}
+
+func TestCanUseKVMAllHostGuestMatrix(t *testing.T) {
+	paths := repoRoot(t)
+	allArchs := []string{"amd64", "arm64", "riscv64", "loong64"}
+
+	cfgs := make(map[string]config.ArchConfig, len(allArchs))
+	for _, a := range allArchs {
+		cfg, err := config.LoadArch(paths, a)
+		if err != nil {
+			t.Fatalf("LoadArch(%s) fallito: %v", a, err)
+		}
+		cfgs[a] = cfg
+	}
+
+	tmp := t.TempDir()
+	fakeKVM := filepath.Join(tmp, "kvm")
+	if err := os.WriteFile(fakeKVM, []byte{}, 0o660); err != nil {
+		t.Fatal(err)
+	}
+	missingKVM := filepath.Join(tmp, "no-kvm")
+
+	prof, err := config.LoadProfile(paths, "test")
+	if err != nil {
+		t.Fatalf("LoadProfile(test) fallito: %v", err)
+	}
+
+	for _, hostArch := range allArchs {
+		for _, guestArch := range allArchs {
+			guestCfg := cfgs[guestArch]
+			got := canUseKVMWith(guestCfg, hostArch, fakeKVM)
+			want := hostArch == guestArch
+			if got != want {
+				t.Fatalf("canUseKVMWith(guest=%s, host=%s) = %v, atteso %v", guestArch, hostArch, got, want)
+			}
+
+			// Senza /dev/kvm deve sempre fare fallback a TCG anche quando host == guest
+			if canUseKVMWith(guestCfg, hostArch, missingKVM) {
+				t.Fatalf("canUseKVMWith(guest=%s, host=%s, missingKVM) deve restituire false", guestArch, hostArch)
+			}
+
+			rt := ResolvedRuntime{
+				Source:       "system",
+				QemuBinPath:  "/usr/bin/" + guestCfg.QemuBin,
+				UEFICodePath: "/usr/share/fw/" + guestCfg.UEFICode,
+				UEFIVarsPath: "/usr/share/fw/" + guestCfg.UEFIVarsTemplate,
+			}
+			args := buildQemuArgsWith(
+				rt,
+				got,
+				guestCfg,
+				prof,
+				"/lab/disk.qcow2",
+				"/lab/vars.fd",
+				"",
+				"/lab/vm.pid",
+				"/lab/vm.qmp.sock",
+				"/lab/vm.log",
+				false,
+			)
+
+			hasKVMFlag := slices.Contains(args, "-enable-kvm")
+			if hasKVMFlag != want {
+				t.Fatalf("guest=%s su host=%s: presenza -enable-kvm = %v, attesa %v (args=%v)", guestArch, hostArch, hasKVMFlag, want, args)
+			}
+
+			cpuIdx := slices.Index(args, "-cpu")
+			if cpuIdx < 0 || cpuIdx+1 >= len(args) {
+				t.Fatalf("flag -cpu mancante per guest=%s su host=%s: %v", guestArch, hostArch, args)
+			}
+			wantCPU := guestCfg.CPU
+			if want {
+				wantCPU = "host"
+			}
+			if args[cpuIdx+1] != wantCPU {
+				t.Fatalf("guest=%s su host=%s: -cpu = %q, atteso %q", guestArch, hostArch, args[cpuIdx+1], wantCPU)
+			}
+
+			machIdx := slices.Index(args, "-machine")
+			if machIdx < 0 || machIdx+1 >= len(args) {
+				t.Fatalf("flag -machine mancante per guest=%s su host=%s: %v", guestArch, hostArch, args)
+			}
+			wantMachine := guestCfg.Machine
+			if want && guestCfg.KVMMachine != "" {
+				wantMachine = guestCfg.KVMMachine
+			}
+			if args[machIdx+1] != wantMachine {
+				t.Fatalf("guest=%s su host=%s: -machine = %q, atteso %q", guestArch, hostArch, args[machIdx+1], wantMachine)
+			}
+		}
+	}
+
+	// Verifica alias incrociati (es. loongarch64 <-> loong64, x86_64 <-> amd64, aarch64 <-> arm64)
+	aliasPairs := []struct {
+		guest string
+		host  string
+	}{
+		{"loong64", "loongarch64"},
+		{"amd64", "x86_64"},
+		{"arm64", "aarch64"},
+		{"riscv64", "riscv"},
+	}
+	for _, ap := range aliasPairs {
+		if !canUseKVMWith(cfgs[ap.guest], ap.host, fakeKVM) {
+			t.Fatalf("canUseKVMWith(guest=%s, host=%s) doveva riconoscere l'alias come nativo", ap.guest, ap.host)
+		}
 	}
 }

@@ -29,7 +29,8 @@ in contemporanea (amd64, arm64, loong64, riscv64) in foreground o in background 
   ./lab ssh 10
   ./lab connect 10 viewer
   ./lab stop 10
-  ./lab destroy 11`,
+  ./lab destroy 11
+  ./lab web`,
 	}
 
 	rootCmd.AddCommand(
@@ -42,6 +43,7 @@ in contemporanea (amd64, arm64, loong64, riscv64) in foreground o in background 
 		newLogsCmd(),
 		newStopCmd(),
 		newResetCmd(),
+		newWebCmd(),
 		newCompletionCmd(rootCmd),
 	)
 

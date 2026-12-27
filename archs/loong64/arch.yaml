@@ -3,7 +3,10 @@
 description: "Loong64 / LoongArch 64-bit (virt + EDK2 UEFI)"
 qemu_bin: "qemu-system-loongarch64"
 machine: "virt"
+# Usata come fallback in emulazione TCG; su host loong64 con /dev/kvm accessibile viene usato '-enable-kvm -cpu host'
 cpu: "la464"
+host_arch: "loong64"
+kvm_cpu: "host"
 
 # Porte dedicate a loong64 (SSH -> 2266, SPICE :3 -> 5903)
 ssh_port: 2266

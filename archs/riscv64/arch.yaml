@@ -3,7 +3,10 @@
 description: "RISC-V 64-bit (virt + OpenSBI + EDK2 UEFI)"
 qemu_bin: "qemu-system-riscv64"
 machine: "virt,acpi=off"
+# Usata come fallback in emulazione TCG; su host riscv64 con /dev/kvm accessibile viene usato '-enable-kvm -cpu host'
 cpu: "rv64"
+host_arch: "riscv64"
+kvm_cpu: "host"
 
 # Porte dedicate a riscv64 (SSH -> 2264, SPICE :1 -> 5901)
 ssh_port: 2264

@@ -3,9 +3,12 @@
 description: "ARM64 / AArch64 (virt + AAVMF EDK2 UEFI)"
 qemu_bin: "qemu-system-aarch64"
 machine: "virt"
-# cortex-a72 offre ottime prestazioni in emulazione TCG su host x86_64
-# evitando l'overhead dell'emulazione Pointer Authentication di '-cpu max'
+kvm_machine: "virt,gic-version=max"
+# cortex-a72 offre ottime prestazioni in emulazione TCG;
+# su host arm64 con /dev/kvm accessibile viene usato '-machine virt,gic-version=max -enable-kvm -cpu host'
 cpu: "cortex-a72"
+host_arch: "arm64"
+kvm_cpu: "host"
 
 # Porte dedicate ad arm64 (SSH -> 2265, SPICE :2 -> 5902)
 ssh_port: 2265

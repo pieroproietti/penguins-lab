@@ -3,7 +3,9 @@
 ## Specifiche QEMU / Firmware
 
 - **Eseguibile:** `qemu-system-aarch64` (pacchetto Debian `qemu-system-arm`)
-- **Macchina e CPU:** `-machine virt -cpu cortex-a72`
+- **Macchina e CPU:**
+  - Su host `arm64` con `/dev/kvm` accessibile: `-machine virt,gic-version=max -enable-kvm -cpu host`.
+  - In emulazione software TCG (o fallback senza `/dev/kvm`): `-machine virt -cpu cortex-a72`.
 - **Firmware UEFI (AAVMF):** `AAVMF_CODE.fd` (senza Secure Boot pre-attivo, 64 MiB su `pflash` unit 0) + `AAVMF_VARS.fd` (64 MiB su `pflash` unit 1), estratti dal pacchetto `qemu-efi-aarch64`.
 - **Porte predefinite:** SSH `2265`, SPICE `127.0.0.1:5902` (display `:2`).
 - **Bus ISO / CD-ROM:** `virtio-scsi` + `scsi-cd` (espone `/dev/sr0`, riconosciuto nativamente da AAVMF, GRUB EFI e `live-boot` / Calamares).

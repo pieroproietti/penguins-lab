@@ -107,13 +107,32 @@ func IsDeviceReadWrite(devPath string) bool {
 	return true
 }
 
+// isNativeHostArch verifica se l'architettura guest coincide con l'architettura host (normalizzando eventuali alias).
+func isNativeHostArch(archCfg config.ArchConfig, hostArch string) bool {
+	if archCfg.HostArch == "" || hostArch == "" {
+		return false
+	}
+	return config.NormalizeArch(archCfg.HostArch) == config.NormalizeArch(hostArch)
+}
+
 // CanUseKVM restituisce true se l'architettura supporta KVM sull'host corrente e /dev/kvm è accessibile.
 func CanUseKVM(archCfg config.ArchConfig) bool {
 	return canUseKVMWith(archCfg, runtime.GOARCH, defaultKVMDevice)
 }
 
+// CanUseKVMOn verifica se archCfg può usare KVM rispetto a un hostArch e a un device path specifici.
+func CanUseKVMOn(archCfg config.ArchConfig, hostArch, kvmPath string) bool {
+	if hostArch == "" {
+		hostArch = runtime.GOARCH
+	}
+	if kvmPath == "" {
+		kvmPath = defaultKVMDevice
+	}
+	return canUseKVMWith(archCfg, hostArch, kvmPath)
+}
+
 func canUseKVMWith(archCfg config.ArchConfig, hostArch, kvmPath string) bool {
-	if archCfg.HostArch == "" || archCfg.HostArch != hostArch {
+	if !isNativeHostArch(archCfg, hostArch) {
 		return false
 	}
 	return IsDeviceReadWrite(kvmPath)
@@ -546,15 +565,20 @@ func buildQemuArgsWith(
 		args = append(args, "-L", rt.ShareDir)
 	}
 
-	args = append(args, "-machine", archCfg.Machine)
-
+	machineModel := archCfg.Machine
 	cpuModel := archCfg.CPU
 	if useKVM {
+		if archCfg.KVMMachine != "" {
+			machineModel = archCfg.KVMMachine
+		}
 		if archCfg.KVMCPU != "" {
 			cpuModel = archCfg.KVMCPU
 		} else {
 			cpuModel = "host"
 		}
+	}
+	args = append(args, "-machine", machineModel)
+	if useKVM {
 		args = append(args, "-enable-kvm")
 	}
 
@@ -762,7 +786,7 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 	}
 	fmt.Fprintf(out, "==> Avvio [vmid %s] %s/%s [%s] (%d vCPU, %s RAM, SSH %s:%d, SPICE %s:%d)...\n",
 		config.FormatVMID(vmInst.VMID), archCfg.Name, profCfg.Name, modeLabel, profCfg.SMP, profCfg.RAM, profCfg.SSHBind, archCfg.SSHPort, profCfg.VNCHost, vncPort)
-	if archCfg.HostArch != "" && archCfg.HostArch == runtime.GOARCH && !useKVM {
+	if isNativeHostArch(archCfg, runtime.GOARCH) && !useKVM {
 		fmt.Fprintln(out, "==> Nota: /dev/kvm non accessibile, avvio in emulazione software TCG (esegui './lab setup' per verificare KVM).")
 	}
 	if isoPath != "" {
@@ -907,6 +931,48 @@ func StopOne(paths config.Paths, arch string, opts StopOptions, out io.Writer) e
 	_ = waitForExit(pid, 2*time.Second)
 	cleanupRunFiles(paths, archCfg.Name)
 	fmt.Fprintf(out, "==> [%s] Terminato forzatamente.\n", archCfg.Name)
+	return nil
+}
+
+// RebootByVMID riavvia a caldo tramite QMP (system_reset) la VM attiva identificata da vmid.
+func RebootByVMID(paths config.Paths, vmid int, out io.Writer) error {
+	inst, err := config.ResolveVMID(paths, vmid)
+	if err != nil {
+		return err
+	}
+	archCfg, err := config.LoadArch(paths, inst.Arch)
+	if err != nil {
+		return err
+	}
+	pid, st, running := GetRunningPID(paths, archCfg)
+	if !running {
+		return fmt.Errorf("la VM %s ('%s/%s') non è in esecuzione", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+	}
+	if st.Profile != "" && st.Profile != inst.Profile {
+		return fmt.Errorf("la VM %s ('%s/%s') non è in esecuzione (sull'architettura '%s' è attiva '%s/%s', PID %d)",
+			config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, inst.Arch, inst.Arch, st.Profile, pid)
+	}
+	return RebootOne(paths, inst.Arch, out)
+}
+
+// RebootOne invia il comando QMP system_reset all'istanza QEMU attiva per l'architettura indicata.
+func RebootOne(paths config.Paths, arch string, out io.Writer) error {
+	archCfg, err := config.LoadArch(paths, arch)
+	if err != nil {
+		return err
+	}
+	pid, st, running := GetRunningPID(paths, archCfg)
+	if !running {
+		return fmt.Errorf("nessun processo %s attivo per '%s'", archCfg.QemuBin, archCfg.Name)
+	}
+	qmpSock := st.QMPSocket
+	if qmpSock == "" {
+		qmpSock = qmpSocketPath(paths, archCfg.Name)
+	}
+	if err := qmp.SystemReset(qmpSock, 2*time.Second); err != nil {
+		return fmt.Errorf("riavvio QMP (system_reset) fallito per %s (PID %d): %w", archCfg.Name, pid, err)
+	}
+	fmt.Fprintf(out, "==> [%s] Inviato reset QMP (system_reset) a %s (PID %d).\n", archCfg.Name, archCfg.QemuBin, pid)
 	return nil
 }
 

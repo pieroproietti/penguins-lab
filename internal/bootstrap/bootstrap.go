@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/pieroproietti/penguins-lab/internal/config"
@@ -217,7 +218,7 @@ func detectHostMultiarch() string {
 			return s
 		}
 	}
-	return "x86_64-linux-gnu"
+	return config.HostMultiarchTriple(runtime.GOARCH)
 }
 
 func copyFirstCandidate(extractDir, destFile string, candidates []string) error {

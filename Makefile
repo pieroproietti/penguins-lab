@@ -1,15 +1,23 @@
-BINARY := lab
-GO     ?= go
+BINARY  := lab
+GO      ?= go
+LDFLAGS := -s -w
+ARCHS   := amd64 arm64 riscv64 loong64
+BINS    := $(addprefix $(BINARY)-,$(ARCHS))
 
-.PHONY: all build test clean
+.PHONY: all build build-all test clean $(BINS)
 
 all: build
 
 build:
-	$(GO) build -trimpath -ldflags="-s -w" -o $(BINARY) ./cmd/lab
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o $(BINARY) ./cmd/lab
+
+build-all: $(BINS)
+
+$(BINS): $(BINARY)-%:
+	CGO_ENABLED=0 GOOS=linux GOARCH=$* $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o $@ ./cmd/lab
 
 test:
 	$(GO) test ./...
 
 clean:
-	rm -f $(BINARY)
+	rm -f $(BINARY) $(BINS)

@@ -92,6 +92,12 @@ func SystemPowerdown(sockPath string, timeout time.Duration) error {
 	return err
 }
 
+// SystemReset invia un reset/riavvio immediato della macchina virtuale tramite QMP.
+func SystemReset(sockPath string, timeout time.Duration) error {
+	_, err := Execute(sockPath, "system_reset", timeout)
+	return err
+}
+
 // Quit chiede a QEMU di terminare immediatamente in modo ordinato.
 func Quit(sockPath string, timeout time.Duration) error {
 	_, err := Execute(sockPath, "quit", timeout)

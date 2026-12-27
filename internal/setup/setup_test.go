@@ -176,3 +176,84 @@ func TestProxmoxSafetyGuard(t *testing.T) {
 		t.Fatalf("atteso avviso Proxmox VE nell'output:\n%s", out.String())
 	}
 }
+
+func TestSetupMultiArchHosts(t *testing.T) {
+	paths := repoRoot(t)
+	osRel := writeFakeOSRelease(t, "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nID=debian\n")
+	euid := 1000
+
+	cases := []struct {
+		hostInput     string
+		wantHost      string
+		wantNativePkg string
+		wantKVMHint   string
+	}{
+		{"amd64", "amd64", "qemu-system-x86", "VT-x/AMD-V"},
+		{"arm64", "arm64", "qemu-system-arm", "EL2/VHE"},
+		{"riscv64", "riscv64", "qemu-system-riscv", "Hypervisor (H)"},
+		{"loongarch64", "loong64", "qemu-system-misc", "LVZ"},
+	}
+
+	for _, tc := range cases {
+		opts := Options{
+			Archs:     []string{"all"},
+			CheckOnly: true,
+			NoGUI:     true,
+			HostArch:  tc.hostInput,
+			OSRelease: osRel,
+			KVMPath:   filepath.Join(t.TempDir(), "missing-kvm"),
+			EUID:      &euid,
+			PkgChecker: func(pkg string) bool {
+				return false
+			},
+			LookPath: func(file string) (string, error) {
+				return "/usr/bin/" + file, nil
+			},
+		}
+
+		rep, err := Inspect(paths, opts)
+		if err != nil {
+			t.Fatalf("Inspect su host %s fallito: %v", tc.hostInput, err)
+		}
+		if rep.HostArch != tc.wantHost {
+			t.Fatalf("HostArch = %q, atteso %q", rep.HostArch, tc.wantHost)
+		}
+
+		foundNative := false
+		for _, p := range rep.Packages {
+			if !strings.HasPrefix(p.Name, "qemu-system-") || p.Name == "qemu-system-data" || p.Name == "qemu-system-modules-spice" {
+				continue
+			}
+			if p.Name == tc.wantNativePkg {
+				foundNative = true
+				if !strings.Contains(p.Description, "KVM nativo su host "+tc.wantHost) {
+					t.Fatalf("pacchetto nativo %s su host %s privo di nota KVM nativo: %q", p.Name, tc.wantHost, p.Description)
+				}
+			} else if !strings.Contains(p.Description, "emulazione TCG") {
+				t.Fatalf("pacchetto non nativo %s su host %s doveva indicare TCG: %q", p.Name, tc.wantHost, p.Description)
+			}
+		}
+		if !foundNative {
+			t.Fatalf("pacchetto nativo %s non trovato nel report per host %s", tc.wantNativePkg, tc.wantHost)
+		}
+
+		var out bytes.Buffer
+		if err := Run(paths, opts, strings.NewReader(""), &out, &out); err != nil {
+			t.Fatalf("Run --check su host %s fallito: %v", tc.hostInput, err)
+		}
+		if !strings.Contains(out.String(), tc.wantKVMHint) {
+			t.Fatalf("atteso suggerimento KVM specifico %q per host %s nell'output:\n%s", tc.wantKVMHint, tc.wantHost, out.String())
+		}
+
+		// Verifica anche il selettore 'host' ('./lab setup host')
+		hostOnlyOpts := opts
+		hostOnlyOpts.Archs = []string{"host"}
+		hostRep, err := Inspect(paths, hostOnlyOpts)
+		if err != nil {
+			t.Fatalf("Inspect 'host' su %s fallito: %v", tc.hostInput, err)
+		}
+		if !slices.Equal(hostRep.Archs, []string{tc.wantHost}) {
+			t.Fatalf("selettore 'host' su %s ha risolto %v, atteso [%s]", tc.hostInput, hostRep.Archs, tc.wantHost)
+		}
+	}
+}

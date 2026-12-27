@@ -1,5 +1,9 @@
 # Binari compilati e artefatti Go
 /lab
+/lab-amd64
+/lab-arm64
+/lab-riscv64
+/lab-loong64
 /bin/
 /dist/
 *.test

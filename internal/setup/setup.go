@@ -53,6 +53,7 @@ type Options struct {
 	NoGUI     bool
 
 	// Hook opzionali per i test unitari
+	HostArch   string
 	PkgChecker func(pkg string) bool
 	KVMPath    string
 	OSRelease  string
@@ -76,7 +77,7 @@ var baseDebianPackages = []basePkgSpec{
 }
 
 var archPkgDescriptions = map[string]string{
-	"qemu-system-x86":      "emulatore QEMU x86_64 / amd64 con supporto KVM",
+	"qemu-system-x86":      "emulatore QEMU x86_64 / amd64",
 	"ovmf":                 "firmware UEFI EDK2 (OVMF) per macchine virtuali amd64",
 	"qemu-system-arm":      "emulatore QEMU AArch64 / arm64",
 	"qemu-efi-aarch64":     "firmware UEFI EDK2 (AAVMF) per arm64",
@@ -85,6 +86,21 @@ var archPkgDescriptions = map[string]string{
 	"opensbi":              "firmware OpenSBI per catena di boot riscv64",
 	"qemu-system-misc":     "emulatori QEMU aggiuntivi (include qemu-system-loongarch64)",
 	"qemu-efi-loongarch64": "firmware UEFI EDK2 per loong64 (loongarch64)",
+}
+
+func describeArchPkg(pkg string, archCfg config.ArchConfig, hostArch string) string {
+	desc := archPkgDescriptions[pkg]
+	if desc == "" {
+		desc = fmt.Sprintf("dipendenza per architettura %s", archCfg.Name)
+	}
+	if strings.HasPrefix(pkg, "qemu-system-") {
+		if archCfg.HostArch != "" && config.NormalizeArch(archCfg.HostArch) == hostArch {
+			desc += fmt.Sprintf(" (KVM nativo su host %s)", hostArch)
+		} else {
+			desc += " (emulazione TCG)"
+		}
+	}
+	return desc
 }
 
 // Inspect esegue la verifica non distruttiva di sistema operativo, pacchetti Debian e /dev/kvm.
@@ -102,7 +118,13 @@ func Inspect(paths config.Paths, opts Options) (Report, error) {
 		osRelPath = "/etc/os-release"
 	}
 
-	targetArchs, err := resolveTargetArchs(paths, opts.Archs)
+	hostArch := opts.HostArch
+	if hostArch == "" {
+		hostArch = runtime.GOARCH
+	}
+	hostArch = config.NormalizeArch(hostArch)
+
+	targetArchs, err := resolveTargetArchs(paths, opts.Archs, hostArch)
 	if err != nil {
 		return Report{}, err
 	}
@@ -142,11 +164,7 @@ func Inspect(paths config.Paths, opts Options) (Report, error) {
 			return Report{}, err
 		}
 		for _, pkg := range archCfg.DebPackages {
-			desc := archPkgDescriptions[pkg]
-			if desc == "" {
-				desc = fmt.Sprintf("dipendenza per architettura %s", archCfg.Name)
-			}
-			addReq(pkg, archCfg.Name, desc)
+			addReq(pkg, archCfg.Name, describeArchPkg(pkg, archCfg, hostArch))
 		}
 	}
 
@@ -163,7 +181,7 @@ func Inspect(paths config.Paths, opts Options) (Report, error) {
 		OSPrettyName: pretty,
 		IsDebianLike: isDeb,
 		IsProxmox:    isPVE,
-		HostArch:     runtime.GOARCH,
+		HostArch:     hostArch,
 		Archs:        targetArchs,
 		Packages:     reqs,
 		MissingPkgs:  missing,
@@ -269,16 +287,17 @@ func printReport(rep Report, out io.Writer) {
 
 	fmt.Fprintln(out, "\n[2/2] Accelerazione hardware KVM:")
 	kvm := rep.KVM
+	activeNote := kvmActiveNote(rep)
 	switch {
 	case !kvm.Exists:
-		fmt.Fprintf(out, "  %-10s %s non presente (abilita VT-x/AMD-V nel BIOS/UEFI e verifica i moduli kvm_intel/kvm_amd; fallback TCG attivo).\n",
-			"[AVVISO]", kvm.DevicePath)
+		fmt.Fprintf(out, "  %-10s %s non presente (%s).\n",
+			"[AVVISO]", kvm.DevicePath, kvmMissingHint(rep.HostArch))
 	case kvm.ReadWrite && kvm.InKVMGroup:
-		fmt.Fprintf(out, "  %-10s %s accessibile in R/W e utente '%s' membro del gruppo 'kvm' (-enable-kvm -cpu host attivo).\n",
-			"[OK]", kvm.DevicePath, kvm.TargetUser)
+		fmt.Fprintf(out, "  %-10s %s accessibile in R/W e utente '%s' membro del gruppo 'kvm' (%s).\n",
+			"[OK]", kvm.DevicePath, kvm.TargetUser, activeNote)
 	case kvm.ReadWrite && !kvm.InKVMGroup:
-		fmt.Fprintf(out, "  %-10s %s accessibile in R/W per la sessione corrente (-enable-kvm -cpu host attivo).\n",
-			"[OK]", kvm.DevicePath)
+		fmt.Fprintf(out, "  %-10s %s accessibile in R/W per la sessione corrente (%s).\n",
+			"[OK]", kvm.DevicePath, activeNote)
 		if kvm.TargetUser != "" && kvm.TargetUser != "root" && kvm.GroupExists {
 			fmt.Fprintf(out, "             Nota: '%s' non figura nel gruppo 'kvm' (consigliato per sessioni SSH: sudo usermod -aG kvm %s).\n",
 				kvm.TargetUser, kvm.TargetUser)
@@ -293,15 +312,40 @@ func printReport(rep Report, out io.Writer) {
 	}
 }
 
-func resolveTargetArchs(paths config.Paths, requested []string) ([]string, error) {
+func kvmMissingHint(hostArch string) string {
+	switch config.NormalizeArch(hostArch) {
+	case "amd64":
+		return "abilita VT-x/AMD-V nel BIOS/UEFI e verifica i moduli kvm_intel/kvm_amd; fallback TCG attivo"
+	case "arm64":
+		return "verifica il boot del kernel in EL2/VHE e il supporto KVM ARM64 nel kernel; fallback TCG attivo"
+	case "riscv64":
+		return "verifica l'estensione Hypervisor (H) RISC-V e il supporto/modulo kvm nel kernel; fallback TCG attivo"
+	case "loong64":
+		return "verifica l'estensione LVZ (LoongArch Virtualization) e il supporto/modulo kvm nel kernel; fallback TCG attivo"
+	default:
+		return fmt.Sprintf("verifica la virtualizzazione hardware per '%s' e il modulo kvm; fallback TCG attivo", hostArch)
+	}
+}
+
+func kvmActiveNote(rep Report) string {
+	if slices.Contains(rep.Archs, rep.HostArch) {
+		return fmt.Sprintf("-enable-kvm -cpu host attivo per guest nativi '%s'; TCG per le altre architetture", rep.HostArch)
+	}
+	return fmt.Sprintf("KVM pronto per guest nativi '%s'; emulazione TCG per [%s]", rep.HostArch, strings.Join(rep.Archs, ", "))
+}
+
+func resolveTargetArchs(paths config.Paths, requested []string, hostArch string) ([]string, error) {
 	if len(requested) == 0 {
 		return config.ListArchs(paths)
 	}
 	var out []string
 	seen := make(map[string]bool)
 	for _, a := range requested {
-		if a == "all" {
+		switch strings.ToLower(strings.TrimSpace(a)) {
+		case "all":
 			return config.ListArchs(paths)
+		case "host", "native":
+			a = hostArch
 		}
 		cfg, err := config.LoadArch(paths, a)
 		if err != nil {
@@ -317,12 +361,17 @@ func resolveTargetArchs(paths config.Paths, requested []string) ([]string, error
 
 // IsDebInstalled verifica tramite dpkg-query se un pacchetto Debian risulta effettivamente installato ("installed").
 func IsDebInstalled(pkg string) bool {
-	cmd := exec.Command("dpkg-query", "-W", "-f=${db:Status-Status}", pkg)
+	cmd := exec.Command("dpkg-query", "-W", "-f=${db:Status-Status}\n", pkg)
 	out, err := cmd.Output()
 	if err != nil {
 		return false
 	}
-	return strings.TrimSpace(string(out)) == "installed"
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) == "installed" {
+			return true
+		}
+	}
+	return false
 }
 
 func parseOSRelease(path string) (pretty string, isDebianLike bool) {

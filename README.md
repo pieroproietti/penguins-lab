@@ -11,9 +11,9 @@ Ogni architettura ha porte dedicate e una fascia `VMID` riservata (`10–49`, al
 | Architettura | Fascia `VMID` | Binario QEMU | Macchina / CPU | SSH (`0.0.0.0`) | SPICE (`127.0.0.1`) | Note firmware |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `amd64` (`x86_64`) | `10–19` | `qemu-system-x86_64` | `q35` / `host` (KVM) o `max` (TCG) | `2267` | `5904` (`:4`) | [archs/amd64/README.md](archs/amd64/README.md) |
-| `arm64` (`aarch64`) | `20–29` | `qemu-system-aarch64` | `virt` / `cortex-a72` | `2265` | `5902` (`:2`) | [archs/arm64/README.md](archs/arm64/README.md) |
-| `loong64` (`loongarch64`) | `30–39` | `qemu-system-loongarch64` | `virt` / `la464` | `2266` | `5903` (`:3`) | [archs/loong64/README.md](archs/loong64/README.md) |
-| `riscv64` | `40–49` | `qemu-system-riscv64` | `virt,acpi=off` / `rv64` | `2264` | `5901` (`:1`) | [archs/riscv64/README.md](archs/riscv64/README.md) |
+| `arm64` (`aarch64`) | `20–29` | `qemu-system-aarch64` | `virt` / `host` (KVM) o `cortex-a72` (TCG) | `2265` | `5902` (`:2`) | [archs/arm64/README.md](archs/arm64/README.md) |
+| `loong64` (`loongarch64`) | `30–39` | `qemu-system-loongarch64` | `virt` / `host` (KVM) o `la464` (TCG) | `2266` | `5903` (`:3`) | [archs/loong64/README.md](archs/loong64/README.md) |
+| `riscv64` | `40–49` | `qemu-system-riscv64` | `virt,acpi=off` / `host` (KVM) o `rv64` (TCG) | `2264` | `5901` (`:1`) | [archs/riscv64/README.md](archs/riscv64/README.md) |
 | *(altre/custom)* | `50–99` | — | — | — | — | — |
 
 ---
@@ -35,7 +35,8 @@ Ogni architettura ha porte dedicate e una fascia `VMID` riservata (`10–49`, al
 
 ```bash
 make build
-# oppure: go build -o lab ./cmd/lab
+# oppure cross-compila i 4 binari statici (lab-amd64, lab-arm64, lab-riscv64, lab-loong64):
+make build-all
 ```
 
 ### 1A. Su Debian standard: verifica e installazione prerequisiti (`setup` / `deps`)
@@ -125,7 +126,17 @@ ln -s /var/lib/vz/template/iso iso
 ./lab destroy 41
 ```
 
-### 5. Autocomplete Shell (Bash, Zsh, Fish)
+### 5. Web UI stile Proxmox VE (`./lab web`)
+
+```bash
+# Avvia la Web UI embeddata su http://127.0.0.1:7006
+./lab web
+
+# Oppure esponila sulla rete locale
+./lab web --addr 0.0.0.0:7006
+```
+
+### 6. Autocomplete Shell (Bash, Zsh, Fish)
 
 ```bash
 # Installa l'autocomplete Bash in ~/.local/share/bash-completion/completions/lab
@@ -148,8 +159,9 @@ penguins-lab/
 │   ├── config/                # Caricamento YAML di architetture e profili + override env
 │   ├── setup/                 # Verifica prerequisiti Debian, /dev/kvm e installazione apt-get
 │   ├── bootstrap/             # Estrazione rootless di runtime/ da pacchetti .deb Debian
-│   ├── qmp/                   # Client QMP su Unix socket (system_powerdown, query-status)
-│   └── vm/                    # Gestione ciclo di vita VM, KVM/TCG, PID/state, log e connessioni
+│   ├── qmp/                   # Client QMP su Unix socket (system_powerdown, system_reset, query-status)
+│   ├── vm/                    # Gestione ciclo di vita VM, KVM/TCG, PID/state, log e connessioni
+│   └── web/                   # Server HTTP, terminale WebSocket+PTY e Web UI Proxmox-style embeddata (//go:embed)
 ├── archs/<arch>/
 │   ├── arch.yaml              # Configurazione dichiarativa QEMU, UEFI e pacchetti .deb
 │   └── README.md              # Note architetturali e quirk UEFI
@@ -157,7 +169,7 @@ penguins-lab/
 │   ├── default.yaml           # Risorse predefinite (smp, ram, disk_size, display_device...)
 │   ├── furnace.yaml           # Profilo VM persistente
 │   └── test.yaml              # Profilo VM effimero
-├── Makefile                   # Target rapidi (make build, make test, make clean)
+├── Makefile                   # Target rapidi (make build, make build-all, make test, make clean)
 ├── runtime/                   # [gitignored] Binari QEMU, lib/, share/qemu/ e firmware/ template
 ├── vms/<arch>/<profilo>/      # [gitignored] vm.yaml (vmid), disk.qcow2 e vars.fd della singola VM
 └── run/                       # [gitignored] PID, stato YAML, socket QMP e log seriali

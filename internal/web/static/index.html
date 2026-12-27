@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Penguins Lab — Virtual Environment</title>
+  <link rel="stylesheet" href="/xterm.min.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <!-- Top Header Bar (Proxmox VE style) -->
+  <header class="pve-topbar">
+    <div class="pve-brand">
+      <span class="pve-logo-mark">PL</span>
+      <div class="pve-brand-text">
+        <strong>Penguins Lab</strong>
+        <span class="pve-sub">Virtual Environment</span>
+      </div>
+    </div>
+
+    <div class="pve-host-pills" id="topbar-pills">
+      <span class="pill pill-muted">Connessione in corso...</span>
+    </div>
+
+    <div class="pve-top-actions">
+      <button type="button" class="btn btn-accent" id="btn-open-create" title="Inizializza o avvia una VM">+ Nuova / Avvia VM</button>
+      <button type="button" class="btn btn-ghost" id="btn-refresh" title="Aggiorna stato">↻ Aggiorna</button>
+    </div>
+  </header>
+
+  <!-- Main 3-Zone Workspace -->
+  <div class="pve-workspace">
+    <!-- Zone 1: Datacenter Resource Tree Sidebar -->
+    <aside class="pve-sidebar">
+      <div class="sidebar-header">Vista Server</div>
+      <div class="tree-container" id="resource-tree"></div>
+    </aside>
+
+    <!-- Right Area: Zone 2 (Toolbar) + Zone 3 (Tabbed Content) -->
+    <main class="pve-main">
+      <!-- Zone 2: Context Action Toolbar -->
+      <section class="pve-toolbar">
+        <div class="toolbar-title" id="toolbar-title">
+          <span class="obj-icon">▣</span>
+          <span id="selected-label">Datacenter</span>
+        </div>
+        <div class="toolbar-actions" id="toolbar-actions">
+          <button type="button" class="btn btn-tool btn-accent" id="act-host-shell" title="Apri terminale interattivo sull'host">&gt;_ Shell</button>
+          <span class="toolbar-sep" id="act-host-sep"></span>
+          <button type="button" class="btn btn-tool btn-success" id="act-start" disabled>▶ Start</button>
+          <button type="button" class="btn btn-tool btn-warning" id="act-reboot" disabled>↻ Reboot</button>
+          <button type="button" class="btn btn-tool btn-danger" id="act-stop" disabled>■ Stop</button>
+          <button type="button" class="btn btn-tool" id="act-force-stop" disabled title="Arresto immediato SIGTERM">⚡ Force</button>
+          <span class="toolbar-sep"></span>
+          <button type="button" class="btn btn-tool" id="act-console" disabled>&gt;_ Console</button>
+          <button type="button" class="btn btn-tool" id="act-ssh" disabled>⇄ SSH / SPICE</button>
+        </div>
+      </section>
+
+      <!-- Sub-navigation Tabs -->
+      <nav class="pve-tabs" id="view-tabs">
+        <button type="button" class="tab-btn active" data-tab="summary">Summary</button>
+        <button type="button" class="tab-btn" data-tab="hardware">Hardware</button>
+        <button type="button" class="tab-btn" data-tab="console">Console</button>
+      </nav>
+
+      <!-- Toast / Banner feedback -->
+      <div class="status-banner hidden" id="status-banner"></div>
+
+      <!-- Zone 3: Center Content Pane -->
+      <section class="pve-content" id="content-pane"></section>
+    </main>
+  </div>
+
+  <!-- Modal: Start / Init VM or SSH/SPICE Quick Connect -->
+  <div class="modal-backdrop hidden" id="modal-backdrop">
+    <div class="modal-dialog" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h3 id="modal-title">Operazione VM</h3>
+        <button type="button" class="modal-close" id="modal-close">✕</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/xterm.min.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

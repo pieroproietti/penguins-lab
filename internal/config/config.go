@@ -13,7 +13,7 @@ import (
 const (
 	DefaultSMP           = 4
 	DefaultRAM           = "4G"
-	DefaultDiskSize      = "32G"
+	DefaultDiskSize      = "16G"
 	DefaultSSHUser       = "artisan"
 	DefaultSSHBind       = "0.0.0.0"
 	DefaultSpiceHost     = "127.0.0.1"

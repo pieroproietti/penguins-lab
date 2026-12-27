@@ -147,18 +147,20 @@ func TestResolveRuntimeDualModeAndCreateLifecycle(t *testing.T) {
 
 	// Create -> List -> ConnectArgv -> Destroy lifecycle
 	var out bytes.Buffer
+	var createdSize string
 	inst, err := Create(paths, CreateOptions{
 		Arch:    "x86_64",
 		Profile: "eggs",
 		DiskCreator: func(diskPath, size string, _ io.Writer) error {
+			createdSize = size
 			return os.WriteFile(diskPath, []byte("qcow2-mock"), 0o644)
 		},
 	}, &out)
 	if err != nil {
 		t.Fatalf("Create failed: %v", err)
 	}
-	if inst.VMID != 10 || !inst.HasNVRAM {
-		t.Fatalf("unexpected created VM: %+v", inst)
+	if inst.VMID != 10 || !inst.HasNVRAM || inst.DiskSize != "16G" || createdSize != "16G" {
+		t.Fatalf("unexpected created VM (createdSize=%q): %+v", createdSize, inst)
 	}
 	wantConf := filepath.Join(paths.QemuServerDir, "10.conf")
 	wantDisk := filepath.Join(paths.VMsDir, "10", "disk.qcow2")

@@ -1333,7 +1333,7 @@
           "</div>" +
           '<div class="form-group">' +
             "<label>" + esc(t("web.create.disk")) + "</label>" +
-            '<input type="text" class="form-control" name="disk_size" value="32G">' +
+            '<input type="text" class="form-control" name="disk_size" value="16G">' +
           "</div>" +
         "</div>" +
         '<div class="form-grid">' +
@@ -1386,7 +1386,7 @@
         arch: fd.get("arch"),
         profile: (fd.get("profile") || "").trim(),
         vmid: fd.get("vmid") ? Number(fd.get("vmid")) : 0,
-        disk_size: (fd.get("disk_size") || "32G").trim(),
+        disk_size: (fd.get("disk_size") || "16G").trim(),
         smp: Number(fd.get("smp")) || 4,
         ram: (fd.get("ram") || "4G").trim(),
         iso: normalizeISOValue(fd.get("iso") || "", state.isos),

@@ -44,8 +44,23 @@ func TestCLIListAndDestroyFlow(t *testing.T) {
 	if err := app.Run([]string{"create", "amd64", "eggs"}); err != nil {
 		t.Fatalf("cli create amd64 eggs: %v", err)
 	}
-	if err := app.Run([]string{"create", "loongarch64", "test", "--vmid", "35"}); err != nil {
-		t.Fatalf("cli create loongarch64 test --vmid 35: %v", err)
+	conf10, err := os.ReadFile(filepath.Join(paths.QemuServerDir, "10.conf"))
+	if err != nil {
+		t.Fatalf("read 10.conf: %v", err)
+	}
+	if !strings.Contains(string(conf10), "size=16G\n") {
+		t.Errorf("expected default size=16G in 10.conf, got:\n%s", string(conf10))
+	}
+
+	if err := app.Run([]string{"create", "loongarch64", "test", "--vmid", "35", "--size", "24G"}); err != nil {
+		t.Fatalf("cli create loongarch64 test --vmid 35 --size 24G: %v", err)
+	}
+	conf35, err := os.ReadFile(filepath.Join(paths.QemuServerDir, "35.conf"))
+	if err != nil {
+		t.Fatalf("read 35.conf: %v", err)
+	}
+	if !strings.Contains(string(conf35), "size=24G\n") {
+		t.Errorf("expected custom size=24G in 35.conf, got:\n%s", string(conf35))
 	}
 
 	out.Reset()
@@ -303,6 +318,14 @@ func TestCLIRequireRootAndAnnotatedHelp(t *testing.T) {
 		if err := app.Run(args); err != nil {
 			t.Errorf("Run(%v) without sudo should have succeeded, got error: %v", args, err)
 		}
+	}
+
+	out.Reset()
+	if err := app.Run([]string{"create", "--help"}); err != nil {
+		t.Fatalf("lab create --help failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "[--size 16G]") {
+		t.Errorf("'lab create --help' missing '[--size 16G]':\n%s", out.String())
 	}
 
 	// 3. Verify grouping, [sudo] annotations, and FHS paths in 'lab --help'

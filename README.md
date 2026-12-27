@@ -61,7 +61,7 @@ Every VM command accepts `<target>` either as **`<vmid>`** (e.g. `10` or `01`) o
 lab setup --check
 sudo lab setup -y
 
-# Create a VM (auto-assigns the first free VMID in the architecture's range)
+# Create a VM (auto-assigns the first free VMID in the architecture's range; default 16G disk, override with --size)
 sudo lab create amd64 eggs
 sudo lab create riscv64 test --vmid 42 --iso iso/egg-riscv64.iso
 

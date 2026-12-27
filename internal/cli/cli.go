@@ -251,7 +251,8 @@ func (a App) runList(args []string) error {
 
 func (a App) runCreate(sub string, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Fprintln(a.Out, "Usage: sudo lab create <arch> <profile> [--vmid N] [--size 32G] [--ram 4G] [--smp 4] [--iso FILE]")
+		fmt.Fprintf(a.Out, "Usage: sudo lab create <arch> <profile> [--vmid N] [--size %s] [--ram %s] [--smp %d] [--iso FILE]\n",
+			config.DefaultDiskSize, config.DefaultRAM, config.DefaultSMP)
 		return nil
 	}
 	if err := a.requireRoot(sub, args...); err != nil {

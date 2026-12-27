@@ -318,13 +318,15 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 }
 
 func TestPVEConfAlphabeticalSerializationAndParsing(t *testing.T) {
+	if DefaultDiskSize != "16G" {
+		t.Fatalf("DefaultDiskSize = %q, want \"16G\"", DefaultDiskSize)
+	}
 	cfg := VMConfig{
-		VMID:     30,
-		Arch:     "loongarch64",
-		Profile:  "furnace",
-		SMP:      4,
-		RAM:      "4G",
-		DiskSize: "32G",
+		VMID:    30,
+		Arch:    "loongarch64",
+		Profile: "furnace",
+		SMP:     4,
+		RAM:     "4G",
 	}
 	serialized, err := FormatPVEConf(cfg)
 	if err != nil {
@@ -353,8 +355,8 @@ func TestPVEConfAlphabeticalSerializationAndParsing(t *testing.T) {
 	if !strings.Contains(serialized, "memory: 4096\n") {
 		t.Errorf("expected 'memory: 4096', got:\n%s", serialized)
 	}
-	if !strings.Contains(serialized, "scsi0: vms/30/disk.qcow2,size=32G\n") {
-		t.Errorf("expected 'scsi0: vms/30/disk.qcow2,size=32G', got:\n%s", serialized)
+	if !strings.Contains(serialized, "scsi0: vms/30/disk.qcow2,size=16G\n") {
+		t.Errorf("expected 'scsi0: vms/30/disk.qcow2,size=16G', got:\n%s", serialized)
 	}
 
 	// With custom ports and attached ISO -> ssh_port, spice_port, and ide2 with <iso>,media=cdrom

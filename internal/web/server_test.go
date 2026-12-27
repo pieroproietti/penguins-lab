@@ -98,9 +98,9 @@ func TestWebAPIEndpointsHostVMsAndISOs(t *testing.T) {
 		t.Fatalf("initial GET /api/vms expected [], got: %s", recVMs0.Body.String())
 	}
 
-	// 4. POST /api/vms (auto-VMID for amd64 -> 10 and riscv64 -> 40)
+	// 4. POST /api/vms (auto-VMID for amd64 -> 10 with default 16G disk, and riscv64 -> 40 with custom 48G disk)
 	for _, payload := range []string{
-		`{"arch":"riscv64","profile":"test"}`,
+		`{"arch":"riscv64","profile":"test","disk_size":"48G"}`,
 		`{"arch":"x86_64","profile":"eggs"}`,
 	} {
 		reqCreate := httptest.NewRequest(http.MethodPost, "/api/vms", bytes.NewBufferString(payload))
@@ -119,7 +119,8 @@ func TestWebAPIEndpointsHostVMsAndISOs(t *testing.T) {
 	if err := json.Unmarshal(recVMs.Body.Bytes(), &vms); err != nil {
 		t.Fatalf("unmarshal /api/vms: %v", err)
 	}
-	if len(vms) != 2 || vms[0].VMID != 10 || vms[0].Accel != "KVM" || vms[1].VMID != 40 || vms[1].Accel != "TCG" {
+	if len(vms) != 2 || vms[0].VMID != 10 || vms[0].Accel != "KVM" || vms[0].DiskSize != "16G" ||
+		vms[1].VMID != 40 || vms[1].Accel != "TCG" || vms[1].DiskSize != "48G" {
 		t.Fatalf("unexpected VM list: %+v", vms)
 	}
 
@@ -278,6 +279,9 @@ func TestEmbeddedFrontendAssetsSyntaxAndDOMBindings(t *testing.T) {
 	}
 	if !strings.Contains(jsSrc, "/spice") {
 		t.Errorf("app.js must use the /api/vms/{vmid}/spice endpoint")
+	}
+	if !strings.Contains(jsSrc, `name="disk_size" value="16G"`) || strings.Contains(jsSrc, `"32G"`) {
+		t.Errorf("app.js must default disk_size to 16G in the Create VM modal")
 	}
 
 	if start := strings.Index(htmlSrc, "<script>"); start >= 0 {

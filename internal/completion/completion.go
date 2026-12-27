@@ -782,7 +782,7 @@ _lab() {
         create|init)
             _arguments \
                 '--vmid[Explicit VMID (01-99)]:vmid:' \
-                '--size[qcow2 disk size (e.g. 32G)]:size:(16G 32G 64G 128G)' \
+                '--size[qcow2 disk size (e.g. 16G)]:size:(16G 32G 64G 128G)' \
                 '-s[qcow2 disk size]:size:(16G 32G 64G 128G)' \
                 '--ram[RAM size (e.g. 4G)]:ram:(1G 2G 4G 8G 16G)' \
                 '--smp[Number of vCPUs]:smp:(1 2 4 8)' \

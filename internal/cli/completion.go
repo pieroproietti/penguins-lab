@@ -138,6 +138,53 @@ func completeArchs(toComplete string) []string {
 	return res
 }
 
+func completeArchsAndVMIDs(toComplete string) []string {
+	res := completeArchs(toComplete)
+	paths, err := resolvePaths()
+	if err != nil {
+		return res
+	}
+	vms, err := config.LoadAllVMs(paths)
+	if err != nil {
+		return res
+	}
+	for _, inst := range vms {
+		idStr := config.FormatVMID(inst.VMID)
+		if strings.HasPrefix(idStr, toComplete) {
+			res = append(res, fmt.Sprintf("%s\tVM %s/%s", idStr, inst.Arch, inst.Profile))
+		}
+	}
+	return res
+}
+
+func completeRunningArchsAndVMIDs(toComplete string) []string {
+	res := completeRunningArchs(toComplete)
+	paths, err := resolvePaths()
+	if err != nil {
+		return res
+	}
+	vms, err := config.LoadAllVMs(paths)
+	if err != nil {
+		return res
+	}
+	for _, inst := range vms {
+		idStr := config.FormatVMID(inst.VMID)
+		if !strings.HasPrefix(idStr, toComplete) {
+			continue
+		}
+		cfg, err := config.LoadArch(paths, inst.Arch)
+		if err != nil {
+			continue
+		}
+		if pid, st, running := vm.GetRunningPID(paths, cfg); running {
+			if st.Profile == "" || st.Profile == inst.Profile {
+				res = append(res, fmt.Sprintf("%s\tVM attiva (%s/%s, PID %d)", idStr, inst.Arch, inst.Profile, pid))
+			}
+		}
+	}
+	return res
+}
+
 func completeRunningArchs(toComplete string) []string {
 	paths, err := resolvePaths()
 	if err != nil {
@@ -216,11 +263,13 @@ func completeConnectArgs(args []string, toComplete string) []string {
 
 	switch len(args) {
 	case 0:
-		// Dà priorità a tutte le architetture, evidenziando quelle attive
-		return completeArchs(toComplete)
+		// Suggerisce sia le architetture sia i VMID configurati
+		return completeArchsAndVMIDs(toComplete)
 	case 1:
 		var comps []string
-		comps = append(comps, completeProfiles(toComplete)...)
+		if _, isVMID, _ := config.ParseVMIDArg(args[0]); !isVMID {
+			comps = append(comps, completeProfiles(toComplete)...)
+		}
 		for _, m := range modes {
 			name, _, _ := strings.Cut(m, "\t")
 			if strings.HasPrefix(name, toComplete) {
@@ -229,6 +278,9 @@ func completeConnectArgs(args []string, toComplete string) []string {
 		}
 		return comps
 	case 2:
+		if _, isVMID, _ := config.ParseVMIDArg(args[0]); isVMID {
+			return completeConnectTarget(args[1], defUser, defHost)
+		}
 		if config.IsKnownProfile(paths, args[1]) {
 			var comps []string
 			for _, m := range modes {
@@ -241,7 +293,7 @@ func completeConnectArgs(args []string, toComplete string) []string {
 		}
 		return completeConnectTarget(args[1], defUser, defHost)
 	case 3:
-		if config.IsKnownProfile(paths, args[1]) {
+		if _, isVMID, _ := config.ParseVMIDArg(args[0]); !isVMID && config.IsKnownProfile(paths, args[1]) {
 			return completeConnectTarget(args[2], defUser, defHost)
 		}
 	}

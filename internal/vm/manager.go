@@ -24,6 +24,7 @@ import (
 
 // State descrive lo stato runtime persistito in run/<arch>.yaml per una VM attiva.
 type State struct {
+	VMID      int       `yaml:"vmid,omitempty"`
 	Arch      string    `yaml:"arch"`
 	Profile   string    `yaml:"profile"`
 	PID       int       `yaml:"pid,omitempty"`
@@ -36,9 +37,11 @@ type State struct {
 	StartedAt time.Time `yaml:"started_at"`
 }
 
-// StatusRow sintetizza lo stato di un'architettura per `lab status`.
+// StatusRow sintetizza lo stato di una VM configurata (o di un'architettura senza VM) per `lab status`.
 type StatusRow struct {
+	VMID          int
 	Arch          string
+	Profile       string
 	RuntimeReady  bool
 	RuntimeSource string
 	SSHPort       int
@@ -48,7 +51,7 @@ type StatusRow struct {
 	ActiveProf    string
 	Daemon        bool
 	QMPStatus     string
-	Disks         []string
+	HasDisk       bool
 }
 
 // ResolvedRuntime descrive i percorsi effettivi (isolati in ./runtime o di sistema su Debian) per avviare QEMU.
@@ -67,12 +70,14 @@ type InitOptions struct {
 	Arch       string
 	Profile    string
 	CustomSize string
+	VMID       int
 }
 
 // StartOptions configura `lab start`.
 type StartOptions struct {
 	Arch          string
 	Profile       string
+	VMID          int
 	ISOArg        string
 	CallerPWD     string
 	Daemon        bool
@@ -418,7 +423,7 @@ func ResolveISOPath(paths config.Paths, isoArg, callerPWD string) (string, error
 	return "", fmt.Errorf("ISO non trovata: %s", isoArg)
 }
 
-// Init crea il disco qcow2 e la NVRAM dedicata per <arch>/<profilo>.
+// Init crea il disco qcow2, la NVRAM dedicata e il file vm.yaml (con VMID) per <arch>/<profilo>.
 func Init(paths config.Paths, opts InitOptions, out io.Writer) error {
 	archCfg, err := config.LoadArch(paths, opts.Arch)
 	if err != nil {
@@ -429,6 +434,11 @@ func Init(paths config.Paths, opts InitOptions, out io.Writer) error {
 		profileName = "furnace"
 	}
 	profCfg, err := config.LoadProfile(paths, profileName)
+	if err != nil {
+		return err
+	}
+
+	plannedVMID, isNewID, err := config.PlanVMID(paths, archCfg.Name, profCfg.Name, opts.VMID)
 	if err != nil {
 		return err
 	}
@@ -453,6 +463,16 @@ func Init(paths config.Paths, opts InitOptions, out io.Writer) error {
 		if err := createQcow2(diskPath, size, out); err != nil {
 			return err
 		}
+	}
+
+	vmInst, _, err := config.EnsureVM(paths, archCfg.Name, profCfg.Name, plannedVMID)
+	if err != nil {
+		return err
+	}
+	if isNewID {
+		fmt.Fprintf(out, "==> VMID assegnato: %s (%s/%s)\n", config.FormatVMID(vmInst.VMID), archCfg.Name, profCfg.Name)
+	} else {
+		fmt.Fprintf(out, "==> VMID: %s (%s/%s)\n", config.FormatVMID(vmInst.VMID), archCfg.Name, profCfg.Name)
 	}
 
 	varsTemplate := ""
@@ -621,6 +641,10 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 		return err
 	}
 
+	if _, _, err := config.PlanVMID(paths, archCfg.Name, profCfg.Name, opts.VMID); err != nil {
+		return err
+	}
+
 	// Applica eventuali override da flag CLI
 	if opts.RAMOverride != "" {
 		profCfg.RAM = opts.RAMOverride
@@ -664,23 +688,31 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 	diskPath := filepath.Join(vmDir, "disk.qcow2")
 	varsPath := filepath.Join(vmDir, "vars.fd")
 
-	if err := os.MkdirAll(vmDir, 0o775); err != nil {
+	if _, err := os.Stat(diskPath); os.IsNotExist(err) {
+		if !profCfg.AutoCreate {
+			return fmt.Errorf("disco non trovato per '%s/%s': %s\nCrea il disco con './lab init %s %s' oppure usa il profilo 'test'",
+				archCfg.Name, profCfg.Name, diskPath, archCfg.Name, profCfg.Name)
+		}
+		if err := os.MkdirAll(vmDir, 0o775); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "==> Creazione disco vuoto %s (%s)...\n", diskPath, profCfg.DiskSize)
+		if err := createQcow2(diskPath, profCfg.DiskSize, out); err != nil {
+			return err
+		}
+	} else if err := os.MkdirAll(vmDir, 0o775); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(paths.RunDir, 0o775); err != nil {
 		return err
 	}
 
-	if _, err := os.Stat(diskPath); os.IsNotExist(err) {
-		if profCfg.AutoCreate {
-			fmt.Fprintf(out, "==> Creazione disco vuoto %s (%s)...\n", diskPath, profCfg.DiskSize)
-			if err := createQcow2(diskPath, profCfg.DiskSize, out); err != nil {
-				return err
-			}
-		} else {
-			return fmt.Errorf("disco non trovato per '%s/%s': %s\nCrea il disco con './lab init %s %s' oppure usa il profilo 'test'",
-				archCfg.Name, profCfg.Name, diskPath, archCfg.Name, profCfg.Name)
-		}
+	vmInst, isNewID, err := config.EnsureVM(paths, archCfg.Name, profCfg.Name, opts.VMID)
+	if err != nil {
+		return err
+	}
+	if isNewID {
+		fmt.Fprintf(out, "==> VMID assegnato: %s (%s/%s)\n", config.FormatVMID(vmInst.VMID), archCfg.Name, profCfg.Name)
 	}
 
 	if _, err := os.Stat(varsPath); os.IsNotExist(err) {
@@ -701,6 +733,7 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 	qemuArgs := buildQemuArgsWith(rt, useKVM, archCfg, profCfg, diskPath, varsPath, isoPath, pidFile, qmpSock, logFile, opts.Daemon)
 
 	st := State{
+		VMID:      vmInst.VMID,
 		Arch:      archCfg.Name,
 		Profile:   profCfg.Name,
 		SSHPort:   archCfg.SSHPort,
@@ -727,8 +760,8 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 	if useKVM {
 		modeLabel += ", KVM"
 	}
-	fmt.Fprintf(out, "==> Avvio %s/%s [%s] (%d vCPU, %s RAM, SSH %s:%d, SPICE %s:%d)...\n",
-		archCfg.Name, profCfg.Name, modeLabel, profCfg.SMP, profCfg.RAM, profCfg.SSHBind, archCfg.SSHPort, profCfg.VNCHost, vncPort)
+	fmt.Fprintf(out, "==> Avvio [vmid %s] %s/%s [%s] (%d vCPU, %s RAM, SSH %s:%d, SPICE %s:%d)...\n",
+		config.FormatVMID(vmInst.VMID), archCfg.Name, profCfg.Name, modeLabel, profCfg.SMP, profCfg.RAM, profCfg.SSHBind, archCfg.SSHPort, profCfg.VNCHost, vncPort)
 	if archCfg.HostArch != "" && archCfg.HostArch == runtime.GOARCH && !useKVM {
 		fmt.Fprintln(out, "==> Nota: /dev/kvm non accessibile, avvio in emulazione software TCG (esegui './lab setup' per verificare KVM).")
 	}
@@ -757,10 +790,10 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 				_ = saveState(paths, st)
 			}
 		}
-		fmt.Fprintf(out, "==> VM '%s/%s' attiva in background (PID %d).\n", archCfg.Name, profCfg.Name, st.PID)
-		fmt.Fprintf(out, "    - Log seriale: ./lab logs %s -f\n", archCfg.Name)
-		fmt.Fprintf(out, "    - Connessione: ./lab connect %s\n", archCfg.Name)
-		fmt.Fprintf(out, "    - Arresto:     ./lab stop %s\n", archCfg.Name)
+		fmt.Fprintf(out, "==> VM '%s/%s' (vmid %s) attiva in background (PID %d).\n", archCfg.Name, profCfg.Name, config.FormatVMID(vmInst.VMID), st.PID)
+		fmt.Fprintf(out, "    - Log seriale: ./lab logs %s -f\n", config.FormatVMID(vmInst.VMID))
+		fmt.Fprintf(out, "    - Connessione: ./lab connect %s\n", config.FormatVMID(vmInst.VMID))
+		fmt.Fprintf(out, "    - Arresto:     ./lab stop %s\n", config.FormatVMID(vmInst.VMID))
 		return nil
 	}
 
@@ -790,6 +823,30 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 	signal.Stop(sigCh)
 	cleanupRunFiles(paths, archCfg.Name)
 	return runErr
+}
+
+// StopByVMID arresta la VM identificata da vmid, verificando che sull'architettura non sia attivo un altro profilo.
+func StopByVMID(paths config.Paths, vmid int, opts StopOptions, out io.Writer) error {
+	inst, err := config.ResolveVMID(paths, vmid)
+	if err != nil {
+		return err
+	}
+	archCfg, err := config.LoadArch(paths, inst.Arch)
+	if err != nil {
+		return err
+	}
+	pid, st, running := GetRunningPID(paths, archCfg)
+	if !running {
+		fmt.Fprintf(out, "==> [vmid %s - %s/%s] Nessun processo %s in esecuzione.\n",
+			config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, archCfg.QemuBin)
+		cleanupRunFiles(paths, archCfg.Name)
+		return nil
+	}
+	if st.Profile != "" && st.Profile != inst.Profile {
+		return fmt.Errorf("la VM %s ('%s/%s') non è in esecuzione (sull'architettura '%s' è attiva '%s/%s', PID %d)",
+			config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, inst.Arch, inst.Arch, st.Profile, pid)
+	}
+	return StopOne(paths, inst.Arch, opts, out)
 }
 
 // StopOne arresta in modo pulito una singola architettura (QMP system_powerdown -> SIGTERM -> SIGKILL).
@@ -909,85 +966,155 @@ func Reset(paths config.Paths, arch, profile string, force bool, in io.Reader, o
 	return nil
 }
 
-// CollectStatus raccoglie lo stato completo di tutte le architetture configurate.
+// CollectStatus raccoglie lo stato completo di tutte le VM configurate e delle architetture disponibili.
 func CollectStatus(paths config.Paths) ([]StatusRow, error) {
 	archs, err := config.ListArchs(paths)
 	if err != nil {
 		return nil, err
 	}
-	profiles, err := config.ListProfiles(paths)
+	config.SortArchsByRange(archs)
+
+	instances, err := config.LoadAllVMs(paths)
 	if err != nil {
 		return nil, err
 	}
+	vmsByArch := make(map[string][]config.VMInstance)
+	for _, inst := range instances {
+		vmsByArch[inst.Arch] = append(vmsByArch[inst.Arch], inst)
+	}
 
-	rows := make([]StatusRow, 0, len(archs))
+	var rows []StatusRow
 	for _, a := range archs {
 		archCfg, err := config.LoadArch(paths, a)
 		if err != nil {
 			return nil, err
 		}
-
 		rt, rtOK := ResolveRuntime(paths, archCfg)
-		row := StatusRow{
-			Arch:          a,
-			RuntimeReady:  rtOK,
-			RuntimeSource: rt.Source,
-			SSHPort:       archCfg.SSHPort,
-			VNCPort:       archCfg.VNCPort(),
-		}
 
-		if pid, st, running := GetRunningPID(paths, archCfg); running {
-			row.Running = true
-			row.PID = pid
-			row.ActiveProf = st.Profile
-			row.Daemon = st.Daemon
-			if st.SSHPort > 0 {
-				row.SSHPort = st.SSHPort
-			}
-			if st.VNCPort > 0 {
-				row.VNCPort = st.VNCPort
-			}
+		pid, st, running := GetRunningPID(paths, archCfg)
+		qmpSt := ""
+		if running {
 			qmpSock := st.QMPSocket
 			if qmpSock == "" {
 				qmpSock = qmpSocketPath(paths, a)
 			}
-			if qst, err := qmp.QueryStatus(qmpSock, 400*time.Millisecond); err == nil {
-				row.QMPStatus = qst
+			if q, err := qmp.QueryStatus(qmpSock, 400*time.Millisecond); err == nil {
+				qmpSt = q
 			}
 		}
 
-		for _, p := range profiles {
-			disk := filepath.Join(paths.VMsDir, a, p, "disk.qcow2")
-			if st, err := os.Stat(disk); err == nil && !st.IsDir() {
-				row.Disks = append(row.Disks, p)
+		archVMs := vmsByArch[a]
+		if len(archVMs) == 0 {
+			row := StatusRow{
+				VMID:          0,
+				Arch:          a,
+				Profile:       "",
+				RuntimeReady:  rtOK,
+				RuntimeSource: rt.Source,
+				SSHPort:       archCfg.SSHPort,
+				VNCPort:       archCfg.VNCPort(),
+				Running:       running,
+				PID:           pid,
+				ActiveProf:    st.Profile,
+				Daemon:        st.Daemon,
+				QMPStatus:     qmpSt,
 			}
+			if running {
+				if st.SSHPort > 0 {
+					row.SSHPort = st.SSHPort
+				}
+				if st.VNCPort > 0 {
+					row.VNCPort = st.VNCPort
+				}
+			}
+			rows = append(rows, row)
+			continue
 		}
 
-		rows = append(rows, row)
+		for _, inst := range archVMs {
+			isThisRunning := running && (st.Profile == inst.Profile || (st.Profile == "" && st.VMID == inst.VMID))
+			row := StatusRow{
+				VMID:          inst.VMID,
+				Arch:          a,
+				Profile:       inst.Profile,
+				RuntimeReady:  rtOK,
+				RuntimeSource: rt.Source,
+				SSHPort:       archCfg.SSHPort,
+				VNCPort:       archCfg.VNCPort(),
+				HasDisk:       inst.HasDisk,
+			}
+			if isThisRunning {
+				row.Running = true
+				row.PID = pid
+				row.ActiveProf = inst.Profile
+				row.Daemon = st.Daemon
+				row.QMPStatus = qmpSt
+				if st.SSHPort > 0 {
+					row.SSHPort = st.SSHPort
+				}
+				if st.VNCPort > 0 {
+					row.VNCPort = st.VNCPort
+				}
+			}
+			rows = append(rows, row)
+		}
 	}
 	return rows, nil
 }
 
 // Connect sostituisce il processo corrente (exec) con il client richiesto (ssh, remote-viewer o tunnel).
-func Connect(paths config.Paths, arch string, extraArgs []string, out io.Writer) error {
-	archCfg, err := config.LoadArch(paths, arch)
-	if err != nil {
-		return err
-	}
+// target può essere il nome di un'architettura (<arch>) oppure un identificativo numerico (<vmid>, es. 1 o 01).
+func Connect(paths config.Paths, target string, extraArgs []string, out io.Writer) error {
 	defaults, err := config.LoadDefaults(paths)
 	if err != nil {
 		return err
 	}
 
-	_, activeState, running := GetRunningPID(paths, archCfg)
-	profile := activeState.Profile
-	if profile == "" {
-		profile = "furnace"
+	var (
+		archCfg         config.ArchConfig
+		running         bool
+		activeState     State
+		profile         string
+		resolvedVMID    int
+		hasExplicitVMID bool
+	)
+
+	if id, isVMID, err := config.ParseVMIDArg(target); err != nil {
+		return err
+	} else if isVMID {
+		inst, err := config.ResolveVMID(paths, id)
+		if err != nil {
+			return err
+		}
+		archCfg, err = config.LoadArch(paths, inst.Arch)
+		if err != nil {
+			return err
+		}
+		_, activeState, running = GetRunningPID(paths, archCfg)
+		if running && activeState.Profile != "" && activeState.Profile != inst.Profile {
+			return fmt.Errorf("la VM %s ('%s/%s') non è in esecuzione (sull'architettura '%s' è attiva '%s/%s')",
+				config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, inst.Arch, inst.Arch, activeState.Profile)
+		}
+		profile = inst.Profile
+		resolvedVMID = inst.VMID
+		hasExplicitVMID = true
+	} else {
+		archCfg, err = config.LoadArch(paths, target)
+		if err != nil {
+			return err
+		}
+		_, activeState, running = GetRunningPID(paths, archCfg)
+		profile = activeState.Profile
+		if profile == "" {
+			profile = "furnace"
+		}
 	}
 
 	args := extraArgs
-	if len(args) > 0 && config.IsKnownProfile(paths, args[0]) {
+	if !hasExplicitVMID && len(args) > 0 && config.IsKnownProfile(paths, args[0]) {
 		profile = args[0]
+		args = args[1:]
+	} else if hasExplicitVMID && len(args) > 0 && args[0] == profile {
 		args = args[1:]
 	}
 
@@ -1034,19 +1161,24 @@ func Connect(paths config.Paths, arch string, extraArgs []string, out io.Writer)
 	var bin string
 	var argv []string
 
+	vmLabel := fmt.Sprintf("%s/%s", archCfg.Name, profCfg.Name)
+	if resolvedVMID > 0 {
+		vmLabel = fmt.Sprintf("vmid %s - %s/%s", config.FormatVMID(resolvedVMID), archCfg.Name, profCfg.Name)
+	}
+
 	switch mode {
 	case "viewer":
 		url := fmt.Sprintf("spice://%s:%d", profCfg.VNCHost, vncPort)
-		fmt.Fprintf(out, "==> Apertura remote-viewer (%s/%s) su %s...\n", archCfg.Name, profCfg.Name, url)
+		fmt.Fprintf(out, "==> Apertura remote-viewer (%s) su %s...\n", vmLabel, url)
 		bin = "remote-viewer"
 		argv = []string{"remote-viewer", url}
 	case "tunnel":
-		fmt.Fprintf(out, "==> Apertura tunnel SSH SPICE locale %d -> %s:127.0.0.1:%d\n", vncPort, tunnelTarget, vncPort)
+		fmt.Fprintf(out, "==> Apertura tunnel SSH SPICE locale %d -> %s:127.0.0.1:%d (%s)\n", vncPort, tunnelTarget, vncPort, vmLabel)
 		fmt.Fprintf(out, "    (In un altro terminale apri: remote-viewer spice://127.0.0.1:%d)\n", vncPort)
 		bin = "ssh"
 		argv = []string{"ssh", "-N", "-L", fmt.Sprintf("%d:127.0.0.1:%d", vncPort, vncPort), tunnelTarget}
 	default:
-		fmt.Fprintf(out, "==> SSH (%s/%s): %s@127.0.0.1:%d...\n", archCfg.Name, profCfg.Name, sshUser, sshPort)
+		fmt.Fprintf(out, "==> SSH (%s): %s@127.0.0.1:%d...\n", vmLabel, sshUser, sshPort)
 		bin = "ssh"
 		argv = []string{
 			"ssh",

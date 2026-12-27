@@ -10,11 +10,51 @@ import (
 	"github.com/pieroproietti/penguins-lab/internal/vm"
 )
 
+// ResolveResetArgs risolve gli argomenti di `lab reset`/`lab destroy` accettando `<vmid>` oppure `<arch> [profilo]`.
+func ResolveResetArgs(paths config.Paths, args []string) (arch, profile string, err error) {
+	if len(args) == 0 {
+		return "", "", fmt.Errorf("specifica <arch> [profilo] oppure <vmid>")
+	}
+	if id, isVMID, err := config.ParseVMIDArg(args[0]); err != nil {
+		return "", "", err
+	} else if isVMID {
+		if len(args) > 1 {
+			return "", "", fmt.Errorf("con <vmid> il profilo è già implicito (uso: ./lab reset <vmid>)")
+		}
+		inst, err := config.ResolveVMID(paths, id)
+		if err != nil {
+			return "", "", err
+		}
+		return inst.Arch, inst.Profile, nil
+	}
+
+	profile = "test"
+	if len(args) >= 2 {
+		profile = args[1]
+	}
+	return args[0], profile, nil
+}
+
+// ResolveLogsTarget risolve `<arch>` oppure `<vmid>` nell'architettura di cui leggere il log seriale.
+func ResolveLogsTarget(paths config.Paths, target string) (string, error) {
+	if id, isVMID, err := config.ParseVMIDArg(target); err != nil {
+		return "", err
+	} else if isVMID {
+		inst, err := config.ResolveVMID(paths, id)
+		if err != nil {
+			return "", err
+		}
+		return inst.Arch, nil
+	}
+	return target, nil
+}
+
 func newConnectCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "connect <arch> [profilo] [ssh|viewer|tunnel] [utente|host]",
-		Short: "Connette via ssh (default), viewer (SPICE) o tunnel SPICE",
-		Args:  cobra.RangeArgs(1, 4),
+		Use:     "connect <arch|vmid> [profilo] [ssh|viewer|tunnel] [utente|host]",
+		Aliases: []string{"ssh"},
+		Short:   "Connette via ssh (default), viewer (SPICE) o tunnel SPICE per <arch> o <vmid>",
+		Args:    cobra.RangeArgs(1, 4),
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			return completeConnectArgs(args, toComplete), cobra.ShellCompDirectiveNoFileComp
 		},
@@ -35,25 +75,29 @@ func newLogsCmd() *cobra.Command {
 	)
 
 	cmd := &cobra.Command{
-		Use:   "logs <arch>",
+		Use:   "logs <arch|vmid>",
 		Short: "Mostra o segue il log seriale di una VM avviata in background",
 		Args:  cobra.ExactArgs(1),
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			if len(args) > 0 {
 				return nil, cobra.ShellCompDirectiveNoFileComp
 			}
-			running := completeRunningArchs(toComplete)
+			running := completeRunningArchsAndVMIDs(toComplete)
 			if len(running) > 0 {
 				return running, cobra.ShellCompDirectiveNoFileComp
 			}
-			return completeArchs(toComplete), cobra.ShellCompDirectiveNoFileComp
+			return completeArchsAndVMIDs(toComplete), cobra.ShellCompDirectiveNoFileComp
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			paths, err := resolvePaths()
 			if err != nil {
 				return err
 			}
-			return vm.TailLogs(paths, args[0], linesFlag, followFlag, cmd.OutOrStdout())
+			arch, err := ResolveLogsTarget(paths, args[0])
+			if err != nil {
+				return err
+			}
+			return vm.TailLogs(paths, arch, linesFlag, followFlag, cmd.OutOrStdout())
 		},
 	}
 
@@ -70,14 +114,14 @@ func newStopCmd() *cobra.Command {
 	)
 
 	cmd := &cobra.Command{
-		Use:   "stop <arch|all>",
+		Use:   "stop <arch|vmid|all>",
 		Short: "Arresta in modo pulito la VM attiva (QMP -> SIGTERM -> SIGKILL)",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if allFlag {
 				return nil
 			}
 			if len(args) != 1 {
-				return fmt.Errorf("specifica un'architettura oppure '--all' (uso: ./lab stop <arch|--all>)")
+				return fmt.Errorf("specifica <arch>, <vmid> oppure '--all' (uso: ./lab stop <arch|vmid|--all>)")
 			}
 			return nil
 		},
@@ -85,14 +129,14 @@ func newStopCmd() *cobra.Command {
 			if len(args) > 0 || allFlag {
 				return nil, cobra.ShellCompDirectiveNoFileComp
 			}
-			running := completeRunningArchs(toComplete)
+			running := completeRunningArchsAndVMIDs(toComplete)
 			if len(running) > 0 {
 				if len(running) > 1 {
 					running = append(running, "all\tFerma tutte le VM attive")
 				}
 				return running, cobra.ShellCompDirectiveNoFileComp
 			}
-			comps := completeArchs(toComplete)
+			comps := completeArchsAndVMIDs(toComplete)
 			comps = append(comps, "all\tTutte le architetture")
 			return comps, cobra.ShellCompDirectiveNoFileComp
 		},
@@ -124,6 +168,12 @@ func newStopCmd() *cobra.Command {
 				return nil
 			}
 
+			if id, isVMID, err := config.ParseVMIDArg(target); err != nil {
+				return err
+			} else if isVMID {
+				return vm.StopByVMID(paths, id, opts, cmd.OutOrStdout())
+			}
+
 			return vm.StopOne(paths, target, opts, cmd.OutOrStdout())
 		},
 	}
@@ -138,14 +188,18 @@ func newResetCmd() *cobra.Command {
 	var forceFlag bool
 
 	cmd := &cobra.Command{
-		Use:   "reset <arch> [profilo]",
-		Short: "Elimina disco e NVRAM della VM (default profilo: test)",
-		Args:  cobra.RangeArgs(1, 2),
+		Use:     "reset <arch|vmid> [profilo]",
+		Aliases: []string{"destroy"},
+		Short:   "Elimina disco, NVRAM e metadati della VM (default profilo: test)",
+		Args:    cobra.RangeArgs(1, 2),
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			switch len(args) {
 			case 0:
-				return completeArchs(toComplete), cobra.ShellCompDirectiveNoFileComp
+				return completeArchsAndVMIDs(toComplete), cobra.ShellCompDirectiveNoFileComp
 			case 1:
+				if _, isVMID, _ := config.ParseVMIDArg(args[0]); isVMID {
+					return nil, cobra.ShellCompDirectiveNoFileComp
+				}
 				return completeProfiles(toComplete), cobra.ShellCompDirectiveNoFileComp
 			default:
 				return nil, cobra.ShellCompDirectiveNoFileComp
@@ -156,11 +210,11 @@ func newResetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			profile := "test"
-			if len(args) >= 2 {
-				profile = args[1]
+			arch, profile, err := ResolveResetArgs(paths, args)
+			if err != nil {
+				return err
 			}
-			return vm.Reset(paths, args[0], profile, forceFlag, cmd.InOrStdin(), cmd.OutOrStdout())
+			return vm.Reset(paths, arch, profile, forceFlag, cmd.InOrStdin(), cmd.OutOrStdout())
 		},
 	}
 

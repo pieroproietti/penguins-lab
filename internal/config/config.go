@@ -112,6 +112,7 @@ func (a ArchConfig) VNCPort() int {
 type ProfileConfig struct {
 	Name             string `yaml:"-"`
 	Description      string `yaml:"description,omitempty"`
+	VMID             int    `yaml:"vmid,omitempty"`
 	SMP              int    `yaml:"smp"`
 	RAM              string `yaml:"ram"`
 	DiskSize         string `yaml:"disk_size"`
@@ -249,6 +250,11 @@ func LoadDefaults(paths Paths) (ProfileConfig, error) {
 		return ProfileConfig{}, fmt.Errorf("parsing %s: %w", defaultPath, err)
 	}
 	applyEnvOverrides(&cfg)
+	if cfg.VMID != 0 {
+		if err := ValidateVMID(cfg.VMID); err != nil {
+			return ProfileConfig{}, fmt.Errorf("%s: %w", defaultPath, err)
+		}
+	}
 	return cfg, nil
 }
 
@@ -279,10 +285,20 @@ func LoadProfile(paths Paths, profile string) (ProfileConfig, error) {
 	}
 	cfg.Name = profile
 	applyEnvOverrides(&cfg)
+	if cfg.VMID != 0 {
+		if err := ValidateVMID(cfg.VMID); err != nil {
+			return ProfileConfig{}, fmt.Errorf("%s: %w", profPath, err)
+		}
+	}
 	return cfg, nil
 }
 
 func applyEnvOverrides(cfg *ProfileConfig) {
+	if v := os.Getenv("VMID"); v != "" {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			cfg.VMID = n
+		}
+	}
 	if v := os.Getenv("SMP"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			cfg.SMP = n

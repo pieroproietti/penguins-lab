@@ -4,16 +4,17 @@ Laboratorio portabile scritto in **Go** per eseguire, installare e testare siste
 
 ---
 
-## Architetture e porte predefinite
+## Architetture, porte e fasce VMID
 
-Ogni architettura ha porte dedicate così da poter eseguire **più architetture in contemporanea**:
+Ogni architettura ha porte dedicate e una fascia `VMID` riservata (`01–99`, separata dal range `100+` di Proxmox VE) così da poter eseguire e indirizzare **più architetture in contemporanea** sia tramite `<arch> [profilo]` sia direttamente per `<vmid>` (es. `./lab start 01`, `./lab ssh 40`, `./lab stop 60`):
 
-| Architettura | Binario QEMU | Macchina / CPU | SSH (`0.0.0.0`) | SPICE (`127.0.0.1`) | Note firmware |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `riscv64` | `qemu-system-riscv64` | `virt,acpi=off` / `rv64` | `2264` | `5901` (`:1`) | [archs/riscv64/README.md](archs/riscv64/README.md) |
-| `arm64` | `qemu-system-aarch64` | `virt` / `cortex-a72` | `2265` | `5902` (`:2`) | [archs/arm64/README.md](archs/arm64/README.md) |
-| `loongarch64` | `qemu-system-loongarch64` | `virt` / `la464` | `2266` | `5903` (`:3`) | [archs/loongarch64/README.md](archs/loongarch64/README.md) |
-| `amd64` (`x86_64`) | `qemu-system-x86_64` | `q35` / `host` (KVM) o `max` (TCG) | `2267` | `5904` (`:4`) | [archs/amd64/README.md](archs/amd64/README.md) |
+| Architettura | Fascia `VMID` | Binario QEMU | Macchina / CPU | SSH (`0.0.0.0`) | SPICE (`127.0.0.1`) | Note firmware |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `amd64` (`x86_64`) | `01–19` | `qemu-system-x86_64` | `q35` / `host` (KVM) o `max` (TCG) | `2267` | `5904` (`:4`) | [archs/amd64/README.md](archs/amd64/README.md) |
+| `arm64` | `20–39` | `qemu-system-aarch64` | `virt` / `cortex-a72` | `2265` | `5902` (`:2`) | [archs/arm64/README.md](archs/arm64/README.md) |
+| `riscv64` | `40–59` | `qemu-system-riscv64` | `virt,acpi=off` / `rv64` | `2264` | `5901` (`:1`) | [archs/riscv64/README.md](archs/riscv64/README.md) |
+| `loongarch64` | `60–79` | `qemu-system-loongarch64` | `virt` / `la464` | `2266` | `5903` (`:3`) | [archs/loongarch64/README.md](archs/loongarch64/README.md) |
+| *(altre/custom)* | `80–99` | — | — | — | — | — |
 
 ---
 
@@ -74,17 +75,18 @@ Scarica i `.deb` ufficiali Debian ed estrae eseguibili, librerie condivise e tem
 ln -s /var/lib/vz/template/iso iso
 ```
 
-### 2. Avviare una VM (foreground o background `-d`)
+### 2. Avviare una VM (per `<arch> [profilo]` oppure per `<vmid>`)
 
 ```bash
-# Avvia la VM di test facendo boot da una ISO (crea automaticamente disco 32G e NVRAM)
+# Avvia la VM di test facendo boot da una ISO (assegna automaticamente il primo VMID libero nel range)
 ./lab start riscv64 test iso/immagine-riscv64.iso
 
-# Avvia la VM principale 'furnace' in background (-d/--daemon) con console seriale su log
-./lab start riscv64 furnace -d
+# Avvia una VM esistente direttamente tramite il suo VMID (con o senza zero iniziale: 40, 01, 1...)
+./lab start 40 -d
+./lab up 01 iso/immagine-amd64.iso -d
 
-# Segui in tempo reale il boot seriale (OpenSBI / EDK2 UEFI / kernel Linux)
-./lab logs riscv64 -f
+# Segui in tempo reale il boot seriale tramite architettura o VMID
+./lab logs 40 -f
 
 # Override al volo di RAM, vCPU o device grafico
 ./lab start arm64 test iso/immagine-arm64.iso -d --ram 8G --smp 8
@@ -93,31 +95,34 @@ ln -s /var/lib/vz/template/iso iso
 ### 3. Collegarsi (SSH, SPICE o tunnel remoto)
 
 ```bash
-# SSH con utente predefinito (artisan)
+# SSH con utente predefinito (artisan) tramite architettura o VMID (alias 'ssh' supportato)
 ./lab connect riscv64
+./lab ssh 40
 
 # SSH specificando utente (es. root)
-./lab connect riscv64 root
+./lab ssh 40 root
 
 # Apertura grafica locale SPICE con remote-viewer (copia/incolla bidirezionale via spice-vdagent nel guest)
-./lab connect riscv64 viewer
+./lab connect 40 viewer
 
-# Da una workstation esterna: apre il tunnel SSH per la porta SPICE dell'architettura
-./lab connect riscv64 tunnel
+# Da una workstation esterna: apre il tunnel SSH per la porta SPICE della VM
+./lab connect 40 tunnel
 ```
 
-### 4. Fermare o resettare una VM
+### 4. Fermare o eliminare una VM
 
 ```bash
-# Arresto pulito: prova prima lo shutdown ACPI/QMP del guest, poi SIGTERM e fallback SIGKILL
+# Arresto pulito per architettura o per VMID: ACPI/QMP -> SIGTERM -> SIGKILL
+./lab stop 40
 ./lab stop riscv64
 ./lab stop --all
 
 # Arresto immediato QEMU (salta l'attesa ACPI QMP e invia subito SIGTERM)
-./lab stop riscv64 --force
+./lab stop 40 --force
 
-# Reset completo (disco + NVRAM UEFI) della VM di test
+# Reset / rimozione completa (disco + NVRAM UEFI + vm.yaml) per architettura/profilo o VMID
 ./lab reset riscv64 test
+./lab destroy 41
 ```
 
 ### 5. Autocomplete Shell (Bash, Zsh, Fish)
@@ -154,7 +159,7 @@ penguins-lab/
 │   └── test.yaml              # Profilo VM effimero
 ├── Makefile                   # Target rapidi (make build, make test, make clean)
 ├── runtime/                   # [gitignored] Binari QEMU, lib/, share/qemu/ e firmware/ template
-├── vms/<arch>/<profilo>/      # [gitignored] disk.qcow2 e vars.fd mutabile della singola VM
+├── vms/<arch>/<profilo>/      # [gitignored] vm.yaml (vmid), disk.qcow2 e vars.fd della singola VM
 └── run/                       # [gitignored] PID, stato YAML, socket QMP e log seriali
 ```
 

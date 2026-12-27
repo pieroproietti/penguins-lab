@@ -22,14 +22,14 @@ su Proxmox (o senza privilegi di root) puoi scaricare ed estrarre runtime QEMU i
 Gestisce dischi qcow2 e NVRAM dedicate per profilo (furnace, test) ed esegue più architetture
 in contemporanea (amd64, arm64, loongarch64, riscv64) in foreground o in background (-d/--daemon) con QMP.`,
 		Example: `  ./lab setup
+  ./lab init amd64 furnace
+  ./lab start 01 -d
   ./lab start amd64 test iso/egg-debian-amd64.iso
-  ./lab bootstrap riscv64
-  ./lab start riscv64 furnace -d
-  ./lab logs riscv64 -f
-  ./lab connect amd64
-  ./lab connect amd64 viewer
-  ./lab stop amd64
-  ./lab reset amd64 test`,
+  ./lab status
+  ./lab ssh 01
+  ./lab connect 01 viewer
+  ./lab stop 01
+  ./lab destroy 02`,
 	}
 
 	rootCmd.AddCommand(

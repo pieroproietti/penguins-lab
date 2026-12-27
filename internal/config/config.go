@@ -24,69 +24,6 @@ const (
 
 var validProfileRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
-// Paths raccoglie le directory principali del laboratorio penguins-lab.
-type Paths struct {
-	LabDir     string
-	ArchsDir   string
-	ISODir     string
-	RuntimeDir string
-	VMsDir     string
-	RunDir     string
-}
-
-// NewPaths costruisce tutti i percorsi a partire dalla directory radice del progetto.
-func NewPaths(labDir string) Paths {
-	return Paths{
-		LabDir:     labDir,
-		ArchsDir:   filepath.Join(labDir, "archs"),
-		ISODir:     filepath.Join(labDir, "iso"),
-		RuntimeDir: filepath.Join(labDir, "runtime"),
-		VMsDir:     filepath.Join(labDir, "vms"),
-		RunDir:     filepath.Join(labDir, "run"),
-	}
-}
-
-// FindLabDir individua la directory radice di penguins-lab tramite PENGUINS_LAB_DIR,
-// la posizione del binario `lab` oppure risalendo dalla working directory corrente.
-func FindLabDir() (string, error) {
-	if envDir := strings.TrimSpace(os.Getenv("PENGUINS_LAB_DIR")); envDir != "" {
-		if abs, err := filepath.Abs(envDir); err == nil && isLabRoot(abs) {
-			return abs, nil
-		}
-	}
-
-	if exe, err := os.Executable(); err == nil {
-		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-			exe = resolved
-		}
-		exeDir := filepath.Dir(exe)
-		if isLabRoot(exeDir) {
-			return exeDir, nil
-		}
-	}
-
-	if cwd, err := os.Getwd(); err == nil {
-		dir := cwd
-		for {
-			if isLabRoot(dir) {
-				return dir, nil
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				break
-			}
-			dir = parent
-		}
-	}
-
-	return "", fmt.Errorf("impossibile individuare la directory penguins-lab ('archs/' non trovata)")
-}
-
-func isLabRoot(dir string) bool {
-	st, err := os.Stat(filepath.Join(dir, "archs"))
-	return err == nil && st.IsDir()
-}
-
 // ArchConfig descrive la configurazione dichiarativa YAML di una singola architettura QEMU.
 type ArchConfig struct {
 	Name             string   `yaml:"-"`
@@ -145,6 +82,9 @@ func ValidateProfile(profile string) error {
 func ListArchs(paths Paths) ([]string, error) {
 	entries, err := os.ReadDir(paths.ArchsDir)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("directory architetture %s non trovata (esegui 'sudo make install' o usa --home <path>)", paths.ArchsDir)
+		}
 		return nil, err
 	}
 	var archs []string
@@ -171,7 +111,10 @@ func LoadArch(paths Paths, arch string) (ArchConfig, error) {
 	data, err := os.ReadFile(confPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			avail, _ := ListArchs(paths)
+			avail, listErr := ListArchs(paths)
+			if listErr != nil {
+				return ArchConfig{}, listErr
+			}
 			return ArchConfig{}, fmt.Errorf("architettura sconosciuta %q (disponibili: %s)", arch, strings.Join(avail, ", "))
 		}
 		return ArchConfig{}, fmt.Errorf("lettura %s: %w", confPath, err)

@@ -16,33 +16,43 @@ import (
 
 // App incapsula gli stream I/O e la risoluzione percorsi per la CLI `lab`.
 type App struct {
-	PathsFinder func() (config.Paths, error)
-	In          io.Reader
-	Out         io.Writer
-	Err         io.Writer
+	PathsFinder   func() (config.Paths, error)
+	PathsWithHome func(home string) (config.Paths, error)
+	In            io.Reader
+	Out           io.Writer
+	Err           io.Writer
 }
 
 // Execute esegue la CLI con os.Args[1:] e gli stream standard del processo.
 func Execute() error {
 	app := App{
-		PathsFinder: defaultPaths,
-		In:          os.Stdin,
-		Out:         os.Stdout,
-		Err:         os.Stderr,
+		PathsWithHome: config.ResolvePaths,
+		In:            os.Stdin,
+		Out:           os.Stdout,
+		Err:           os.Stderr,
 	}
 	return app.Run(os.Args[1:])
 }
 
-func defaultPaths() (config.Paths, error) {
-	dir, err := config.FindLabDir()
-	if err != nil {
-		return config.Paths{}, err
-	}
-	return config.NewPaths(dir), nil
-}
-
-// Run instrada il sottocomando CLI richiesto.
+// Run instrada il sottocomando CLI richiesto applicando eventuali opzioni globali (es. --home).
 func (a App) Run(args []string) error {
+	home, restArgs, err := extractGlobalFlags(args)
+	if err != nil {
+		return err
+	}
+	args = restArgs
+
+	origFinder := a.PathsFinder
+	a.PathsFinder = func() (config.Paths, error) {
+		if a.PathsWithHome != nil {
+			return a.PathsWithHome(home)
+		}
+		if home != "" || origFinder == nil {
+			return config.ResolvePaths(home)
+		}
+		return origFinder()
+	}
+
 	if len(args) == 0 {
 		a.printUsage()
 		return nil
@@ -84,7 +94,12 @@ func (a App) printUsage() {
 	fmt.Fprint(a.Out, `Penguins Lab — Orchestratore QEMU/KVM multi-architettura in stile Proxmox VE
 
 Uso:
-  lab <comando> [argomenti] [opzioni]
+  lab [--home <path>] <comando> [argomenti] [opzioni]
+
+Opzioni globali e variabili d'ambiente:
+  --home <path>                        Sovrascrive la directory radice dei dati (e, se presenti, iso/, archs/, runtime/)
+  PENGUINS_LAB_HOME                    Equivalente via ambiente di --home <path>
+  PENGUINS_LAB_ISO_DIR                 Forza la directory delle immagini ISO
 
 Comandi (<target> accetta sia <vmid> es. 10 o 01, sia <arch> <profilo>):
   start [--addr 127.0.0.1:7006]        Avvia la Web UI in background (run/web.pid, run/web.log)
@@ -577,6 +592,31 @@ func (a App) runWeb(args []string) error {
 		return err
 	}
 	return web.ListenAndServe(paths, web.Options{Addr: addr}, a.Out)
+}
+
+func extractGlobalFlags(args []string) (home string, rest []string, err error) {
+	rest = make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		if tok == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		if tok == "--home" || strings.HasPrefix(tok, "--home=") {
+			val, next, flagErr := takeFlagVal(args, i, "--home")
+			if flagErr != nil {
+				return "", nil, flagErr
+			}
+			if val == "" {
+				return "", nil, fmt.Errorf("valore mancante per --home")
+			}
+			home = val
+			i = next
+			continue
+		}
+		rest = append(rest, tok)
+	}
+	return home, rest, nil
 }
 
 func tokFlagName(tok string) string {

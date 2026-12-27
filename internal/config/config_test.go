@@ -154,3 +154,235 @@ func TestAutoAssignRangesAndDuplicates(t *testing.T) {
 		t.Fatalf("LoadAllVMs doveva rilevare il VMID duplicato, ottenuto: %v", err)
 	}
 }
+
+func TestResolvePathsFHSAndPrecedence(t *testing.T) {
+	tmp := t.TempDir()
+
+	sysStatic := filepath.Join(tmp, "usr-lib-penguins-lab")
+	sysData := filepath.Join(tmp, "var-lib-penguins-lab")
+	pveISO := filepath.Join(tmp, "var-lib-vz-template-iso")
+	userHome := filepath.Join(tmp, "home-artisan")
+	emptyCWD := filepath.Join(tmp, "empty-cwd")
+
+	for _, d := range []string{
+		filepath.Join(sysStatic, "archs"),
+		filepath.Join(sysStatic, "runtime"),
+		userHome,
+		emptyCWD,
+	} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", d, err)
+		}
+	}
+
+	nonRootUID := 1000
+
+	// 1. Modalità installata non-root senza /var/lib/penguins-lab e senza /var/lib/vz/template/iso
+	p1, err := ResolvePathsWith(ResolveOptions{
+		CWD:             emptyCWD,
+		UserHomeDir:     userHome,
+		EUID:            &nonRootUID,
+		SystemStaticDir: sysStatic,
+		SystemDataDir:   sysData,
+		ProxmoxISODir:   pveISO,
+	})
+	if err != nil {
+		t.Fatalf("ResolvePathsWith fallback utente fallito: %v", err)
+	}
+	wantUserLab := filepath.Join(userHome, ".local", "share", "penguins-lab")
+	if p1.LabDir != wantUserLab ||
+		p1.VMsDir != filepath.Join(wantUserLab, "vms") ||
+		p1.RunDir != filepath.Join(wantUserLab, "run") ||
+		p1.ArchsDir != filepath.Join(sysStatic, "archs") ||
+		p1.RuntimeDir != filepath.Join(sysStatic, "runtime") ||
+		p1.ISODir != filepath.Join(wantUserLab, "iso") {
+		t.Fatalf("percorsi fallback utente inattesi: %+v", p1)
+	}
+
+	// 2. Modalità installata con /var/lib/vz/template/iso leggibile e /var/lib/penguins-lab scrivibile
+	if err := os.MkdirAll(pveISO, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(sysData, "vms"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(sysData, "run"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	p2, err := ResolvePathsWith(ResolveOptions{
+		CWD:             emptyCWD,
+		UserHomeDir:     userHome,
+		EUID:            &nonRootUID,
+		SystemStaticDir: sysStatic,
+		SystemDataDir:   sysData,
+		ProxmoxISODir:   pveISO,
+	})
+	if err != nil {
+		t.Fatalf("ResolvePathsWith sysData scrivibile fallito: %v", err)
+	}
+	if p2.LabDir != sysData || p2.ISODir != pveISO || p2.ArchsDir != filepath.Join(sysStatic, "archs") {
+		t.Fatalf("percorsi installati FHS inattesi: %+v", p2)
+	}
+
+	// 2b. Se /var/lib/penguins-lab non è scrivibile per un utente non-root -> fallback su ~/.local/share/penguins-lab
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(sysData, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(sysData, 0o755) })
+
+		pRO, err := ResolvePathsWith(ResolveOptions{
+			CWD:             emptyCWD,
+			UserHomeDir:     userHome,
+			EUID:            &nonRootUID,
+			SystemStaticDir: sysStatic,
+			SystemDataDir:   sysData,
+			ProxmoxISODir:   pveISO,
+		})
+		if err != nil {
+			t.Fatalf("ResolvePathsWith sysData read-only fallito: %v", err)
+		}
+		if pRO.LabDir != wantUserLab || pRO.ISODir != pveISO {
+			t.Fatalf("atteso fallback su %s con ISODir=%s, ottenuto: %+v", wantUserLab, pveISO, pRO)
+		}
+		_ = os.Chmod(sysData, 0o755)
+	}
+
+	// 3. Modalità dev/locale: ./archs/ presente, ./iso/ assente o vuota -> usa PVE ISO se leggibile
+	devDir := filepath.Join(tmp, "dev-repo")
+	if err := os.MkdirAll(filepath.Join(devDir, "archs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(devDir, "iso"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pDevEmptyISO, err := ResolvePathsWith(ResolveOptions{
+		CWD:             devDir,
+		UserHomeDir:     userHome,
+		EUID:            &nonRootUID,
+		SystemStaticDir: sysStatic,
+		SystemDataDir:   sysData,
+		ProxmoxISODir:   pveISO,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pDevEmptyISO.LabDir != devDir || pDevEmptyISO.ArchsDir != filepath.Join(devDir, "archs") || pDevEmptyISO.ISODir != pveISO {
+		t.Fatalf("modalità dev con ./iso vuota inattesa: %+v", pDevEmptyISO)
+	}
+
+	// Se ./iso/ contiene un file -> preferisce ./iso/ locale rispetto a /var/lib/vz/template/iso
+	if err := os.WriteFile(filepath.Join(devDir, "iso", "local.iso"), []byte("iso"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pDevLocalISO, err := ResolvePathsWith(ResolveOptions{
+		CWD:             devDir,
+		UserHomeDir:     userHome,
+		EUID:            &nonRootUID,
+		SystemStaticDir: sysStatic,
+		SystemDataDir:   sysData,
+		ProxmoxISODir:   pveISO,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pDevLocalISO.ISODir != filepath.Join(devDir, "iso") {
+		t.Fatalf("attesa ./iso locale non vuota, ottenuto: %s", pDevLocalISO.ISODir)
+	}
+
+	// Modalità dev/locale con sola ./vms/ (senza ./archs/) -> dati in ., archs da /usr/lib/penguins-lab/archs
+	localVMsOnly := filepath.Join(tmp, "local-vms-only")
+	if err := os.MkdirAll(filepath.Join(localVMsOnly, "vms"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pLocalVMs, err := ResolvePathsWith(ResolveOptions{
+		CWD:             localVMsOnly,
+		UserHomeDir:     userHome,
+		EUID:            &nonRootUID,
+		SystemStaticDir: sysStatic,
+		SystemDataDir:   sysData,
+		ProxmoxISODir:   pveISO,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pLocalVMs.LabDir != localVMsOnly || pLocalVMs.ArchsDir != filepath.Join(sysStatic, "archs") {
+		t.Fatalf("modalità locale con sola ./vms inattesa: %+v", pLocalVMs)
+	}
+
+	// 4. --home e PENGUINS_LAB_HOME (con precedenza --home > PENGUINS_LAB_HOME > dev)
+	envHome := filepath.Join(tmp, "env-home")
+	flagHome := filepath.Join(tmp, "flag-home")
+	if err := os.MkdirAll(envHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(flagHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Senza archs/iso/runtime dentro flagHome -> dati in flagHome, statici in sysStatic, ISO in pveISO
+	pHomeSplit, err := ResolvePathsWith(ResolveOptions{
+		HomeFlag:        flagHome,
+		EnvHome:         envHome,
+		CWD:             devDir,
+		UserHomeDir:     userHome,
+		EUID:            &nonRootUID,
+		SystemStaticDir: sysStatic,
+		SystemDataDir:   sysData,
+		ProxmoxISODir:   pveISO,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pHomeSplit.LabDir != flagHome ||
+		pHomeSplit.ArchsDir != filepath.Join(sysStatic, "archs") ||
+		pHomeSplit.RuntimeDir != filepath.Join(sysStatic, "runtime") ||
+		pHomeSplit.ISODir != pveISO {
+		t.Fatalf("--home senza sottocartelle statiche inatteso: %+v", pHomeSplit)
+	}
+
+	// Con iso/, archs/, runtime/ presenti in envHome (e senza --home) -> sovrascrive anche quelli
+	for _, sub := range []string{"iso", "archs", "runtime"} {
+		if err := os.MkdirAll(filepath.Join(envHome, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pEnvFull, err := ResolvePathsWith(ResolveOptions{
+		EnvHome:         envHome,
+		CWD:             devDir,
+		UserHomeDir:     userHome,
+		EUID:            &nonRootUID,
+		SystemStaticDir: sysStatic,
+		SystemDataDir:   sysData,
+		ProxmoxISODir:   pveISO,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pEnvFull.LabDir != envHome ||
+		pEnvFull.ArchsDir != filepath.Join(envHome, "archs") ||
+		pEnvFull.RuntimeDir != filepath.Join(envHome, "runtime") ||
+		pEnvFull.ISODir != filepath.Join(envHome, "iso") {
+		t.Fatalf("PENGUINS_LAB_HOME completo inatteso: %+v", pEnvFull)
+	}
+
+	// 5. PENGUINS_LAB_ISO_DIR forza sempre la directory delle ISO
+	forcedISO := filepath.Join(tmp, "forced-iso")
+	pForcedISO, err := ResolvePathsWith(ResolveOptions{
+		EnvHome:         envHome,
+		EnvISODir:       forcedISO,
+		CWD:             devDir,
+		UserHomeDir:     userHome,
+		EUID:            &nonRootUID,
+		SystemStaticDir: sysStatic,
+		SystemDataDir:   sysData,
+		ProxmoxISODir:   pveISO,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pForcedISO.ISODir != forcedISO {
+		t.Fatalf("PENGUINS_LAB_ISO_DIR non applicato: ottenuto %q, atteso %q", pForcedISO.ISODir, forcedISO)
+	}
+}

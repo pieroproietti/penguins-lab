@@ -211,3 +211,34 @@ func TestQMPClientMock(t *testing.T) {
 		t.Fatalf("QMPQueryStatus = (%q, %v), atteso (\"running\", nil)", st, err)
 	}
 }
+
+func TestResolveISOPathWithExternalFHSISODir(t *testing.T) {
+	paths := setupTestLab(t)
+	extISO := filepath.Join(t.TempDir(), "vz-template-iso")
+	if err := os.MkdirAll(extISO, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	isoFile := filepath.Join(extISO, "egg-debian-amd64.iso")
+	if err := os.WriteFile(isoFile, []byte("iso-mock"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	paths.ISODir = extISO
+
+	for _, arg := range []string{
+		"egg-debian-amd64.iso",
+		"iso/egg-debian-amd64.iso",
+		"./iso/egg-debian-amd64.iso",
+		isoFile,
+	} {
+		resolved, err := ResolveISOPath(paths, arg, paths.LabDir)
+		if err != nil {
+			t.Fatalf("ResolveISOPath(%q) con ISODir esterna fallito: %v", arg, err)
+		}
+		if resolved != isoFile {
+			t.Errorf("ResolveISOPath(%q) = %q, atteso %q", arg, resolved, isoFile)
+		}
+		if canon := canonicalizeResolvedISO(paths, arg, resolved); canon != "iso/egg-debian-amd64.iso" {
+			t.Errorf("canonicalizeResolvedISO(%q) = %q, atteso \"iso/egg-debian-amd64.iso\"", arg, canon)
+		}
+	}
+}

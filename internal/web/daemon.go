@@ -76,6 +76,11 @@ func StartDaemon(paths config.Paths, opts DaemonOptions, out io.Writer) error {
 	if err := os.MkdirAll(paths.RunDir, 0o775); err != nil {
 		return fmt.Errorf("creazione directory run %s: %w", paths.RunDir, err)
 	}
+	if paths.LabDir != "" {
+		if err := os.MkdirAll(paths.LabDir, 0o775); err != nil {
+			return fmt.Errorf("creazione directory dati %s: %w", paths.LabDir, err)
+		}
+	}
 
 	exe := strings.TrimSpace(opts.Executable)
 	if exe == "" {
@@ -101,7 +106,10 @@ func StartDaemon(paths config.Paths, opts DaemonOptions, out io.Writer) error {
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Env = append(os.Environ(), "PENGUINS_LAB_DIR="+paths.LabDir)
+	cmd.Env = append(os.Environ(),
+		config.EnvLabHome+"="+paths.LabDir,
+		config.EnvLabISODir+"="+paths.ISODir,
+	)
 	if len(opts.ExtraEnv) > 0 {
 		cmd.Env = append(cmd.Env, opts.ExtraEnv...)
 	}

@@ -415,6 +415,11 @@ func ResolveISOPath(paths config.Paths, isoArg, callerPWD string) (string, error
 			filepath.Join(paths.LabDir, trimmed),
 			filepath.Join(paths.ISODir, trimmed),
 		)
+		slashClean := filepath.ToSlash(filepath.Clean(trimmed))
+		if strings.HasPrefix(slashClean, "iso/") {
+			relInISO := filepath.FromSlash(strings.TrimPrefix(slashClean, "iso/"))
+			candidates = append(candidates, filepath.Join(paths.ISODir, relInISO))
+		}
 	}
 
 	for _, c := range candidates {
@@ -498,6 +503,10 @@ func isDirectChildRel(rel string) bool {
 
 func canonicalizeResolvedISO(paths config.Paths, rawArg, resolvedAbs string) string {
 	if c := CanonicalISOPath(paths, rawArg); strings.HasPrefix(c, "iso/") {
+		relInISO := filepath.FromSlash(strings.TrimPrefix(c, "iso/"))
+		if st, err := os.Stat(filepath.Join(paths.ISODir, relInISO)); err == nil && !st.IsDir() {
+			return c
+		}
 		if st, err := os.Stat(filepath.Join(paths.LabDir, filepath.FromSlash(c))); err == nil && !st.IsDir() {
 			return c
 		}

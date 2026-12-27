@@ -16,14 +16,17 @@ func TestWebDaemonHelperProcess(t *testing.T) {
 	if os.Getenv("PENGUINS_LAB_WEB_DAEMON_HELPER") != "1" {
 		return
 	}
-	labDir := os.Getenv("PENGUINS_LAB_DIR")
+	paths, err := config.ResolvePaths("")
+	if err != nil {
+		os.Exit(1)
+	}
 	addr := DefaultAddr
 	for i := 0; i < len(os.Args); i++ {
 		if os.Args[i] == "--addr" && i+1 < len(os.Args) {
 			addr = os.Args[i+1]
 		}
 	}
-	if err := ListenAndServe(config.NewPaths(labDir), Options{Addr: addr, HostArch: "amd64"}, os.Stdout); err != nil {
+	if err := ListenAndServe(paths, Options{Addr: addr, HostArch: "amd64"}, os.Stdout); err != nil {
 		os.Exit(1)
 	}
 	os.Exit(0)

@@ -91,3 +91,46 @@ func TestCLIListAndDestroyFlow(t *testing.T) {
 		t.Fatalf("atteso errore per 'lab start <vmid> --addr ...'")
 	}
 }
+
+func TestCLIGlobalHomeFlag(t *testing.T) {
+	customHome := t.TempDir()
+	realArchs := filepath.Join("..", "..", "archs")
+	for _, arch := range []string{"amd64", "arm64", "loong64", "riscv64"} {
+		data, err := os.ReadFile(filepath.Join(realArchs, arch, "arch.yaml"))
+		if err != nil {
+			t.Fatalf("lettura arch.yaml: %v", err)
+		}
+		dst := filepath.Join(customHome, "archs", arch)
+		_ = os.MkdirAll(dst, 0o755)
+		_ = os.WriteFile(filepath.Join(dst, "arch.yaml"), data, 0o644)
+	}
+	rtBin := filepath.Join(customHome, "runtime", "bin")
+	_ = os.MkdirAll(rtBin, 0o755)
+	_ = os.WriteFile(filepath.Join(rtBin, "qemu-img"), []byte("#!/bin/sh\n: > \"$4\"\n"), 0o755)
+
+	var out, errBuf bytes.Buffer
+	app := App{
+		In:  strings.NewReader(""),
+		Out: &out,
+		Err: &errBuf,
+	}
+
+	if err := app.Run([]string{"--home", customHome, "create", "amd64", "fhs"}); err != nil {
+		t.Fatalf("create con --home fallito: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(customHome, "vms", "amd64", "fhs", "vm.yaml")); err != nil {
+		t.Fatalf("vm.yaml non creato in --home: %v", err)
+	}
+
+	out.Reset()
+	if err := app.Run([]string{"list", "--home=" + customHome}); err != nil {
+		t.Fatalf("list con --home= fallito: %v", err)
+	}
+	if !strings.Contains(out.String(), "fhs") {
+		t.Fatalf("VM creata non trovata in 'lab list --home=...':\n%s", out.String())
+	}
+
+	if err := app.Run([]string{"--home"}); err == nil {
+		t.Fatalf("atteso errore per --home senza valore")
+	}
+}

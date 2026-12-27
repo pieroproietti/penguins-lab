@@ -18,13 +18,22 @@ Orchestratore **QEMU/KVM multi-architettura** in stile **Proxmox VE** pensato pe
 - **KVM nativo automatico + fallback TCG**: usa `-enable-kvm -cpu host` quando `runtime.GOARCH` coincide con l'architettura della VM e `/dev/kvm` è accessibile in R/W; usa emulazione TCG sulle altre architetture.
 - **Risoluzione runtime dual-mode**: priorità a `./runtime/` (isolato/rootless) con fallback automatico sui pacchetti Debian di sistema.
 
-## Compilazione e test
+## Compilazione, installazione FHS e test
 
 ```bash
-make build       # compila ./lab per l'host corrente (-ldflags="-s -w")
-make build-all   # cross-compila lab-amd64, lab-arm64, lab-riscv64, lab-loong64
-make test        # esegue tutti gli unit test (go test -count=1 ./...)
+make build          # compila ./lab per l'host corrente (-ldflags="-s -w")
+make build-all      # cross-compila lab-amd64, lab-arm64, lab-riscv64, lab-loong64
+make test           # esegue tutti gli unit test (go test -count=1 ./...)
+sudo make install   # installa /usr/local/bin/lab, /usr/lib/penguins-lab/archs e /var/lib/penguins-lab/{vms,run}
+sudo make uninstall # rimuove binario e asset statici (PURGE=1 rimuove anche /var/lib/penguins-lab)
 ```
+
+### Schema percorsi FHS e risoluzione
+
+1. `--home <path>` oppure `PENGUINS_LAB_HOME`: sovrascrive la root dei dati (`vms/`, `run/`) e, se presenti, `iso/`, `archs/`, `runtime/`.
+2. `PENGUINS_LAB_ISO_DIR`: forza la directory delle immagini ISO.
+3. **Modalità dev/locale**: se esistono `./archs/` o `./vms/` nella working directory corrente, usa `.` per i dati (con fallback automatico su `/var/lib/vz/template/iso/` se `./iso/` manca o è vuota).
+4. **Modalità installata**: asset statici in `/usr/lib/penguins-lab/` (`archs/` e `runtime/` opzionale), ISO da `/var/lib/vz/template/iso/` (fallback `<data_dir>/iso/`), dati mutabili in `/var/lib/penguins-lab/` se scrivibile o `~/.local/share/penguins-lab/` per utenti non-root.
 
 ## Comandi CLI
 

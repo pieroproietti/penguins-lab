@@ -25,8 +25,8 @@ func TestCLIListAndDestroyFlow(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(dst, "arch.yaml"), data, 0o644)
 	}
 
-	// Crea mock qemu-img locale in ./runtime/bin/qemu-img così 'lab create' funziona in isolamento
-	rtBin := filepath.Join(paths.RuntimeDir, "bin")
+	// Crea mock qemu-img nel runtime isolato <runtime>/usr/bin/qemu-img così 'lab create' funziona in isolamento
+	rtBin := filepath.Join(paths.RuntimeDir, "usr", "bin")
 	_ = os.MkdirAll(rtBin, 0o755)
 	mockQemuImg := "#!/bin/sh\n# args: create -f qcow2 <path> <size>\n: > \"$4\"\n"
 	_ = os.WriteFile(filepath.Join(rtBin, "qemu-img"), []byte(mockQemuImg), 0o755)
@@ -104,7 +104,7 @@ func TestCLIGlobalHomeFlag(t *testing.T) {
 		_ = os.MkdirAll(dst, 0o755)
 		_ = os.WriteFile(filepath.Join(dst, "arch.yaml"), data, 0o644)
 	}
-	rtBin := filepath.Join(customHome, "runtime", "bin")
+	rtBin := filepath.Join(customHome, "runtime", "usr", "bin")
 	_ = os.MkdirAll(rtBin, 0o755)
 	_ = os.WriteFile(filepath.Join(rtBin, "qemu-img"), []byte("#!/bin/sh\n: > \"$4\"\n"), 0o755)
 
@@ -118,8 +118,11 @@ func TestCLIGlobalHomeFlag(t *testing.T) {
 	if err := app.Run([]string{"--home", customHome, "create", "amd64", "fhs"}); err != nil {
 		t.Fatalf("create con --home fallito: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(customHome, "vms", "amd64", "fhs", "vm.yaml")); err != nil {
-		t.Fatalf("vm.yaml non creato in --home: %v", err)
+	if _, err := os.Stat(filepath.Join(customHome, "qemu-server", "10.conf")); err != nil {
+		t.Fatalf("qemu-server/10.conf non creato in --home: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(customHome, "vms", "10", "disk.qcow2")); err != nil {
+		t.Fatalf("vms/10/disk.qcow2 non creato in --home: %v", err)
 	}
 
 	out.Reset()
@@ -201,5 +204,31 @@ func TestCLIUninstallAndPurgeConfirmation(t *testing.T) {
 	}
 	if _, err := os.Stat(sharedISO); err != nil {
 		t.Fatalf("/var/lib/vz/template/iso non deve mai essere toccata: %v", err)
+	}
+
+	// Verifica sottocomando 'lab completion' (bash/zsh/fish e --install --root)
+	for _, sh := range []string{"bash", "zsh", "fish"} {
+		out.Reset()
+		if err := app.Run([]string{"completion", sh}); err != nil {
+			t.Fatalf("lab completion %s fallito: %v", sh, err)
+		}
+		if !strings.Contains(out.String(), "lab") {
+			t.Errorf("output completion %s inatteso", sh)
+		}
+	}
+	compRoot := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(compRoot, "usr/share/fish"), 0o755)
+	out.Reset()
+	if err := app.Run([]string{"completion", "--install", "--root", compRoot}); err != nil {
+		t.Fatalf("lab completion --install --root fallito: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(compRoot, "usr/share/bash-completion/completions/lab")); err != nil {
+		t.Fatalf("completion bash non installata: %v", err)
+	}
+	if err := app.Run([]string{"uninstall", "--root", compRoot}); err != nil {
+		t.Fatalf("lab uninstall pulizia completion fallito: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(compRoot, "usr/share/bash-completion/completions/lab")); !os.IsNotExist(err) {
+		t.Fatalf("completion bash doveva essere rimossa da lab uninstall")
 	}
 }

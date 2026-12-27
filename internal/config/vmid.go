@@ -7,8 +7,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -18,23 +16,36 @@ const (
 	MaxVMID = 99
 )
 
-// VMConfig rappresenta i metadati persistenti in vms/<arch>/<profile>/vm.yaml.
+// VMConfig rappresenta la configurazione persistente di una VM in `<data_dir>/qemu-server/<vmid>.conf`
+// nel formato `chiave: valore` stile Proxmox VE (`/etc/pve/local/qemu-server/<vmid>.conf`).
 type VMConfig struct {
-	VMID          int    `yaml:"vmid"`
-	Arch          string `yaml:"arch"`
-	Profile       string `yaml:"profile"`
-	SMP           int    `yaml:"smp,omitempty"`
-	RAM           string `yaml:"ram,omitempty"`
-	DiskSize      string `yaml:"disk_size,omitempty"`
-	SSHPort       int    `yaml:"ssh_port,omitempty"`
-	SpicePort     int    `yaml:"spice_port,omitempty"`
-	SSHUser       string `yaml:"ssh_user,omitempty"`
-	SSHBind       string `yaml:"ssh_bind,omitempty"`
-	SpiceHost     string `yaml:"spice_host,omitempty"`
-	Keymap        string `yaml:"keymap,omitempty"`
-	DisplayRes    string `yaml:"display_res,omitempty"`
-	DisplayDevice string `yaml:"display_device,omitempty"`
-	ISO           string `yaml:"iso,omitempty"`
+	VMID          int
+	Arch          string
+	Profile       string
+	Cores         int
+	Sockets       int
+	SMP           int
+	MemoryMB      int
+	RAM           string
+	CPU           string
+	Bios          string
+	Boot          string
+	SCSIHW        string
+	Net0          string
+	OSType        string
+	VGA           string
+	DiskSize      string
+	DiskVol       string
+	SSHPort       int
+	SpicePort     int
+	SSHUser       string
+	SSHBind       string
+	SpiceHost     string
+	Keymap        string
+	DisplayRes    string
+	DisplayDevice string
+	ISO           string
+	ExtraConf     map[string]string
 }
 
 // VMInstance descrive una VM risolta su disco con tutti i parametri effettivi.
@@ -143,11 +154,58 @@ func SortArchsByRange(archs []string) {
 func ApplyVMDefaults(cfg *VMConfig) {
 	cfg.Arch = NormalizeArch(cfg.Arch)
 	cfg.Profile = strings.TrimSpace(cfg.Profile)
-	if cfg.SMP <= 0 {
-		cfg.SMP = DefaultSMP
+
+	if cfg.Sockets <= 0 {
+		cfg.Sockets = 1
 	}
+	if cfg.SMP <= 0 {
+		if cfg.Cores > 0 {
+			cfg.SMP = cfg.Cores * cfg.Sockets
+		} else {
+			cfg.SMP = DefaultSMP
+		}
+	}
+	if cfg.Cores <= 0 || cfg.Cores*cfg.Sockets != cfg.SMP {
+		if cfg.Sockets > 1 && cfg.SMP%cfg.Sockets == 0 {
+			cfg.Cores = cfg.SMP / cfg.Sockets
+		} else {
+			cfg.Sockets = 1
+			cfg.Cores = cfg.SMP
+		}
+	}
+
 	if strings.TrimSpace(cfg.RAM) == "" {
-		cfg.RAM = DefaultRAM
+		if cfg.MemoryMB > 0 {
+			cfg.RAM = FormatMemoryHuman(cfg.MemoryMB)
+		} else {
+			cfg.RAM = DefaultRAM
+		}
+	}
+	if cfg.MemoryMB <= 0 {
+		if mb, err := ParseMemoryMB(cfg.RAM); err == nil && mb > 0 {
+			cfg.MemoryMB = mb
+		} else {
+			cfg.MemoryMB = 4096
+		}
+	}
+
+	if strings.TrimSpace(cfg.Bios) == "" {
+		cfg.Bios = "ovmf"
+	}
+	if strings.TrimSpace(cfg.Boot) == "" {
+		cfg.Boot = "order=ide2;scsi0"
+	}
+	if strings.TrimSpace(cfg.CPU) == "" && cfg.Arch != "" {
+		cfg.CPU = DefaultPVECPU(cfg.Arch)
+	}
+	if strings.TrimSpace(cfg.SCSIHW) == "" {
+		cfg.SCSIHW = "virtio-scsi-pci"
+	}
+	if strings.TrimSpace(cfg.Net0) == "" {
+		cfg.Net0 = "virtio,mode=user"
+	}
+	if strings.TrimSpace(cfg.OSType) == "" {
+		cfg.OSType = "l26"
 	}
 	if strings.TrimSpace(cfg.DiskSize) == "" {
 		cfg.DiskSize = DefaultDiskSize
@@ -176,182 +234,98 @@ func ApplyVMDefaults(cfg *VMConfig) {
 	if strings.TrimSpace(cfg.DisplayDevice) == "" {
 		cfg.DisplayDevice = DefaultDisplayDevice
 	}
+	if strings.TrimSpace(cfg.VGA) == "" {
+		cfg.VGA = formatPVEVGA("", cfg.DisplayDevice)
+	}
 }
 
-// SaveVMConfig valida e persiste vm.yaml nella cartella della VM.
+// SaveVMConfig valida e persiste la configurazione in formato Proxmox VE `<vmid>.conf` (`chiave: valore`,
+// chiavi ordinate alfabeticamente).
 func SaveVMConfig(cfgPath string, cfg VMConfig) error {
-	if err := ValidateVMID(cfg.VMID); err != nil {
-		return err
-	}
-	if err := ValidateProfile(cfg.Profile); err != nil {
-		return err
-	}
-	cfg.Arch = NormalizeArch(cfg.Arch)
-	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o775); err != nil {
-		return err
-	}
-	persisted := VMConfig{
-		VMID:          cfg.VMID,
-		Arch:          cfg.Arch,
-		Profile:       cfg.Profile,
-		SMP:           cfg.SMP,
-		RAM:           cfg.RAM,
-		DiskSize:      cfg.DiskSize,
-		SSHPort:       cfg.SSHPort,
-		SpicePort:     cfg.SpicePort,
-		SSHUser:       cfg.SSHUser,
-		DisplayDevice: cfg.DisplayDevice,
-		ISO:           cfg.ISO,
-	}
-	data, err := yaml.Marshal(persisted)
+	content, err := FormatPVEConf(cfg)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(cfgPath, data, 0o664)
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o775); err != nil {
+		return err
+	}
+	return os.WriteFile(cfgPath, []byte(content), 0o664)
 }
 
-// LoadAllVMs scansiona vms/<arch>/<profile>/, valida range 01–99 e univocità dei VMID,
+// LoadAllVMs legge `<data_dir>/qemu-server/<vmid>.conf`, valida range 01–99 e univocità,
 // e restituisce tutte le VM ordinate per VMID crescente.
 func LoadAllVMs(paths Paths) ([]VMInstance, error) {
-	archEntries, err := os.ReadDir(paths.VMsDir)
+	qemuServerDir := paths.QemuServerDir
+	if qemuServerDir == "" && paths.LabDir != "" {
+		qemuServerDir = filepath.Join(paths.LabDir, "qemu-server")
+	}
+
+	confEntries, err := os.ReadDir(qemuServerDir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("lettura %s: %w", paths.VMsDir, err)
+		return nil, fmt.Errorf("lettura %s: %w", qemuServerDir, err)
 	}
 
-	var dirNames []string
-	for _, e := range archEntries {
-		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
-			dirNames = append(dirNames, e.Name())
+	var confNames []string
+	for _, e := range confEntries {
+		if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") && strings.HasSuffix(e.Name(), ".conf") {
+			confNames = append(confNames, e.Name())
 		}
 	}
-	SortArchsByRange(dirNames)
+	sort.Strings(confNames)
 
-	type legacyEntry struct {
-		arch     string
-		profile  string
-		vmDir    string
-		cfgPath  string
-		diskPath string
-		varsPath string
-		hasDisk  bool
-		hasVars  bool
-	}
+	byID := make(map[int]VMInstance, len(confNames))
+	byKey := make(map[string]VMInstance, len(confNames))
+	instances := make([]VMInstance, 0, len(confNames))
 
-	byID := make(map[int]VMInstance)
-	byKey := make(map[string]VMInstance)
-	var instances []VMInstance
-	var legacies []legacyEntry
-
-	for _, rawArch := range dirNames {
-		normArch := NormalizeArch(rawArch)
-		archDir := filepath.Join(paths.VMsDir, rawArch)
-		profEntries, err := os.ReadDir(archDir)
-		if err != nil {
+	for _, fname := range confNames {
+		stem := strings.TrimSuffix(fname, ".conf")
+		vmid, isID, idErr := ParseVMIDArg(stem)
+		if idErr != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Join(qemuServerDir, fname), idErr)
+		}
+		if !isID {
 			continue
 		}
-		var profNames []string
-		for _, pe := range profEntries {
-			if pe.IsDir() && !strings.HasPrefix(pe.Name(), ".") {
-				profNames = append(profNames, pe.Name())
-			}
+
+		confPath := filepath.Join(qemuServerDir, fname)
+		if prev, dup := byID[vmid]; dup {
+			return nil, fmt.Errorf("vmid %s duplicato in qemu-server (%s e %s)",
+				FormatVMID(vmid), filepath.Base(prev.ConfigPath), fname)
 		}
-		sort.Strings(profNames)
 
-		for _, profName := range profNames {
-			vmDir := filepath.Join(archDir, profName)
-			cfgPath := filepath.Join(vmDir, "vm.yaml")
-			diskPath := filepath.Join(vmDir, "disk.qcow2")
-			varsPath := filepath.Join(vmDir, "vars.fd")
-
-			hasCfg := isRegularFile(cfgPath)
-			hasDisk := isRegularFile(diskPath)
-			hasVars := isRegularFile(varsPath)
-
-			if !hasCfg && !hasDisk && !hasVars {
-				continue
-			}
-
-			key := normArch + "/" + profName
-			if prevKey, exists := byKey[key]; exists {
-				return nil, fmt.Errorf("VM duplicata per %s (%s e %s)", key, prevKey.Dir, vmDir)
-			}
-
-			if !hasCfg {
-				legacies = append(legacies, legacyEntry{
-					arch:     normArch,
-					profile:  profName,
-					vmDir:    vmDir,
-					cfgPath:  cfgPath,
-					diskPath: diskPath,
-					varsPath: varsPath,
-					hasDisk:  hasDisk,
-					hasVars:  hasVars,
-				})
-				continue
-			}
-
-			raw, err := os.ReadFile(cfgPath)
-			if err != nil {
-				return nil, fmt.Errorf("lettura %s: %w", cfgPath, err)
-			}
-			var vmCfg VMConfig
-			if err := yaml.Unmarshal(raw, &vmCfg); err != nil {
-				return nil, fmt.Errorf("parsing %s: %w", cfgPath, err)
-			}
-			if err := ValidateVMID(vmCfg.VMID); err != nil {
-				return nil, fmt.Errorf("%s (%s/%s): %w", cfgPath, normArch, profName, err)
-			}
-			if prev, dup := byID[vmCfg.VMID]; dup {
-				return nil, fmt.Errorf("vmid %s duplicato: assegnato sia a '%s/%s' sia a '%s/%s'",
-					FormatVMID(vmCfg.VMID), prev.Arch, prev.Profile, normArch, profName)
-			}
-
-			vmCfg.Arch = normArch
-			vmCfg.Profile = profName
-			ApplyVMDefaults(&vmCfg)
-
-			inst := VMInstance{
-				VMConfig:   vmCfg,
-				Dir:        vmDir,
-				ConfigPath: cfgPath,
-				DiskPath:   diskPath,
-				VarsPath:   varsPath,
-				HasDisk:    hasDisk,
-				HasNVRAM:   hasVars,
-			}
-			byID[inst.VMID] = inst
-			byKey[key] = inst
-			instances = append(instances, inst)
-		}
-	}
-
-	for _, leg := range legacies {
-		id, err := nextFreeVMIDInRange(leg.arch, byID)
+		raw, err := os.ReadFile(confPath)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("lettura %s: %w", confPath, err)
 		}
-		vmCfg := VMConfig{
-			VMID:    id,
-			Arch:    leg.arch,
-			Profile: leg.profile,
+		vmCfg, err := ParsePVEConf(vmid, raw)
+		if err != nil {
+			return nil, fmt.Errorf("parsing %s: %w", confPath, err)
 		}
-		ApplyVMDefaults(&vmCfg)
-		if err := SaveVMConfig(leg.cfgPath, vmCfg); err != nil {
-			return nil, fmt.Errorf("salvataggio %s: %w", leg.cfgPath, err)
+
+		key := vmCfg.Arch + "/" + vmCfg.Profile
+		if prevKey, exists := byKey[key]; exists {
+			return nil, fmt.Errorf("VM duplicata per %s (vmid %s e vmid %s)",
+				key, FormatVMID(prevKey.VMID), FormatVMID(vmid))
 		}
+
+		vmDir := VMStorageDir(paths, vmid)
+		diskPath := resolveDiskPathFromConf(paths, vmid, vmCfg.DiskVol)
+		varsPath := filepath.Join(vmDir, "nvram.fd")
+
 		inst := VMInstance{
 			VMConfig:   vmCfg,
-			Dir:        leg.vmDir,
-			ConfigPath: leg.cfgPath,
-			DiskPath:   leg.diskPath,
-			VarsPath:   leg.varsPath,
-			HasDisk:    leg.hasDisk,
-			HasNVRAM:   leg.hasVars,
+			Dir:        vmDir,
+			ConfigPath: confPath,
+			DiskPath:   diskPath,
+			VarsPath:   varsPath,
+			HasDisk:    isRegularFile(diskPath),
+			HasNVRAM:   isRegularFile(varsPath),
 		}
-		byID[id] = inst
+		byID[vmid] = inst
+		byKey[key] = inst
 		instances = append(instances, inst)
 	}
 

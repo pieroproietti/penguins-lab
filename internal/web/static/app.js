@@ -355,7 +355,7 @@
       '<div class="tree-item' + (state.selectedType === "storage" ? " active" : "") + '" data-select="storage">' +
         '<div class="tree-item-left">' +
           '<span style="color:var(--accent)">◉</span>' +
-          '<span class="tree-label">local-iso (./iso)</span>' +
+          '<span class="tree-label">local-iso</span>' +
         "</div>" +
         '<span class="pill pill-muted">' + state.isos.length + "</span>" +
       "</div>";
@@ -402,7 +402,7 @@
     els.tabsNav.classList.add("hidden");
 
     if (state.selectedType === "storage") {
-      setHTMLIfChanged(els.selectedLabel, esc("Storage local-iso (./iso) — " + state.isos.length + " immagini ISO"));
+      setHTMLIfChanged(els.selectedLabel, esc("Storage local-iso — " + state.isos.length + " immagini ISO"));
     } else {
       const h = state.host;
       setHTMLIfChanged(els.selectedLabel, esc(h
@@ -465,7 +465,7 @@
         ? '<span class="pill pill-green">KVM (' + machineCpu + ")</span>"
         : '<span class="pill pill-blue">TCG (' + machineCpu + ")</span>";
       const rtBadge = a.runtime_ready
-        ? '<span class="pill pill-green">' + esc(a.runtime_source === "local" ? "./runtime" : "sistema") + "</span>"
+        ? '<span class="pill pill-green">' + esc(a.runtime_source === "local" ? "isolato" : "sistema") + "</span>"
         : '<span class="pill pill-red">mancante</span>';
 
       rows +=
@@ -508,7 +508,7 @@
   function renderStorageView() {
     let rows = "";
     if (state.isos.length === 0) {
-      rows = '<tr><td colspan="5" style="padding:16px;color:var(--text-muted);">Nessun file .iso trovato in ./iso.</td></tr>';
+      rows = '<tr><td colspan="5" style="padding:16px;color:var(--text-muted);">Nessun file .iso trovato nello storage ISO.</td></tr>';
     } else {
       for (const iso of state.isos) {
         const badge = iso.arch_hint
@@ -527,7 +527,7 @@
 
     setContentView("storage",
       '<div class="panel">' +
-        '<div class="panel-header"><span>Storage ./iso</span><span class="mono">' + state.isos.length + " file .iso</span></div>" +
+        '<div class="panel-header"><span>Storage local-iso</span><span class="mono">' + state.isos.length + " file .iso</span></div>" +
         '<table class="pve-table">' +
           "<thead><tr><th>Immagine ISO</th><th>Arch</th><th>Dimensione</th><th>Modifica</th><th>Azioni</th></tr></thead>" +
           "<tbody>" + rows + "</tbody>" +
@@ -543,7 +543,7 @@
     if (!statsEl || !titleEl || !tbodyEl) return;
 
     const rtDesc = vm.runtime_ready
-      ? "pronto (" + (vm.runtime_source === "local" ? "./runtime" : "sistema") + ")"
+      ? "pronto (" + (vm.runtime_source === "local" ? "runtime isolato" : "sistema") + ")"
       : "mancante (esegui lab setup)";
     const statusLabel = String(vm.status || (vm.running ? "running" : "stopped")).toUpperCase();
     const sshHost = vm.ssh_bind && vm.ssh_bind !== "0.0.0.0" ? vm.ssh_bind : "127.0.0.1";
@@ -747,17 +747,19 @@
 
   function renderVMHardware(vm) {
     const effectiveISO = getEffectiveVMISO(vm);
+    const diskLabel = vm.disk_file || ("vms/" + vm.vmid + "/disk.qcow2");
+    const cfgLabel = vm.config_file || ("qemu-server/" + vm.vmid + ".conf");
     setContentView("vm-hardware:" + vm.vmid,
       '<div class="panel">' +
-        '<div class="panel-header"><span>Configurazione Hardware — VM ' + esc(vm.vmid_formatted) + '</span><span class="mono">' + esc(vm.accel) + "</span></div>" +
+        '<div class="panel-header"><span>Configurazione Hardware — VM ' + esc(vm.vmid_formatted) + '</span><span class="mono">' + esc(cfgLabel) + " · " + esc(vm.accel) + "</span></div>" +
         '<table class="pve-table"><tbody>' +
           '<tr><td class="kv-key">Memory</td><td class="mono">' + esc(vm.ram) + "</td></tr>" +
           '<tr><td class="kv-key">Processors</td><td class="mono">' + vm.smp + " vCPU (cpu=" + esc(vm.cpu) + ", accel=" + esc(vm.accel) + ")</td></tr>" +
-          '<tr><td class="kv-key">BIOS / Firmware</td><td class="mono">UEFI EDK2 (pflash + vars.fd ' + (vm.has_nvram ? "presente" : "auto-generato") + ")</td></tr>" +
+          '<tr><td class="kv-key">BIOS / Firmware</td><td class="mono">ovmf (UEFI EDK2 + nvram.fd ' + (vm.has_nvram ? "presente" : "auto-generato") + ")</td></tr>" +
           '<tr><td class="kv-key">Machine</td><td class="mono">' + esc(vm.machine) + "</td></tr>" +
-          '<tr><td class="kv-key">Display</td><td class="mono">' + esc(vm.display_device) + " (" + esc(vm.display_res) + "), SPICE " + esc(vm.spice_host) + ":" + vm.spice_port + ", vdagent=on</td></tr>" +
-          '<tr><td class="kv-key">Hard Disk (virtio0)</td><td class="mono">vms/' + esc(vm.arch) + "/" + esc(vm.profile) + "/disk.qcow2 (size=" + esc(vm.disk_size) + ", alloc=" + esc(formatBytes(vm.disk_bytes)) + ")</td></tr>" +
-          '<tr><td class="kv-key">CD/DVD Drive (cd0)</td><td class="mono">' + esc(effectiveISO || "none") + " (bus=" + esc(vm.cdrom_bus) + ")</td></tr>" +
+          '<tr><td class="kv-key">Display (vga)</td><td class="mono">' + esc(vm.display_device) + " (" + esc(vm.display_res) + "), SPICE " + esc(vm.spice_host) + ":" + vm.spice_port + ", vdagent=on</td></tr>" +
+          '<tr><td class="kv-key">Hard Disk (scsi0)</td><td class="mono">' + esc(diskLabel) + " (size=" + esc(vm.disk_size) + ", alloc=" + esc(formatBytes(vm.disk_bytes)) + ")</td></tr>" +
+          '<tr><td class="kv-key">CD/DVD Drive (ide2)</td><td class="mono">' + esc(effectiveISO ? (effectiveISO + ",media=cdrom") : "none,media=cdrom") + " (bus=" + esc(vm.cdrom_bus) + ")</td></tr>" +
           '<tr><td class="kv-key">Network (net0)</td><td class="mono">virtio-net-pci, user/slirp hostfwd tcp:' + esc(vm.ssh_bind) + ":" + vm.ssh_port + " → :22</td></tr>" +
         "</tbody></table>" +
       "</div>"
@@ -909,37 +911,18 @@
     link.remove();
   }
 
-  function openConnectModal(vm, mode) {
+  function openSSHModal(vm) {
     const sshHost = vm.ssh_bind && vm.ssh_bind !== "0.0.0.0" ? vm.ssh_bind : "127.0.0.1";
     const sshUser = vm.ssh_user || (state.host && state.host.default_ssh_user) || "artisan";
-    const spiceURL = spiceEndpointURL(vm);
-    const cliViewer = "./lab connect " + vm.vmid_formatted;
-    const cliSSH = "./lab connect ssh " + vm.vmid_formatted;
+    const cliSSH = "lab connect ssh " + vm.vmid_formatted;
     const rawSSH = "ssh -p " + vm.ssh_port + " " + sshUser + "@" + sshHost;
 
-    if (mode === "viewer") {
-      openModal("Connect SPICE — VM " + vm.vmid_formatted + " (" + vm.name + ")",
-        '<p style="margin-top:0;color:var(--text-muted);">Scarica il file <code>.vv</code> per aprire <code>remote-viewer</code> (virt-viewer) o copia il comando CLI:</p>' +
-        '<div class="cmd-box"><code class="mono">' + esc(spiceURL) + '</code><a class="btn btn-sm btn-accent" href="' + esc(spiceURL) + '" id="modal-spice-dl">Scarica .vv</a></div>' +
-        '<div class="cmd-box"><code class="mono">' + esc(cliViewer) + '</code><button type="button" class="btn btn-sm" data-copy="' + esc(cliViewer) + '">Copia</button></div>' +
-        '<div class="modal-actions"><button type="button" class="btn" id="modal-cancel">Chiudi</button></div>'
-      );
-      const dlBtn = document.getElementById("modal-spice-dl");
-      if (dlBtn) {
-        dlBtn.addEventListener("click", (ev) => {
-          ev.preventDefault();
-          closeModal();
-          openSpiceConsole(vm);
-        });
-      }
-    } else {
-      openModal("Connessione SSH — VM " + vm.vmid_formatted + " (" + vm.name + ")",
-        '<p style="margin-top:0;color:var(--text-muted);">Connettiti via SSH alla porta inoltrata sull\'host:</p>' +
-        '<div class="cmd-box"><code class="mono">' + esc(cliSSH) + '</code><button type="button" class="btn btn-sm btn-accent" data-copy="' + esc(cliSSH) + '">Copia</button></div>' +
-        '<div class="cmd-box"><code class="mono">' + esc(rawSSH) + '</code><button type="button" class="btn btn-sm" data-copy="' + esc(rawSSH) + '">Copia</button></div>' +
-        '<div class="modal-actions"><button type="button" class="btn" id="modal-cancel">Chiudi</button></div>'
-      );
-    }
+    openModal("Connessione SSH — VM " + vm.vmid_formatted + " (" + vm.name + ")",
+      '<p style="margin-top:0;color:var(--text-muted);">Connettiti via SSH alla porta inoltrata sull\'host:</p>' +
+      '<div class="cmd-box"><code class="mono">' + esc(cliSSH) + '</code><button type="button" class="btn btn-sm btn-accent" data-copy="' + esc(cliSSH) + '">Copia</button></div>' +
+      '<div class="cmd-box"><code class="mono">' + esc(rawSSH) + '</code><button type="button" class="btn btn-sm" data-copy="' + esc(rawSSH) + '">Copia</button></div>' +
+      '<div class="modal-actions"><button type="button" class="btn" id="modal-cancel">Chiudi</button></div>'
+    );
 
     els.modalBody.querySelectorAll("[data-copy]").forEach((btn) => {
       btn.addEventListener("click", () => copyText(btn.getAttribute("data-copy"), btn));
@@ -1151,7 +1134,7 @@
   });
   els.actSSH.addEventListener("click", () => {
     const vm = currentVM();
-    if (vm) openConnectModal(vm, "ssh");
+    if (vm) openSSHModal(vm);
   });
   els.actDestroy.addEventListener("click", () => {
     const vm = currentVM();

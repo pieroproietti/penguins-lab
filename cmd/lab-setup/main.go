@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/pieroproietti/penguins-lab/internal/completion"
 	"github.com/pieroproietti/penguins-lab/internal/install"
 )
 
@@ -26,7 +27,6 @@ var embeddedPayload embed.FS
 type setupEnv struct {
 	progName       string
 	payloadFS      fs.FS
-	localRuntime   string
 	geteuid        func() int
 	getenv         func(string) string
 	lookupUser     func(string) (*user.User, error)
@@ -49,10 +49,9 @@ func defaultSetupEnv(argv0 string) setupEnv {
 		prog = "lab-setup-" + runtime.GOARCH
 	}
 	return setupEnv{
-		progName:     prog,
-		payloadFS:    embeddedPayload,
-		localRuntime: detectAdjacentRuntimeDir(),
-		geteuid:      os.Geteuid,
+		progName:    prog,
+		payloadFS:   embeddedPayload,
+		geteuid:     os.Geteuid,
 		getenv:       os.Getenv,
 		lookupUser:   user.Lookup,
 		lookupUID:    user.LookupId,
@@ -75,31 +74,6 @@ func defaultSetupEnv(argv0 string) setupEnv {
 	}
 }
 
-func detectAdjacentRuntimeDir() string {
-	var candidates []string
-	if cwd, err := os.Getwd(); err == nil && cwd != "" {
-		candidates = append(candidates, filepath.Join(cwd, "runtime"))
-	}
-	if exe, err := os.Executable(); err == nil && exe != "" {
-		if resolved, rErr := filepath.EvalSymlinks(exe); rErr == nil {
-			exe = resolved
-		}
-		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "runtime"))
-	}
-	for _, dir := range candidates {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if e.Name() != ".gitkeep" {
-				return dir
-			}
-		}
-	}
-	return ""
-}
-
 func main() {
 	argv0 := ""
 	if len(os.Args) > 0 {
@@ -119,6 +93,15 @@ func dispatch(args []string, env setupEnv, out io.Writer, errOut io.Writer) int 
 			return 0
 		case "help", "-h", "--help":
 			printUsage(out, env)
+			return 0
+		case "completion":
+			if err := completion.Run(env.progName, completion.TargetLabSetup, args[1:], env.geteuid, out, errOut); err != nil {
+				fmt.Fprintf(errOut, "Errore: %v\n", err)
+				if strings.Contains(err.Error(), "privilegi root") {
+					return 1
+				}
+				return 2
+			}
 			return 0
 		case "uninstall":
 			modeSubcmd = "uninstall"
@@ -252,7 +235,6 @@ func dispatch(args []string, env setupEnv, out io.Writer, errOut io.Writer) int 
 
 	err = install.Install(install.InstallOptions{
 		PayloadFS:       env.payloadFS,
-		LocalRuntimeDir: env.localRuntime,
 		TargetPrefix:    targetPrefix,
 		PrefixExplicit:  resolvedExplicit,
 		FallbackPrefix:  fbPrefix,
@@ -313,6 +295,7 @@ func printUsage(out io.Writer, env setupEnv) {
 	fmt.Fprintln(out, "\nUso:")
 	fmt.Fprintf(out, "  sudo ./%s [opzioni]\n", prog)
 	fmt.Fprintf(out, "  sudo ./%s uninstall [--purge] [-y|--yes]\n", prog)
+	fmt.Fprintf(out, "  ./%s completion [bash|zsh|fish]\n", prog)
 	fmt.Fprintln(out, "\nOpzioni:")
 	fmt.Fprintln(out, "  --prefix <dir>       Directory di destinazione per il binario lab (default: /usr/local/bin)")
 	fmt.Fprintln(out, "  --usr-bin            Forza l'installazione in /usr/bin")

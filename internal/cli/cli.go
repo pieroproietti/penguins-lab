@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pieroproietti/penguins-lab/internal/completion"
 	"github.com/pieroproietti/penguins-lab/internal/config"
 	"github.com/pieroproietti/penguins-lab/internal/install"
 	"github.com/pieroproietti/penguins-lab/internal/setup"
@@ -96,6 +97,8 @@ func (a App) Run(args []string) error {
 		return a.runUninstall(rest)
 	case "web":
 		return a.runWeb(rest)
+	case "completion":
+		return a.runCompletion(rest)
 	default:
 		return fmt.Errorf("comando sconosciuto %q (esegui 'lab help' per l'elenco comandi)", sub)
 	}
@@ -126,6 +129,7 @@ Comandi (<target> accetta sia <vmid> es. 10 o 01, sia <arch> <profilo>):
   setup [--check] [-y|--yes] [--no-gui] Verifica/installa pacchetti Debian e /dev/kvm (alias: deps)
   uninstall [--purge] [-y|--yes]       Disinstalla lab e /usr/lib/penguins-lab (--purge rimuove anche VM/dati)
   web [--addr 127.0.0.1:7006]          Avvia la Web UI in foreground (per debug)
+  completion [bash|zsh|fish]           Genera o installa script di autocompletion shell
   version                              Mostra la versione di penguins-lab
 `)
 }
@@ -704,6 +708,10 @@ func (a App) runWeb(args []string) error {
 		return err
 	}
 	return web.ListenAndServe(paths, web.Options{Addr: addr}, a.Out)
+}
+
+func (a App) runCompletion(args []string) error {
+	return completion.Run("lab", completion.TargetLab, args, a.Geteuid, a.Out, a.Err)
 }
 
 func extractGlobalFlags(args []string) (home string, rest []string, err error) {

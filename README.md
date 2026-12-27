@@ -14,9 +14,9 @@ Orchestratore **QEMU/KVM multi-architettura** in stile **Proxmox VE** pensato pe
     - `40–49` → `riscv64` — `virt,acpi=off` + `rv64` / `host` + OpenSBI + UEFI RISC-V
   - Porte deterministiche prive di collisioni per VMID: **SSH `2200 + vmid`** (`2201–2299`), **SPICE `5900 + vmid`** (`5901–5999`).
   - Web UI di default su **`127.0.0.1:7006`** (Proxmox VE usa `8006`).
-  - Guardia automatica su host Proxmox VE in `lab setup` per non interferire mai con `pve-qemu-kvm`.
+  - Guardia automatica su host Proxmox VE in `lab setup <arch>`: estrae i pacchetti `.deb` mancanti nel runtime isolato `/usr/lib/penguins-lab/runtime/` senza toccare `pve-qemu-kvm`.
 - **KVM nativo automatico + fallback TCG**: usa `-enable-kvm -cpu host` quando `runtime.GOARCH` coincide con l'architettura della VM e `/dev/kvm` è accessibile in R/W; usa emulazione TCG sulle altre architetture.
-- **Risoluzione runtime dual-mode**: priorità a `./runtime/` (isolato/rootless) con fallback automatico sui pacchetti Debian di sistema.
+- **Risoluzione runtime FHS**: priorità a `/usr/lib/penguins-lab/runtime/` (isolato) con fallback automatico sui pacchetti Debian di sistema.
 
 ## Compilazione, installer `lab-setup-<arch>`, disinstallazione FHS e test
 
@@ -45,10 +45,12 @@ sudo ./lab-setup-amd64 uninstall --purge
 
 ### Schema percorsi FHS e risoluzione
 
-1. `--home <path>` oppure `PENGUINS_LAB_HOME`: sovrascrive la root dei dati (`vms/`, `run/`) e, se presenti, `iso/`, `archs/`, `runtime/`.
-2. `PENGUINS_LAB_ISO_DIR`: forza la directory delle immagini ISO.
-3. **Modalità dev/locale**: se esistono `./archs/` o `./vms/` nella working directory corrente, usa `.` per i dati (con fallback automatico su `/var/lib/vz/template/iso/` se `./iso/` manca o è vuota).
-4. **Modalità installata**: asset statici in `/usr/lib/penguins-lab/` (`archs/` e `runtime/` opzionale), ISO da `/var/lib/vz/template/iso/` (fallback `<data_dir>/iso/`), dati mutabili in `/var/lib/penguins-lab/` se scrivibile o `~/.local/share/penguins-lab/` per utenti non-root.
+1. **Schema FHS standard**:
+   - Binario: `/usr/local/bin/lab` (fallback `/usr/bin/lab`) e autocompletion shell in `/usr/share/bash-completion/completions/lab`, `/usr/local/share/zsh/site-functions/_lab`, `/usr/share/fish/vendor_completions.d/lab.fish`.
+   - Asset statici: `/usr/lib/penguins-lab/archs/` e `/usr/lib/penguins-lab/runtime/`.
+   - Immagini ISO: `/var/lib/vz/template/iso/` (fallback `<data_dir>/iso/` o `PENGUINS_LAB_ISO_DIR`).
+   - Configurazioni VM e dischi: `/var/lib/penguins-lab/qemu-server/<vmid>.conf`, `/var/lib/penguins-lab/vms/<vmid>/{disk.qcow2,nvram.fd}` e `/var/lib/penguins-lab/run/` (con fallback `~/.local/share/penguins-lab/` per utenti non-root).
+2. `--home <path>` oppure `PENGUINS_LAB_HOME`: override esplicito della directory dati (es. per test isolati).
 
 ## Comandi CLI
 

@@ -6,9 +6,6 @@ host_arch: "amd64"
 kvm_cpu: "host"
 cdrom_bus: "virtio-scsi"
 
-uefi_code: "OVMF_CODE.fd"
-uefi_vars_template: "OVMF_VARS.fd"
-
 deb_packages:
   - qemu-system-x86
   - ovmf

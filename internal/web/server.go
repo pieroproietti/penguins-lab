@@ -711,15 +711,7 @@ func (s *Server) handleVMSpice(w http.ResponseWriter, r *http.Request) {
 		spicePort = st.SpicePort
 	}
 	vmidFormatted := config.FormatVMID(inst.VMID)
-	name := fmt.Sprintf("%s-%s", inst.Arch, inst.Profile)
-
-	body := fmt.Sprintf(
-		"[virt-viewer]\ntype=spice\nhost=%s\nport=%d\ntitle=%s (VM %s)\ndelete-this-file=1\n",
-		spiceHost,
-		spicePort,
-		name,
-		vmidFormatted,
-	)
+	body := vm.FormatVirtViewerVV(inst, spiceHost, spicePort)
 
 	w.Header().Set("Content-Type", "application/x-virt-viewer; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"vm-%s.vv\"", vmidFormatted))

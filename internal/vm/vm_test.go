@@ -100,8 +100,8 @@ func TestBuildQemuArgsKVMAndTCG(t *testing.T) {
 	}
 	inst := config.VMInstance{
 		VMConfig: config.VMConfig{VMID: 20, Arch: "arm64", Profile: "test"},
-		DiskPath: "/vms/disk.qcow2",
-		VarsPath: "/vms/vars.fd",
+		DiskPath: "/vms/20/disk.qcow2",
+		VarsPath: "/vms/20/nvram.fd",
 	}
 	config.ApplyVMDefaults(&inst.VMConfig)
 
@@ -127,18 +127,22 @@ func TestResolveRuntimeDualModeAndCreateLifecycle(t *testing.T) {
 	paths := setupTestLab(t)
 	amdCfg, _ := config.LoadArch(paths, "amd64")
 
-	// Popola un runtime locale mock in ./runtime
-	binDir := filepath.Join(paths.RuntimeDir, "bin")
-	fwDir := filepath.Join(paths.RuntimeDir, "firmware")
+	// Popola un runtime isolato FHS mock in <runtime>/usr/...
+	binDir := filepath.Join(paths.RuntimeDir, "usr", "bin")
+	fwDir := filepath.Join(paths.RuntimeDir, "usr", "share", "OVMF")
+	modDir := filepath.Join(paths.RuntimeDir, "usr", "lib", "x86_64-linux-gnu", "qemu")
 	_ = os.MkdirAll(binDir, 0o755)
 	_ = os.MkdirAll(fwDir, 0o755)
+	_ = os.MkdirAll(modDir, 0o755)
 	_ = os.WriteFile(filepath.Join(binDir, amdCfg.QemuBin), []byte("#!/bin/sh\n"), 0o755)
-	_ = os.WriteFile(filepath.Join(fwDir, amdCfg.UEFICode), []byte("CODE"), 0o644)
-	_ = os.WriteFile(filepath.Join(fwDir, amdCfg.UEFIVarsTemplate), []byte("VARS"), 0o644)
+	_ = os.WriteFile(filepath.Join(fwDir, "OVMF_CODE_4M.fd"), []byte("CODE"), 0o644)
+	_ = os.WriteFile(filepath.Join(fwDir, "OVMF_VARS_4M.fd"), []byte("VARS"), 0o644)
+	_ = os.WriteFile(filepath.Join(modDir, "ui-spice-core.so"), []byte("SO"), 0o755)
+	_ = os.WriteFile(filepath.Join(modDir, "chardev-spice.so"), []byte("SO"), 0o755)
 
 	rt, ok := ResolveRuntime(paths, amdCfg)
 	if !ok || rt.Source != "local" {
-		t.Fatalf("ResolveRuntime doveva preferire ./runtime (local), ottenuto ok=%v source=%q", ok, rt.Source)
+		t.Fatalf("ResolveRuntime doveva preferire il runtime isolato (local), ottenuto ok=%v source=%q", ok, rt.Source)
 	}
 
 	// Ciclo di vita Create -> List -> ConnectArgv -> Destroy
@@ -156,6 +160,14 @@ func TestResolveRuntimeDualModeAndCreateLifecycle(t *testing.T) {
 	if inst.VMID != 10 || !inst.HasNVRAM {
 		t.Fatalf("VM creata inattesa: %+v", inst)
 	}
+	wantConf := filepath.Join(paths.QemuServerDir, "10.conf")
+	wantDisk := filepath.Join(paths.VMsDir, "10", "disk.qcow2")
+	wantNVRAM := filepath.Join(paths.VMsDir, "10", "nvram.fd")
+	for _, p := range []string{wantConf, wantDisk, wantNVRAM} {
+		if _, stErr := os.Stat(p); stErr != nil {
+			t.Fatalf("file VM atteso mancante %s: %v", p, stErr)
+		}
+	}
 
 	list, err := List(paths, ListOptions{HostArch: "amd64", KVMPath: "/nonexistent"})
 	if err != nil || len(list) != 1 {
@@ -166,17 +178,32 @@ func TestResolveRuntimeDualModeAndCreateLifecycle(t *testing.T) {
 	}
 
 	fakeLook := func(bin string) (string, error) { return "/usr/bin/" + bin, nil }
-	_, viewerArgv, err := BuildConnectArgv(inst, ConnectViewer, "", fakeLook)
-	if err != nil || len(viewerArgv) != 2 || viewerArgv[1] != "spice://127.0.0.1:5910" {
-		t.Errorf("BuildConnectArgv viewer inatteso: %v err=%v", viewerArgv, err)
+	vvPath, err := writeVirtViewerVVFile(paths, inst)
+	if err != nil {
+		t.Fatalf("writeVirtViewerVVFile fallito: %v", err)
 	}
-	_, sshArgv, err := BuildConnectArgv(inst, ConnectSSH, "root", fakeLook)
+	vvData, _ := os.ReadFile(vvPath)
+	if !strings.Contains(string(vvData), "[virt-viewer]\ntype=spice\nhost=127.0.0.1\nport=5910\n") ||
+		strings.Contains(string(vvData), "spice://") {
+		t.Errorf("contenuto .vv inatteso:\n%s", string(vvData))
+	}
+	_, viewerArgv, err := BuildConnectArgv(inst, ConnectViewer, "", vvPath, fakeLook)
+	if err != nil || len(viewerArgv) != 2 || viewerArgv[0] != "remote-viewer" || viewerArgv[1] != vvPath {
+		t.Errorf("BuildConnectArgv viewer (.vv) inatteso: %v err=%v", viewerArgv, err)
+	}
+	_, sshArgv, err := BuildConnectArgv(inst, ConnectSSH, "root", "", fakeLook)
 	if err != nil || !slices.Contains(sshArgv, "2210") || !slices.Contains(sshArgv, "root@127.0.0.1") {
 		t.Errorf("BuildConnectArgv ssh inatteso: %v err=%v", sshArgv, err)
 	}
 
 	if err := Destroy(paths, inst, &out); err != nil {
 		t.Fatalf("Destroy fallito: %v", err)
+	}
+	if _, stErr := os.Stat(wantConf); !os.IsNotExist(stErr) {
+		t.Errorf("attesa rimozione %s dopo Destroy", wantConf)
+	}
+	if _, stErr := os.Stat(filepath.Join(paths.VMsDir, "10")); !os.IsNotExist(stErr) {
+		t.Errorf("attesa rimozione vms/10 dopo Destroy")
 	}
 	listAfter, _ := List(paths, ListOptions{})
 	if len(listAfter) != 0 {
@@ -239,6 +266,93 @@ func TestResolveISOPathWithExternalFHSISODir(t *testing.T) {
 		}
 		if canon := canonicalizeResolvedISO(paths, arg, resolved); canon != "iso/egg-debian-amd64.iso" {
 			t.Errorf("canonicalizeResolvedISO(%q) = %q, atteso \"iso/egg-debian-amd64.iso\"", arg, canon)
+		}
+	}
+}
+
+func TestResolveExtractedDebRuntimeEnvAndArgs(t *testing.T) {
+	paths := setupTestLab(t)
+	riscvCfg, err := config.LoadArch(paths, "riscv64")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rtRoot := paths.RuntimeDir
+	usrBin := filepath.Join(rtRoot, "usr", "bin")
+	fwDir := filepath.Join(rtRoot, "usr", "share", "qemu-efi-riscv64")
+	sbiDir := filepath.Join(rtRoot, "usr", "lib", "riscv64-linux-gnu", "opensbi", "generic")
+	usrLibMulti := filepath.Join(rtRoot, "usr", "lib", "x86_64-linux-gnu")
+	rootLibMulti := filepath.Join(rtRoot, "lib", "x86_64-linux-gnu")
+	modDir := filepath.Join(usrLibMulti, "qemu")
+	shareQemu := filepath.Join(rtRoot, "usr", "share", "qemu")
+	shareSeabios := filepath.Join(rtRoot, "usr", "share", "seabios")
+
+	for _, d := range []string{usrBin, fwDir, sbiDir, modDir, rootLibMulti, shareQemu, shareSeabios} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(usrBin, "qemu-system-riscv64"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fwDir, "RISCV_VIRT_CODE.fd"), []byte("CODE"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fwDir, "RISCV_VIRT_VARS.fd"), []byte("VARS"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sbiDir, "fw_dynamic.bin"), []byte("SBI"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, mod := range []string{"ui-spice-core.so", "chardev-spice.so"} {
+		if err := os.WriteFile(filepath.Join(modDir, mod), []byte("SO"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rt, ok := ResolveRuntime(paths, riscvCfg)
+	if !ok || rt.Source != "local" {
+		t.Fatalf("ResolveRuntime su albero .deb estratto fallito: ok=%v rt=%+v", ok, rt)
+	}
+	if rt.QemuBinPath != filepath.Join(usrBin, "qemu-system-riscv64") {
+		t.Errorf("QemuBinPath = %q, atteso %q", rt.QemuBinPath, filepath.Join(usrBin, "qemu-system-riscv64"))
+	}
+	if !strings.Contains(rt.LibDir, usrLibMulti) || !strings.Contains(rt.LibDir, rootLibMulti) {
+		t.Errorf("LibDir privo delle directory multiarch attese: %s", rt.LibDir)
+	}
+	if rt.ModuleDir != modDir {
+		t.Errorf("ModuleDir = %q, atteso %q", rt.ModuleDir, modDir)
+	}
+
+	env := BuildRuntimeEnv([]string{"PATH=/usr/bin", "LD_LIBRARY_PATH=/custom/lib"}, rt.LibDir, rt.ModuleDir)
+	var gotLD, gotMod string
+	for _, kv := range env {
+		if after, ok := strings.CutPrefix(kv, "LD_LIBRARY_PATH="); ok {
+			gotLD = after
+		}
+		if after, ok := strings.CutPrefix(kv, "QEMU_MODULE_DIR="); ok {
+			gotMod = after
+		}
+	}
+	if !strings.HasPrefix(gotLD, rt.LibDir+":/custom/lib") {
+		t.Errorf("LD_LIBRARY_PATH inatteso: %q", gotLD)
+	}
+	if gotMod != modDir {
+		t.Errorf("QEMU_MODULE_DIR = %q, atteso %q", gotMod, modDir)
+	}
+
+	inst := config.VMInstance{
+		VMConfig: config.VMConfig{VMID: 40, Arch: "riscv64", Profile: "test"},
+		DiskPath: "/vms/40/disk.qcow2",
+		VarsPath: "/vms/40/nvram.fd",
+	}
+	config.ApplyVMDefaults(&inst.VMConfig)
+	args := BuildQemuArgs(rt, false, riscvCfg, inst, "", "/run/40.pid", "/run/40.sock", "/run/40.log", true)
+
+	for _, wantShare := range []string{shareQemu, shareSeabios, sbiDir} {
+		idx := slices.Index(args, wantShare)
+		if idx <= 0 || args[idx-1] != "-L" {
+			t.Errorf("atteso '-L %s' in BuildQemuArgs, ottenuto: %v", wantShare, args)
 		}
 	}
 }

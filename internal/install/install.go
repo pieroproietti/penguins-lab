@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pieroproietti/penguins-lab/internal/completion"
 	"github.com/pieroproietti/penguins-lab/internal/config"
 	"github.com/pieroproietti/penguins-lab/internal/setup"
 	"github.com/pieroproietti/penguins-lab/internal/vm"
@@ -51,7 +52,6 @@ type PayloadSummary struct {
 // InstallOptions configura l'installazione FHS eseguita da `lab-setup-<arch>`.
 type InstallOptions struct {
 	PayloadFS       fs.FS
-	LocalRuntimeDir string
 	TargetPrefix    string
 	PrefixExplicit  bool
 	FallbackPrefix  string
@@ -275,6 +275,23 @@ func Install(opts InstallOptions, out, errOut io.Writer) error {
 		return err
 	}
 
+	if _, err := completion.InstallSystemCompletions(completion.InstallOptions{
+		Target:  completion.TargetLab,
+		RootDir: rootDir,
+		Geteuid: geteuid,
+	}, out); err != nil {
+		return fmt.Errorf("installazione completion per %s fallita: %w", BinaryName, err)
+	}
+	if hasInstalledSetupBinary(resolvedPrefix, opts.FallbackPrefix, goarch) {
+		if _, err := completion.InstallSystemCompletions(completion.InstallOptions{
+			Target:  completion.TargetLabSetup,
+			RootDir: rootDir,
+			Geteuid: geteuid,
+		}, out); err != nil {
+			return fmt.Errorf("installazione completion per lab-setup fallita: %w", err)
+		}
+	}
+
 	staticDir := rootJoined(rootDir, DefaultStaticDir)
 	archsDest := filepath.Join(staticDir, "archs")
 	if err := copyEmbeddedTree(opts.PayloadFS, "payload/archs", archsDest, false); err != nil {
@@ -282,18 +299,12 @@ func Install(opts InstallOptions, out, errOut io.Writer) error {
 	}
 	fmt.Fprintf(out, "  [OK] %s (%d architetture)\n", archsDest, summary.ArchFiles)
 
-	runtimeDest := filepath.Join(staticDir, "runtime")
-	switch {
-	case summary.HasEmbeddedRuntime:
+	if summary.HasEmbeddedRuntime {
+		runtimeDest := filepath.Join(staticDir, "runtime")
 		if err := copyEmbeddedTree(opts.PayloadFS, "payload/runtime", runtimeDest, true); err != nil {
 			return fmt.Errorf("installazione runtime embeddato in %s: %w", runtimeDest, err)
 		}
 		fmt.Fprintf(out, "  [OK] %s (runtime QEMU/UEFI embeddato)\n", runtimeDest)
-	case isNonEmptyLocalDir(opts.LocalRuntimeDir):
-		if err := copyLocalTree(opts.LocalRuntimeDir, runtimeDest); err != nil {
-			return fmt.Errorf("installazione runtime locale da %s a %s: %w", opts.LocalRuntimeDir, runtimeDest, err)
-		}
-		fmt.Fprintf(out, "  [OK] %s (copiato da %s)\n", runtimeDest, opts.LocalRuntimeDir)
 	}
 
 	realUser, hasRealUser := ResolveRealUser(geteuid(), getenv, opts.LookupUser, opts.LookupUID)
@@ -318,6 +329,7 @@ func Install(opts InstallOptions, out, errOut io.Writer) error {
 	stateDir := rootJoined(rootDir, DefaultStateDir)
 	for _, dir := range []string{
 		stateDir,
+		filepath.Join(stateDir, "qemu-server"),
 		filepath.Join(stateDir, "vms"),
 		filepath.Join(stateDir, "run"),
 	} {
@@ -325,7 +337,7 @@ func Install(opts InstallOptions, out, errOut io.Writer) error {
 			return err
 		}
 	}
-	fmt.Fprintf(out, "  [OK] %s/{vms,run} (permessi predisposti per %s)\n", stateDir, ownerLabel)
+	fmt.Fprintf(out, "  [OK] %s/{qemu-server,vms,run} (permessi predisposti per %s)\n", stateDir, ownerLabel)
 
 	pveISODir := rootJoined(rootDir, DefaultProxmoxISODir)
 	if isReadableDir(pveISODir) {
@@ -409,12 +421,13 @@ func Uninstall(opts UninstallOptions, in io.Reader, out io.Writer) error {
 	allDataDirs := append([]string{stateDir}, userDataDirs...)
 	for _, d := range allDataDirs {
 		p := config.Paths{
-			LabDir:     d,
-			ArchsDir:   filepath.Join(staticDir, "archs"),
-			ISODir:     pveISODir,
-			RuntimeDir: filepath.Join(staticDir, "runtime"),
-			VMsDir:     filepath.Join(d, "vms"),
-			RunDir:     filepath.Join(d, "run"),
+			LabDir:        d,
+			ArchsDir:      filepath.Join(staticDir, "archs"),
+			ISODir:        pveISODir,
+			RuntimeDir:    filepath.Join(staticDir, "runtime"),
+			QemuServerDir: filepath.Join(d, "qemu-server"),
+			VMsDir:        filepath.Join(d, "vms"),
+			RunDir:        filepath.Join(d, "run"),
 		}
 		if _, err := os.Lstat(web.PIDFilePath(p)); err == nil {
 			_ = web.StopDaemon(p, 3*time.Second, out)
@@ -445,6 +458,11 @@ func Uninstall(opts UninstallOptions, in io.Reader, out io.Writer) error {
 		if altRemoved {
 			fmt.Fprintf(out, "  [REMOVED] %s\n", altBin)
 		}
+	}
+
+	// 2b. Rimuove i file di autocompletion di sistema (bash, zsh, fish).
+	if _, err := completion.RemoveSystemCompletions(rootDir, out); err != nil {
+		return err
 	}
 
 	// 3. Rimuove gli asset statici `/usr/lib/penguins-lab/`.
@@ -515,8 +533,27 @@ func RemoveFileIfExists(p string) (bool, error) {
 	return false, err
 }
 
+func hasInstalledSetupBinary(resolvedPrefix, fallbackPrefix, goarch string) bool {
+	names := []string{"lab-setup"}
+	if goarch != "" {
+		names = append(names, "lab-setup-"+goarch)
+	}
+	for _, dir := range []string{resolvedPrefix, fallbackPrefix} {
+		if strings.TrimSpace(dir) == "" {
+			continue
+		}
+		for _, name := range names {
+			st, err := os.Stat(filepath.Join(dir, name))
+			if err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func stopActiveVMsForPurge(paths config.Paths, out io.Writer) {
-	if !isReadableDir(paths.VMsDir) || !isReadableDir(paths.ArchsDir) {
+	if (!isReadableDir(paths.QemuServerDir) && !isReadableDir(paths.VMsDir)) || !isReadableDir(paths.ArchsDir) {
 		return
 	}
 	instances, err := config.LoadAllVMs(paths)
@@ -787,7 +824,11 @@ func copyEmbeddedTree(srcFS fs.FS, srcRoot string, dstRoot string, runtimeTree b
 }
 
 func isRuntimeExecutableRel(relSlash string) bool {
-	if strings.HasPrefix(relSlash, "bin/") {
+	if strings.HasPrefix(relSlash, "bin/") ||
+		strings.HasPrefix(relSlash, "usr/bin/") ||
+		strings.HasPrefix(relSlash, "sbin/") ||
+		strings.HasPrefix(relSlash, "usr/sbin/") ||
+		strings.HasPrefix(relSlash, "usr/libexec/") {
 		return true
 	}
 	base := path.Base(relSlash)
@@ -830,89 +871,6 @@ func writeFSFileAtomic(srcFS fs.FS, srcPath, destPath string, mode os.FileMode) 
 	return os.Rename(tmpName, destPath)
 }
 
-func copyLocalTree(srcRoot, dstRoot string) error {
-	cleanSrc := filepath.Clean(srcRoot)
-	return filepath.WalkDir(cleanSrc, func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		rel, err := filepath.Rel(cleanSrc, p)
-		if err != nil {
-			return err
-		}
-		if rel == "." {
-			return os.MkdirAll(dstRoot, 0o755)
-		}
-		if filepath.Base(p) == ".gitkeep" {
-			return nil
-		}
-		target := filepath.Join(dstRoot, rel)
-
-		info, err := os.Lstat(p)
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			linkTarget, err := os.Readlink(p)
-			if err != nil {
-				return err
-			}
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-				return err
-			}
-			_ = os.Remove(target)
-			return os.Symlink(linkTarget, target)
-		}
-		if info.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		mode := info.Mode().Perm()
-		if mode == 0 {
-			mode = 0o644
-		}
-		return copyDiskFileAtomic(p, target, mode)
-	})
-}
-
-func copyDiskFileAtomic(srcPath, destPath string, mode os.FileMode) (retErr error) {
-	in, err := os.Open(srcPath)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-
-	tmp, err := os.CreateTemp(filepath.Dir(destPath), ".lab-copy-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	closed := false
-	defer func() {
-		if !closed {
-			_ = tmp.Close()
-		}
-		if retErr != nil {
-			_ = os.Remove(tmpName)
-		}
-	}()
-
-	if _, err := io.Copy(tmp, in); err != nil {
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		return err
-	}
-	closed = true
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmpName, destPath)
-}
-
 func normalizeRootDir(rootDir string) string {
 	trimmed := strings.TrimSpace(rootDir)
 	if trimmed == "" {
@@ -926,23 +884,6 @@ func rootJoined(rootDir, sysPath string) string {
 		return filepath.Clean(sysPath)
 	}
 	return filepath.Join(rootDir, strings.TrimPrefix(sysPath, "/"))
-}
-
-func isNonEmptyLocalDir(dir string) bool {
-	trimmed := strings.TrimSpace(dir)
-	if trimmed == "" {
-		return false
-	}
-	entries, err := os.ReadDir(trimmed)
-	if err != nil {
-		return false
-	}
-	for _, e := range entries {
-		if e.Name() != ".gitkeep" {
-			return true
-		}
-	}
-	return false
 }
 
 func isReadableDir(dir string) bool {

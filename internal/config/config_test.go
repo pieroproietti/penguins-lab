@@ -119,7 +119,7 @@ func TestAutoAssignRangesAndDuplicates(t *testing.T) {
 			t.Fatalf("AllocateVMID(%s, %s) = %d, atteso %d", tc.arch, tc.profile, id, tc.wantID)
 		}
 		canon := NormalizeArch(tc.arch)
-		cfgPath := filepath.Join(paths.VMsDir, canon, tc.profile, "vm.yaml")
+		cfgPath := VMConfPath(paths, id)
 		if err := SaveVMConfig(cfgPath, VMConfig{VMID: id, Arch: canon, Profile: tc.profile}); err != nil {
 			t.Fatalf("SaveVMConfig: %v", err)
 		}
@@ -145,11 +145,11 @@ func TestAutoAssignRangesAndDuplicates(t *testing.T) {
 		t.Fatalf("ResolveTarget per alias arch/profilo non valido: inst=%+v rem=%v err=%v", inst2, rem2, err)
 	}
 
-	// Verifica rilevamento VMID duplicati su disco in LoadAllVMs
-	dupCfg := filepath.Join(paths.VMsDir, "riscv64", "conflitto", "vm.yaml")
-	if err := SaveVMConfig(dupCfg, VMConfig{VMID: 10, Arch: "riscv64", Profile: "conflitto"}); err != nil {
-		t.Fatalf("SaveVMConfig conflitto: %v", err)
-	}
+	// Verifica rilevamento VMID duplicati in qemu-server (es. 01.conf e 1.conf presenti insieme)
+	dupA := filepath.Join(paths.QemuServerDir, "1.conf")
+	dupB := filepath.Join(paths.QemuServerDir, "01.conf")
+	_ = os.WriteFile(dupA, []byte("arch: amd64\nname: one\n"), 0o644)
+	_ = os.WriteFile(dupB, []byte("arch: amd64\nname: one-dup\n"), 0o644)
 	if _, err := LoadAllVMs(paths); err == nil || !strings.Contains(err.Error(), "duplicato") {
 		t.Fatalf("LoadAllVMs doveva rilevare il VMID duplicato, ottenuto: %v", err)
 	}
@@ -249,16 +249,15 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 		_ = os.Chmod(sysData, 0o755)
 	}
 
-	// 3. Modalità dev/locale: ./archs/ presente, ./iso/ assente o vuota -> usa PVE ISO se leggibile
-	devDir := filepath.Join(tmp, "dev-repo")
-	if err := os.MkdirAll(filepath.Join(devDir, "archs"), 0o755); err != nil {
-		t.Fatal(err)
+	// 3. Anche se CWD contiene cartelle locali (archs/vms/iso), senza --home vale sempre lo schema FHS
+	cwdWithLocalDirs := filepath.Join(tmp, "some-repo-cwd")
+	for _, sub := range []string{"archs", "vms", "iso"} {
+		if err := os.MkdirAll(filepath.Join(cwdWithLocalDirs, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.MkdirAll(filepath.Join(devDir, "iso"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	pDevEmptyISO, err := ResolvePathsWith(ResolveOptions{
-		CWD:             devDir,
+	pFHSFromRepo, err := ResolvePathsWith(ResolveOptions{
+		CWD:             cwdWithLocalDirs,
 		UserHomeDir:     userHome,
 		EUID:            &nonRootUID,
 		SystemStaticDir: sysStatic,
@@ -268,50 +267,13 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pDevEmptyISO.LabDir != devDir || pDevEmptyISO.ArchsDir != filepath.Join(devDir, "archs") || pDevEmptyISO.ISODir != pveISO {
-		t.Fatalf("modalità dev con ./iso vuota inattesa: %+v", pDevEmptyISO)
+	if pFHSFromRepo.LabDir != sysData ||
+		pFHSFromRepo.ArchsDir != filepath.Join(sysStatic, "archs") ||
+		pFHSFromRepo.ISODir != pveISO {
+		t.Fatalf("senza --home deve valere sempre lo schema FHS, ottenuto: %+v", pFHSFromRepo)
 	}
 
-	// Se ./iso/ contiene un file -> preferisce ./iso/ locale rispetto a /var/lib/vz/template/iso
-	if err := os.WriteFile(filepath.Join(devDir, "iso", "local.iso"), []byte("iso"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	pDevLocalISO, err := ResolvePathsWith(ResolveOptions{
-		CWD:             devDir,
-		UserHomeDir:     userHome,
-		EUID:            &nonRootUID,
-		SystemStaticDir: sysStatic,
-		SystemDataDir:   sysData,
-		ProxmoxISODir:   pveISO,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pDevLocalISO.ISODir != filepath.Join(devDir, "iso") {
-		t.Fatalf("attesa ./iso locale non vuota, ottenuto: %s", pDevLocalISO.ISODir)
-	}
-
-	// Modalità dev/locale con sola ./vms/ (senza ./archs/) -> dati in ., archs da /usr/lib/penguins-lab/archs
-	localVMsOnly := filepath.Join(tmp, "local-vms-only")
-	if err := os.MkdirAll(filepath.Join(localVMsOnly, "vms"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	pLocalVMs, err := ResolvePathsWith(ResolveOptions{
-		CWD:             localVMsOnly,
-		UserHomeDir:     userHome,
-		EUID:            &nonRootUID,
-		SystemStaticDir: sysStatic,
-		SystemDataDir:   sysData,
-		ProxmoxISODir:   pveISO,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pLocalVMs.LabDir != localVMsOnly || pLocalVMs.ArchsDir != filepath.Join(sysStatic, "archs") {
-		t.Fatalf("modalità locale con sola ./vms inattesa: %+v", pLocalVMs)
-	}
-
-	// 4. --home e PENGUINS_LAB_HOME (con precedenza --home > PENGUINS_LAB_HOME > dev)
+	// 4. --home e PENGUINS_LAB_HOME (con precedenza --home > PENGUINS_LAB_HOME > FHS)
 	envHome := filepath.Join(tmp, "env-home")
 	flagHome := filepath.Join(tmp, "flag-home")
 	if err := os.MkdirAll(envHome, 0o755); err != nil {
@@ -325,7 +287,7 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 	pHomeSplit, err := ResolvePathsWith(ResolveOptions{
 		HomeFlag:        flagHome,
 		EnvHome:         envHome,
-		CWD:             devDir,
+		CWD:             cwdWithLocalDirs,
 		UserHomeDir:     userHome,
 		EUID:            &nonRootUID,
 		SystemStaticDir: sysStatic,
@@ -350,7 +312,7 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 	}
 	pEnvFull, err := ResolvePathsWith(ResolveOptions{
 		EnvHome:         envHome,
-		CWD:             devDir,
+		CWD:             cwdWithLocalDirs,
 		UserHomeDir:     userHome,
 		EUID:            &nonRootUID,
 		SystemStaticDir: sysStatic,
@@ -372,7 +334,7 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 	pForcedISO, err := ResolvePathsWith(ResolveOptions{
 		EnvHome:         envHome,
 		EnvISODir:       forcedISO,
-		CWD:             devDir,
+		CWD:             cwdWithLocalDirs,
 		UserHomeDir:     userHome,
 		EUID:            &nonRootUID,
 		SystemStaticDir: sysStatic,
@@ -384,5 +346,105 @@ func TestResolvePathsFHSAndPrecedence(t *testing.T) {
 	}
 	if pForcedISO.ISODir != forcedISO {
 		t.Fatalf("PENGUINS_LAB_ISO_DIR non applicato: ottenuto %q, atteso %q", pForcedISO.ISODir, forcedISO)
+	}
+}
+
+func TestPVEConfAlphabeticalSerializationAndParsing(t *testing.T) {
+	cfg := VMConfig{
+		VMID:     30,
+		Arch:     "loongarch64",
+		Profile:  "furnace",
+		SMP:      4,
+		RAM:      "4G",
+		DiskSize: "32G",
+	}
+	serialized, err := FormatPVEConf(cfg)
+	if err != nil {
+		t.Fatalf("FormatPVEConf fallito: %v", err)
+	}
+
+	// Verifica ordine alfabetico rigoroso delle chiavi e assenza di ssh_port/spice_port di default
+	var keys []string
+	for _, line := range strings.Split(strings.TrimSpace(serialized), "\n") {
+		k, _, ok := strings.Cut(line, ":")
+		if !ok {
+			t.Fatalf("riga priva di ':': %q", line)
+		}
+		keys = append(keys, strings.TrimSpace(k))
+	}
+	wantKeys := []string{
+		"arch", "bios", "boot", "cores", "cpu", "ide2", "memory",
+		"name", "net0", "ostype", "scsi0", "scsihw", "sockets", "vga",
+	}
+	if strings.Join(keys, ",") != strings.Join(wantKeys, ",") {
+		t.Fatalf("chiavi <vmid>.conf non ordinate o inattese:\n got: %v\nwant: %v\nraw:\n%s", keys, wantKeys, serialized)
+	}
+	if !strings.Contains(serialized, "ide2: none,media=cdrom\n") {
+		t.Errorf("atteso 'ide2: none,media=cdrom', ottenuto:\n%s", serialized)
+	}
+	if !strings.Contains(serialized, "memory: 4096\n") {
+		t.Errorf("atteso 'memory: 4096', ottenuto:\n%s", serialized)
+	}
+	if !strings.Contains(serialized, "scsi0: vms/30/disk.qcow2,size=32G\n") {
+		t.Errorf("atteso 'scsi0: vms/30/disk.qcow2,size=32G', ottenuto:\n%s", serialized)
+	}
+
+	// Con porte personalizzate e ISO collegata -> ssh_port, spice_port e ide2 con <iso>,media=cdrom
+	cfgCustom := cfg
+	cfgCustom.ISO = "iso/egg-loong64.iso"
+	cfgCustom.SSHPort = 2299
+	cfgCustom.SpicePort = 5999
+	withCustom, err := FormatPVEConf(cfgCustom)
+	if err != nil {
+		t.Fatalf("FormatPVEConf custom fallito: %v", err)
+	}
+	if !strings.Contains(withCustom, "ide2: iso/egg-loong64.iso,media=cdrom\n") ||
+		!strings.Contains(withCustom, "spice_port: 5999\n") ||
+		!strings.Contains(withCustom, "ssh_port: 2299\n") {
+		t.Fatalf("serializzazione porte/ISO custom inattesa:\n%s", withCustom)
+	}
+
+	// Parsing con commenti #, righe vuote, storage prefix Proxmox local: e sezione [PENDING]
+	rawPVE := `
+# Configurazione VM RISC-V in stile Proxmox VE
+arch: riscv64
+bios: ovmf
+boot: order=scsi0;ide2
+cores: 2
+cpu: cputype=rv64
+ide2: local:iso/egg-riscv64.iso,media=cdrom
+memory: 2048
+name: trixie-rv
+
+net0: virtio,mode=user
+ostype: l26
+scsi0: vms/42/disk.qcow2,size=64G
+scsihw: virtio-scsi-pci
+sockets: 2
+spice_port: 5988
+ssh_port: 2288
+vga: virtio
+
+[PENDING]
+memory: 8192
+`
+	parsed, err := ParsePVEConf(42, []byte(rawPVE))
+	if err != nil {
+		t.Fatalf("ParsePVEConf fallito: %v", err)
+	}
+	if parsed.Arch != "riscv64" ||
+		parsed.Profile != "trixie-rv" ||
+		parsed.Cores != 2 ||
+		parsed.Sockets != 2 ||
+		parsed.SMP != 4 ||
+		parsed.MemoryMB != 2048 ||
+		parsed.RAM != "2G" ||
+		parsed.CPU != "rv64" ||
+		parsed.ISO != "iso/egg-riscv64.iso" ||
+		parsed.DiskSize != "64G" ||
+		parsed.DisplayDevice != "virtio-gpu-pci" ||
+		parsed.SSHPort != 2288 ||
+		parsed.SpicePort != 5988 {
+		t.Fatalf("ParsePVEConf campi inattesi: %+v", parsed)
 	}
 }

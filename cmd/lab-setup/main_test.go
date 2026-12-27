@@ -35,6 +35,13 @@ func TestVersionAndHelpDoNotRequireRoot(t *testing.T) {
 			t.Fatalf("arg %q: atteso codice 0, ottenuto %d (stderr: %s)", arg, code, errOut.String())
 		}
 	}
+	for _, sh := range []string{"bash", "zsh", "fish"} {
+		var out, errOut bytes.Buffer
+		code := dispatch([]string{"completion", sh}, env, &out, &errOut)
+		if code != 0 || out.Len() == 0 {
+			t.Fatalf("completion %s su lab-setup: code=%d len=%d stderr=%s", sh, code, out.Len(), errOut.String())
+		}
+	}
 
 	var out, errOut bytes.Buffer
 	dispatch([]string{"--version"}, env, &out, &errOut)

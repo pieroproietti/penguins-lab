@@ -37,7 +37,8 @@ go.work.sum
 *.rom
 *.deb
 
-# Directory di stato locale, runtime portabile QEMU e PID/socket di esecuzione
+# Directory di stato locale, configurazioni VM (<vmid>.conf), runtime portabile QEMU e PID/socket
+/qemu-server/
 /vms/
 /runtime/
 /run/

@@ -36,8 +36,6 @@ type ArchConfig struct {
 	KVMCPU           string   `yaml:"kvm_cpu,omitempty"`
 	CDROMBus         string   `yaml:"cdrom_bus"`
 	DisplayDevice    string   `yaml:"display_device,omitempty"`
-	UEFICode         string   `yaml:"uefi_code"`
-	UEFIVarsTemplate string   `yaml:"uefi_vars_template"`
 	DebPackages      []string `yaml:"deb_packages"`
 	SystemUEFICode   []string `yaml:"system_uefi_code"`
 	SystemUEFIVars   []string `yaml:"system_uefi_vars"`

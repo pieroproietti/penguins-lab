@@ -48,11 +48,12 @@ type State struct {
 	StartedAt time.Time `yaml:"started_at"`
 }
 
-// ResolvedRuntime descrive i percorsi QEMU/UEFI risolti (priorità ./runtime -> sistema Debian).
+// ResolvedRuntime descrive i percorsi QEMU/UEFI risolti (priorità /usr/lib/penguins-lab/runtime -> sistema Debian).
 type ResolvedRuntime struct {
-	Source       string // "local" (./runtime) oppure "system" (/usr)
+	Source       string   // "local" (runtime isolato) oppure "system" (/usr)
 	QemuBinPath  string
 	ShareDir     string
+	ShareDirs    []string
 	LibDir       string
 	ModuleDir    string
 	UEFICodePath string
@@ -92,10 +93,12 @@ type VMStatus struct {
 	StartedAt     string `json:"started_at,omitempty"`
 	RuntimeReady  bool   `json:"runtime_ready"`
 	RuntimeSource string `json:"runtime_source,omitempty"`
+	ConfigFile    string `json:"config_file,omitempty"`
+	DiskFile      string `json:"disk_file,omitempty"`
 	LogFile       string `json:"log_file"`
 }
 
-// ISOInfo descrive un file .iso disponibile nello storage ./iso.
+// ISOInfo descrive un file .iso disponibile nello storage ISO configurato.
 type ISOInfo struct {
 	Name      string `json:"name"`
 	RelPath   string `json:"rel_path"`
@@ -216,48 +219,245 @@ func EffectiveSpec(archCfg config.ArchConfig, useKVM bool) (machine, cpu, accel 
 	return machine, cpu, accel
 }
 
-// ResolveRuntime risolve eseguibile QEMU, moduli SPICE e firmware UEFI con priorità a ./runtime/
-// e fallback trasparente sui pacchetti Debian di sistema.
+func effectiveInstanceSpec(archCfg config.ArchConfig, vmCfg config.VMConfig, useKVM bool) (machine, cpu, accel string) {
+	machine, cpu, accel = EffectiveSpec(archCfg, useKVM)
+	customCPU := strings.TrimSpace(vmCfg.CPU)
+	if customCPU != "" &&
+		customCPU != "host" &&
+		customCPU != archCfg.CPU &&
+		customCPU != config.DefaultPVECPU(archCfg.Name) {
+		cpu = customCPU
+	}
+	return machine, cpu, accel
+}
+
+// ResolveRuntime risolve eseguibile QEMU, moduli SPICE e firmware UEFI con priorità al runtime isolato
+// (/usr/lib/penguins-lab/runtime) e fallback trasparente sui pacchetti Debian di sistema.
 func ResolveRuntime(paths config.Paths, archCfg config.ArchConfig) (ResolvedRuntime, bool) {
-	if rt, ok := resolveLocalRuntime(paths, archCfg); ok {
+	if rt, ok := resolveIsolatedRuntime(paths, archCfg); ok {
 		return rt, true
 	}
 	return resolveSystemRuntimeWith("/", exec.LookPath, archCfg)
 }
 
-func resolveLocalRuntime(paths config.Paths, archCfg config.ArchConfig) (ResolvedRuntime, bool) {
-	binPath := filepath.Join(paths.RuntimeDir, "bin", archCfg.QemuBin)
+func resolveIsolatedRuntime(paths config.Paths, archCfg config.ArchConfig) (ResolvedRuntime, bool) {
+	binPath := filepath.Join(paths.RuntimeDir, "usr", "bin", archCfg.QemuBin)
 	st, err := os.Stat(binPath)
 	if err != nil || st.IsDir() || st.Mode()&0o111 == 0 {
 		return ResolvedRuntime{}, false
 	}
-	codePath := filepath.Join(paths.RuntimeDir, "firmware", archCfg.UEFICode)
-	if st, err := os.Stat(codePath); err != nil || st.IsDir() {
-		return ResolvedRuntime{}, false
+
+	for _, extra := range archCfg.SystemExtraFiles {
+		inRT := filepath.Join(paths.RuntimeDir, extra)
+		inSys := filepath.Join("/", extra)
+		if !isRegularOrTargetFile(inRT) && !isRegularOrTargetFile(inSys) {
+			return ResolvedRuntime{}, false
+		}
 	}
-	varsPath := filepath.Join(paths.RuntimeDir, "firmware", archCfg.UEFIVarsTemplate)
-	if st, err := os.Stat(varsPath); err != nil || st.IsDir() {
+
+	codePath, ok := firstExistingCandidate(paths.RuntimeDir, archCfg.SystemUEFICode)
+	if !ok {
 		return ResolvedRuntime{}, false
 	}
 
-	modDir := filepath.Join(paths.RuntimeDir, "lib", "qemu")
-	if info, err := os.Stat(modDir); err == nil && info.IsDir() {
-		for _, mod := range []string{"ui-spice-core.so", "chardev-spice.so"} {
-			if mst, err := os.Stat(filepath.Join(modDir, mod)); err != nil || mst.IsDir() {
-				return ResolvedRuntime{}, false
-			}
+	varsPath, ok := firstExistingCandidate(paths.RuntimeDir, archCfg.SystemUEFIVars)
+	if !ok {
+		return ResolvedRuntime{}, false
+	}
+
+	modDir, modOK := findSpiceModuleDir(paths.RuntimeDir)
+	if !modOK {
+		if sysMod, sysOK := findSpiceModuleDir("/"); sysOK {
+			modDir = sysMod
+			modOK = true
 		}
+	}
+	if !modOK {
+		return ResolvedRuntime{}, false
+	}
+
+	shareDirs := collectRuntimeShareDirs(paths.RuntimeDir, archCfg)
+	shareDir := filepath.Join(paths.RuntimeDir, "usr", "share", "qemu")
+	if len(shareDirs) > 0 {
+		shareDir = shareDirs[0]
+	}
+
+	libDir := RuntimeLibraryPath(paths.RuntimeDir)
+	if libDir == "" {
+		triplet := hostMultiarchTriplet(runtime.GOARCH)
+		libDir = filepath.Join(paths.RuntimeDir, "usr", "lib", triplet) + ":" + filepath.Join(paths.RuntimeDir, "lib", triplet)
 	}
 
 	return ResolvedRuntime{
 		Source:       "local",
 		QemuBinPath:  binPath,
-		ShareDir:     filepath.Join(paths.RuntimeDir, "share", "qemu"),
-		LibDir:       filepath.Join(paths.RuntimeDir, "lib"),
+		ShareDir:     shareDir,
+		ShareDirs:    shareDirs,
+		LibDir:       libDir,
 		ModuleDir:    modDir,
 		UEFICodePath: codePath,
 		UEFIVarsPath: varsPath,
 	}, true
+}
+
+func hasSpiceModules(modDir string) bool {
+	for _, mod := range []string{"ui-spice-core.so", "chardev-spice.so"} {
+		if !isRegularOrTargetFile(filepath.Join(modDir, mod)) {
+			return false
+		}
+	}
+	return true
+}
+
+func findSpiceModuleDir(rootDir string) (string, bool) {
+	triplet := hostMultiarchTriplet(runtime.GOARCH)
+	candidates := []string{
+		filepath.Join(rootDir, "usr", "lib", triplet, "qemu"),
+		filepath.Join(rootDir, "lib", triplet, "qemu"),
+		filepath.Join(rootDir, "usr", "lib", "qemu"),
+		filepath.Join(rootDir, "lib", "qemu"),
+	}
+	if matches, err := filepath.Glob(filepath.Join(rootDir, "usr", "lib", "*", "qemu")); err == nil {
+		sort.Strings(matches)
+		candidates = append(candidates, matches...)
+	}
+	if matches, err := filepath.Glob(filepath.Join(rootDir, "lib", "*", "qemu")); err == nil {
+		sort.Strings(matches)
+		candidates = append(candidates, matches...)
+	}
+	seen := make(map[string]bool)
+	for _, dir := range candidates {
+		clean := filepath.Clean(dir)
+		if seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		if isExistingRuntimeDir(clean) && hasSpiceModules(clean) {
+			return clean, true
+		}
+	}
+	return "", false
+}
+
+func collectRuntimeShareDirs(runtimeDir string, archCfg config.ArchConfig) []string {
+	candidates := []string{
+		filepath.Join(runtimeDir, "usr", "share", "qemu"),
+		filepath.Join(runtimeDir, "usr", "share", "seabios"),
+		filepath.Join(runtimeDir, "usr", "lib", "ipxe", "qemu"),
+		filepath.Join(runtimeDir, "usr", "share", "ipxe", "qemu"),
+		filepath.Join(runtimeDir, "share", "qemu"),
+	}
+	for _, extra := range archCfg.SystemExtraFiles {
+		extraDir := filepath.Dir(filepath.Join(runtimeDir, extra))
+		candidates = append(candidates, extraDir)
+	}
+	var dirs []string
+	seen := make(map[string]bool)
+	for _, d := range candidates {
+		clean := filepath.Clean(d)
+		if seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		if isExistingRuntimeDir(clean) {
+			dirs = append(dirs, clean)
+		}
+	}
+	return dirs
+}
+
+// RuntimeLibraryPath costruisce il valore di LD_LIBRARY_PATH per il runtime isolato
+// (es. <runtime>/usr/lib/x86_64-linux-gnu:<runtime>/lib/x86_64-linux-gnu:...).
+func RuntimeLibraryPath(runtimeDir string) string {
+	triplet := hostMultiarchTriplet(runtime.GOARCH)
+	candidates := []string{
+		filepath.Join(runtimeDir, "usr", "lib", triplet),
+		filepath.Join(runtimeDir, "lib", triplet),
+	}
+	for _, pattern := range []string{
+		filepath.Join(runtimeDir, "usr", "lib", "*-linux-gnu*"),
+		filepath.Join(runtimeDir, "lib", "*-linux-gnu*"),
+	} {
+		if matches, err := filepath.Glob(pattern); err == nil {
+			sort.Strings(matches)
+			candidates = append(candidates, matches...)
+		}
+	}
+	candidates = append(candidates,
+		filepath.Join(runtimeDir, "usr", "lib"),
+		filepath.Join(runtimeDir, "lib"),
+	)
+
+	var dirs []string
+	seen := make(map[string]bool)
+	for _, d := range candidates {
+		clean := filepath.Clean(d)
+		if seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		if isExistingRuntimeDir(clean) {
+			dirs = append(dirs, clean)
+		}
+	}
+	return strings.Join(dirs, ":")
+}
+
+// BuildRuntimeEnv prepara le variabili d'ambiente per eseguire QEMU o qemu-img dal runtime isolato,
+// preponendo libPath a LD_LIBRARY_PATH e impostando QEMU_MODULE_DIR se specificato.
+func BuildRuntimeEnv(baseEnv []string, libPath, moduleDir string) []string {
+	out := make([]string, 0, len(baseEnv)+2)
+	var prevLD string
+	for _, kv := range baseEnv {
+		switch {
+		case strings.HasPrefix(kv, "LD_LIBRARY_PATH="):
+			prevLD = strings.TrimPrefix(kv, "LD_LIBRARY_PATH=")
+		case moduleDir != "" && strings.HasPrefix(kv, "QEMU_MODULE_DIR="):
+			continue
+		default:
+			out = append(out, kv)
+		}
+	}
+	ldVal := strings.TrimSpace(libPath)
+	if prevLD != "" {
+		if ldVal != "" {
+			ldVal = ldVal + ":" + prevLD
+		} else {
+			ldVal = prevLD
+		}
+	}
+	if ldVal != "" {
+		out = append(out, "LD_LIBRARY_PATH="+ldVal)
+	}
+	if moduleDir != "" {
+		out = append(out, "QEMU_MODULE_DIR="+moduleDir)
+	}
+	return out
+}
+
+func hostMultiarchTriplet(goarch string) string {
+	switch config.NormalizeArch(goarch) {
+	case "amd64":
+		return "x86_64-linux-gnu"
+	case "arm64":
+		return "aarch64-linux-gnu"
+	case "riscv64":
+		return "riscv64-linux-gnu"
+	case "loong64":
+		return "loongarch64-linux-gnu"
+	default:
+		return goarch + "-linux-gnu"
+	}
+}
+
+func isExistingRuntimeDir(dir string) bool {
+	st, err := os.Stat(dir)
+	return err == nil && st.IsDir()
+}
+
+func isRegularOrTargetFile(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
 }
 
 func resolveSystemRuntimeWith(rootDir string, lookPath func(string) (string, error), archCfg config.ArchConfig) (ResolvedRuntime, bool) {
@@ -435,7 +635,7 @@ func ResolveISOPath(paths config.Paths, isoArg, callerPWD string) (string, error
 }
 
 // CanonicalISOPath normalizza il riferimento a un'immagine ISO: se il file risiede
-// nello storage ./iso (anche tramite symlink), restituisce sempre "iso/<nome>.iso",
+// nello storage ISO configurato (es. /var/lib/vz/template/iso), restituisce sempre "iso/<nome>.iso",
 // identico a ISOInfo.RelPath restituito da GET /api/isos.
 func CanonicalISOPath(paths config.Paths, isoArg string) string {
 	trimmed := strings.TrimSpace(isoArg)
@@ -514,7 +714,7 @@ func canonicalizeResolvedISO(paths config.Paths, rawArg, resolvedAbs string) str
 	return CanonicalISOPath(paths, resolvedAbs)
 }
 
-// SetISO aggiorna o rimuove (se isoArg è vuoto) l'immagine ISO predefinita in vm.yaml.
+// SetISO aggiorna o rimuove (se isoArg è vuoto) l'immagine ISO predefinita in <vmid>.conf (ide2).
 func SetISO(paths config.Paths, inst config.VMInstance, isoArg, callerPWD string) (config.VMInstance, error) {
 	trimmed := strings.TrimSpace(isoArg)
 	if trimmed == "" {
@@ -527,13 +727,19 @@ func SetISO(paths config.Paths, inst config.VMInstance, isoArg, callerPWD string
 		inst.ISO = canonicalizeResolvedISO(paths, trimmed, resolved)
 	}
 	config.ApplyVMDefaults(&inst.VMConfig)
-	if err := config.SaveVMConfig(inst.ConfigPath, inst.VMConfig); err != nil {
+	cfgPath := inst.ConfigPath
+	if cfgPath == "" {
+		cfgPath = config.VMConfPath(paths, inst.VMID)
+		inst.ConfigPath = cfgPath
+	}
+	if err := config.SaveVMConfig(cfgPath, inst.VMConfig); err != nil {
 		return config.VMInstance{}, err
 	}
 	return inst, nil
 }
 
-// Create crea una nuova VM con VMID dedicato (esplicito o auto-assegnato), disco qcow2, NVRAM e vm.yaml.
+// Create crea una nuova VM con VMID dedicato (esplicito o auto-assegnato),
+// disco qcow2 e nvram.fd in <data_dir>/vms/<vmid>/ e config in <data_dir>/qemu-server/<vmid>.conf.
 func Create(paths config.Paths, opts CreateOptions, out io.Writer) (config.VMInstance, error) {
 	archCfg, err := config.LoadArch(paths, opts.Arch)
 	if err != nil {
@@ -558,6 +764,16 @@ func Create(paths config.Paths, opts CreateOptions, out io.Writer) (config.VMIns
 		isoStored = canonicalizeResolvedISO(paths, opts.ISO, isoResolved)
 	}
 
+	vmDir := config.VMStorageDir(paths, vmid)
+	diskPath := filepath.Join(vmDir, "disk.qcow2")
+	varsPath := filepath.Join(vmDir, "nvram.fd")
+	cfgPath := config.VMConfPath(paths, vmid)
+
+	diskVol := fmt.Sprintf("vms/%d/disk.qcow2", vmid)
+	if relDisk, rErr := filepath.Rel(paths.LabDir, diskPath); rErr == nil && !strings.HasPrefix(relDisk, "..") {
+		diskVol = filepath.ToSlash(relDisk)
+	}
+
 	vmCfg := config.VMConfig{
 		VMID:     vmid,
 		Arch:     archCfg.Name,
@@ -565,14 +781,10 @@ func Create(paths config.Paths, opts CreateOptions, out io.Writer) (config.VMIns
 		SMP:      opts.SMP,
 		RAM:      strings.TrimSpace(opts.RAM),
 		DiskSize: strings.TrimSpace(opts.DiskSize),
+		DiskVol:  diskVol,
 		ISO:      isoStored,
 	}
 	config.ApplyVMDefaults(&vmCfg)
-
-	vmDir := filepath.Join(paths.VMsDir, archCfg.Name, profile)
-	diskPath := filepath.Join(vmDir, "disk.qcow2")
-	varsPath := filepath.Join(vmDir, "vars.fd")
-	cfgPath := filepath.Join(vmDir, "vm.yaml")
 
 	if err := os.MkdirAll(vmDir, 0o775); err != nil {
 		return config.VMInstance{}, err
@@ -605,6 +817,7 @@ func Create(paths config.Paths, opts CreateOptions, out io.Writer) (config.VMIns
 	}
 
 	if err := config.SaveVMConfig(cfgPath, vmCfg); err != nil {
+		_ = os.RemoveAll(vmDir)
 		return config.VMInstance{}, err
 	}
 
@@ -626,9 +839,8 @@ func findUEFIVarsTemplate(paths config.Paths, archCfg config.ArchConfig) string 
 	if rt, ok := ResolveRuntime(paths, archCfg); ok && rt.UEFIVarsPath != "" {
 		return rt.UEFIVarsPath
 	}
-	localVars := filepath.Join(paths.RuntimeDir, "firmware", archCfg.UEFIVarsTemplate)
-	if st, err := os.Stat(localVars); err == nil && !st.IsDir() {
-		return localVars
+	if extractedVars, ok := firstExistingCandidate(paths.RuntimeDir, archCfg.SystemUEFIVars); ok {
+		return extractedVars
 	}
 	if sysVars, ok := firstExistingCandidate("/", archCfg.SystemUEFIVars); ok {
 		return sysVars
@@ -654,15 +866,26 @@ func BuildQemuArgs(
 		displayDev = config.DefaultDisplayDevice
 	}
 
-	machine, cpuModel, _ := EffectiveSpec(archCfg, useKVM)
+	machine, cpuModel, _ := effectiveInstanceSpec(archCfg, inst.VMConfig, useKVM)
+	diskBootIdx, cdBootIdx := resolveBootIndices(inst.Boot)
 
 	args := []string{
 		"-name", fmt.Sprintf("vm-%s-%s-%s", config.FormatVMID(inst.VMID), archCfg.Name, inst.Profile),
 		"-pidfile", pidFile,
 		"-qmp", fmt.Sprintf("unix:%s,server=on,wait=off", qmpSock),
 	}
+	seenShare := make(map[string]bool)
 	if rt.ShareDir != "" {
 		args = append(args, "-L", rt.ShareDir)
+		seenShare[filepath.Clean(rt.ShareDir)] = true
+	}
+	for _, sd := range rt.ShareDirs {
+		cleanSD := filepath.Clean(sd)
+		if sd == "" || seenShare[cleanSD] {
+			continue
+		}
+		seenShare[cleanSD] = true
+		args = append(args, "-L", sd)
 	}
 
 	args = append(args, "-machine", machine)
@@ -697,7 +920,7 @@ func BuildQemuArgs(
 		"-drive", fmt.Sprintf("if=pflash,format=raw,unit=0,readonly=on,file=%s", rt.UEFICodePath),
 		"-drive", fmt.Sprintf("if=pflash,format=raw,unit=1,file=%s", inst.VarsPath),
 		"-drive", fmt.Sprintf("file=%s,format=qcow2,if=none,id=hd0", inst.DiskPath),
-		"-device", "virtio-blk-pci,drive=hd0,bootindex=1",
+		"-device", fmt.Sprintf("virtio-blk-pci,drive=hd0,bootindex=%d", diskBootIdx),
 	)
 
 	if isoPath != "" {
@@ -705,13 +928,13 @@ func BuildQemuArgs(
 		case "virtio-blk":
 			args = append(args,
 				"-drive", fmt.Sprintf("file=%s,if=none,id=cd0,media=cdrom,readonly=on", isoPath),
-				"-device", "virtio-blk-pci,drive=cd0,bootindex=0",
+				"-device", fmt.Sprintf("virtio-blk-pci,drive=cd0,bootindex=%d", cdBootIdx),
 			)
 		default:
 			args = append(args,
 				"-device", "virtio-scsi-pci,id=scsi0",
 				"-drive", fmt.Sprintf("file=%s,if=none,id=cd0,media=cdrom,readonly=on", isoPath),
-				"-device", "scsi-cd,bus=scsi0.0,drive=cd0,bootindex=0",
+				"-device", fmt.Sprintf("scsi-cd,bus=scsi0.0,drive=cd0,bootindex=%d", cdBootIdx),
 			)
 		}
 	}
@@ -757,7 +980,7 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 
 	rt, ok := ResolveRuntime(paths, archCfg)
 	if !ok {
-		return fmt.Errorf("runtime QEMU o firmware UEFI mancante per '%s' (esegui 'lab setup' oppure popola './runtime/')", archCfg.Name)
+		return fmt.Errorf("runtime QEMU o firmware UEFI mancante per '%s' (esegui 'sudo lab setup %s')", archCfg.Name, archCfg.Name)
 	}
 
 	var isoPath string
@@ -832,10 +1055,7 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 
 	cmd := exec.Command(rt.QemuBinPath, qemuArgs...)
 	if rt.Source == "local" {
-		cmd.Env = append(os.Environ(),
-			"LD_LIBRARY_PATH="+rt.LibDir,
-			"QEMU_MODULE_DIR="+rt.ModuleDir,
-		)
+		cmd.Env = BuildRuntimeEnv(os.Environ(), rt.LibDir, rt.ModuleDir)
 	}
 	cmd.Stdout = out
 	cmd.Stderr = errOut
@@ -956,7 +1176,7 @@ func Reboot(paths config.Paths, inst config.VMInstance, out io.Writer) error {
 	return nil
 }
 
-// Destroy elimina definitivamente disco qcow2, NVRAM e metadati vm.yaml di una VM ferma.
+// Destroy elimina definitivamente disco qcow2, nvram.fd e configurazione <vmid>.conf di una VM ferma.
 func Destroy(paths config.Paths, inst config.VMInstance, out io.Writer) error {
 	archCfg, err := config.LoadArch(paths, inst.Arch)
 	if err != nil {
@@ -970,11 +1190,41 @@ func Destroy(paths config.Paths, inst config.VMInstance, out io.Writer) error {
 	cleanupRunFiles(paths, inst.VMID)
 	_ = os.Remove(LogFilePath(paths, inst.VMID))
 
-	if err := os.RemoveAll(inst.Dir); err != nil {
-		return fmt.Errorf("rimozione %s: %w", inst.Dir, err)
+	confCandidates := []string{
+		inst.ConfigPath,
+		config.VMConfPath(paths, inst.VMID),
+	}
+	if paths.QemuServerDir != "" {
+		confCandidates = append(confCandidates,
+			filepath.Join(paths.QemuServerDir, strconv.Itoa(inst.VMID)+".conf"),
+			filepath.Join(paths.QemuServerDir, config.FormatVMID(inst.VMID)+".conf"),
+		)
+	}
+	for _, cp := range confCandidates {
+		if strings.TrimSpace(cp) == "" {
+			continue
+		}
+		if err := os.Remove(cp); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("rimozione %s: %w", cp, err)
+		}
+	}
+
+	if strings.TrimSpace(inst.Dir) != "" {
+		if err := os.RemoveAll(inst.Dir); err != nil {
+			return fmt.Errorf("rimozione %s: %w", inst.Dir, err)
+		}
+	}
+	stdVMDir := config.VMStorageDir(paths, inst.VMID)
+	if stdVMDir != inst.Dir {
+		_ = os.RemoveAll(stdVMDir)
+	}
+
+	targetDesc := inst.ConfigPath
+	if targetDesc == "" {
+		targetDesc = inst.Dir
 	}
 	fmt.Fprintf(out, "==> VM %s (%s/%s) eliminata (%s).\n",
-		config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, inst.Dir)
+		config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, targetDesc)
 	return nil
 }
 
@@ -1011,7 +1261,7 @@ func List(paths config.Paths, opts ListOptions) ([]VMStatus, error) {
 			cache[inst.Arch] = ai
 		}
 
-		effMachine, effCPU, accel := EffectiveSpec(ai.cfg, ai.useKVM)
+		effMachine, effCPU, accel := effectiveInstanceSpec(ai.cfg, inst.VMConfig, ai.useKVM)
 		pid, st, running := GetRunningState(paths, inst, ai.cfg)
 
 		status := "stopped"
@@ -1060,6 +1310,15 @@ func List(paths config.Paths, opts ListOptions) ([]VMStatus, error) {
 			displayDev = ai.cfg.DisplayDevice
 		}
 
+		cfgRel := inst.ConfigPath
+		if rel, rErr := filepath.Rel(paths.LabDir, inst.ConfigPath); rErr == nil && !strings.HasPrefix(rel, "..") {
+			cfgRel = filepath.ToSlash(rel)
+		}
+		diskRel := inst.DiskPath
+		if rel, rErr := filepath.Rel(paths.LabDir, inst.DiskPath); rErr == nil && !strings.HasPrefix(rel, "..") {
+			diskRel = filepath.ToSlash(rel)
+		}
+
 		rows = append(rows, VMStatus{
 			VMID:          inst.VMID,
 			VMIDFormatted: config.FormatVMID(inst.VMID),
@@ -1092,13 +1351,15 @@ func List(paths config.Paths, opts ListOptions) ([]VMStatus, error) {
 			StartedAt:     startedAt,
 			RuntimeReady:  ai.rtOK,
 			RuntimeSource: ai.rt.Source,
+			ConfigFile:    cfgRel,
+			DiskFile:      diskRel,
 			LogFile:       LogFilePath(paths, inst.VMID),
 		})
 	}
 	return rows, nil
 }
 
-// ListISOs scansiona ./iso (anche se è un symlink allo storage Proxmox) ed elenca i file .iso.
+// ListISOs scansiona la directory ISO configurata (es. /var/lib/vz/template/iso) ed elenca i file .iso.
 func ListISOs(paths config.Paths) ([]ISOInfo, error) {
 	entries, err := os.ReadDir(paths.ISODir)
 	if err != nil {
@@ -1135,8 +1396,33 @@ func ListISOs(paths config.Paths) ([]ISOInfo, error) {
 	return isos, nil
 }
 
-// BuildConnectArgv prepara binario e argomenti per la connessione SPICE viewer (default) o SSH.
-func BuildConnectArgv(inst config.VMInstance, mode ConnectMode, sshUser string, lookPath func(string) (string, error)) (binPath string, argv []string, err error) {
+// FormatVirtViewerVV genera il payload INI .vv per remote-viewer (usato sia da GET /api/vms/{vmid}/spice sia da lab connect).
+func FormatVirtViewerVV(inst config.VMInstance, spiceHost string, spicePort int) string {
+	vmidFormatted := config.FormatVMID(inst.VMID)
+	name := fmt.Sprintf("%s-%s", inst.Arch, inst.Profile)
+	return fmt.Sprintf(
+		"[virt-viewer]\ntype=spice\nhost=%s\nport=%d\ntitle=%s (VM %s)\ndelete-this-file=1\n",
+		spiceHost,
+		spicePort,
+		name,
+		vmidFormatted,
+	)
+}
+
+func writeVirtViewerVVFile(paths config.Paths, inst config.VMInstance) (string, error) {
+	if err := os.MkdirAll(paths.RunDir, 0o775); err != nil {
+		return "", fmt.Errorf("creazione directory run %s: %w", paths.RunDir, err)
+	}
+	vvPath := filepath.Join(paths.RunDir, fmt.Sprintf("vm-%s.vv", config.FormatVMID(inst.VMID)))
+	body := FormatVirtViewerVV(inst, inst.SpiceHost, inst.SpicePort)
+	if err := os.WriteFile(vvPath, []byte(body), 0o600); err != nil {
+		return "", fmt.Errorf("scrittura %s: %w", vvPath, err)
+	}
+	return vvPath, nil
+}
+
+// BuildConnectArgv prepara binario e argomenti per la connessione SPICE viewer (.vv) o SSH.
+func BuildConnectArgv(inst config.VMInstance, mode ConnectMode, sshUser string, vvFilePath string, lookPath func(string) (string, error)) (binPath string, argv []string, err error) {
 	config.ApplyVMDefaults(&inst.VMConfig)
 	if lookPath == nil {
 		lookPath = exec.LookPath
@@ -1162,17 +1448,15 @@ func BuildConnectArgv(inst config.VMInstance, mode ConnectMode, sshUser string, 
 		}, nil
 
 	default:
-		uri := fmt.Sprintf("spice://%s:%d", inst.SpiceHost, inst.SpicePort)
-		for _, candidate := range []string{"remote-viewer", "spicy"} {
-			if p, lErr := lookPath(candidate); lErr == nil {
-				return p, []string{candidate, uri}, nil
-			}
+		p, err := lookPath("remote-viewer")
+		if err != nil {
+			return "", nil, fmt.Errorf("client 'remote-viewer' non trovato; installa 'virt-viewer' con 'lab setup': %w", err)
 		}
-		return "", nil, fmt.Errorf("nessun client SPICE grafico trovato ('remote-viewer' o 'spicy'); installa 'virt-viewer' con 'lab setup'")
+		return p, []string{"remote-viewer", vvFilePath}, nil
 	}
 }
 
-// Connect avvia il viewer grafico SPICE (default) o il client SSH sostituendo il processo corrente.
+// Connect avvia il viewer grafico SPICE tramite file .vv (default) o il client SSH sostituendo il processo corrente.
 func Connect(paths config.Paths, inst config.VMInstance, opts ConnectOptions, out io.Writer) error {
 	config.ApplyVMDefaults(&inst.VMConfig)
 	if archCfg, err := config.LoadArch(paths, inst.Arch); err == nil {
@@ -1191,8 +1475,20 @@ func Connect(paths config.Paths, inst config.VMInstance, opts ConnectOptions, ou
 		mode = ConnectViewer
 	}
 
-	binPath, argv, err := BuildConnectArgv(inst, mode, opts.SSHUser, opts.LookPath)
+	var vvPath string
+	if mode != ConnectSSH {
+		var err error
+		vvPath, err = writeVirtViewerVVFile(paths, inst)
+		if err != nil {
+			return err
+		}
+	}
+
+	binPath, argv, err := BuildConnectArgv(inst, mode, opts.SSHUser, vvPath, opts.LookPath)
 	if err != nil {
+		if vvPath != "" {
+			_ = os.Remove(vvPath)
+		}
 		return err
 	}
 
@@ -1200,7 +1496,7 @@ func Connect(paths config.Paths, inst config.VMInstance, opts ConnectOptions, ou
 		fmt.Fprintf(out, "==> Connessione SSH a VM %s (%s/%s) su porta %d...\n",
 			config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, inst.SSHPort)
 	} else {
-		fmt.Fprintf(out, "==> Apertura viewer SPICE per VM %s (%s/%s) su spice://%s:%d...\n",
+		fmt.Fprintf(out, "==> Apertura viewer SPICE (.vv) per VM %s (%s/%s) su %s:%d...\n",
 			config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, inst.SpiceHost, inst.SpicePort)
 	}
 
@@ -1211,18 +1507,11 @@ func Connect(paths config.Paths, inst config.VMInstance, opts ConnectOptions, ou
 	return execFn(binPath, argv, os.Environ())
 }
 
-// ReadLogs restituisce le ultime maxLines righe del log seriale della VM (con fallback su run/<arch>.log legacy).
+// ReadLogs restituisce le ultime maxLines righe del log seriale della VM (run/<vmid>.log).
 func ReadLogs(paths config.Paths, inst config.VMInstance, maxLines int) (logPath string, exists bool, content string, err error) {
-	primary := LogFilePath(paths, inst.VMID)
-	legacy := filepath.Join(paths.RunDir, inst.Arch+".log")
-
-	target := primary
-	if _, stErr := os.Stat(primary); os.IsNotExist(stErr) {
-		if _, lErr := os.Stat(legacy); lErr == nil {
-			target = legacy
-		} else {
-			return primary, false, "", nil
-		}
+	target := LogFilePath(paths, inst.VMID)
+	if _, stErr := os.Stat(target); os.IsNotExist(stErr) {
+		return target, false, "", nil
 	}
 
 	data, err := os.ReadFile(target)
@@ -1295,6 +1584,20 @@ func waitForExit(pid int, timeout time.Duration) bool {
 	return !isProcessAlive(pid)
 }
 
+func resolveBootIndices(bootSpec string) (diskBootIdx int, cdBootIdx int) {
+	s := strings.ToLower(strings.TrimSpace(bootSpec))
+	s = strings.TrimPrefix(s, "order=")
+	if s == "" {
+		return 1, 0
+	}
+	scsiPos := strings.Index(s, "scsi0")
+	idePos := strings.Index(s, "ide2")
+	if scsiPos >= 0 && (idePos < 0 || scsiPos < idePos) {
+		return 0, 1
+	}
+	return 1, 0
+}
+
 func splitResolution(res string) (string, string) {
 	x, y, ok := strings.Cut(res, "x")
 	if !ok || x == "" || y == "" {
@@ -1305,9 +1608,11 @@ func splitResolution(res string) (string, string) {
 
 func createQcow2(paths config.Paths, diskPath, size string, out io.Writer) error {
 	qemuImg := ""
-	localImg := filepath.Join(paths.RuntimeDir, "bin", "qemu-img")
-	if st, err := os.Stat(localImg); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
-		qemuImg = localImg
+	useRuntimeEnv := false
+	rtImg := filepath.Join(paths.RuntimeDir, "usr", "bin", "qemu-img")
+	if st, err := os.Stat(rtImg); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
+		qemuImg = rtImg
+		useRuntimeEnv = true
 	} else if sysImg, err := exec.LookPath("qemu-img"); err == nil {
 		qemuImg = sysImg
 	}
@@ -1316,8 +1621,8 @@ func createQcow2(paths config.Paths, diskPath, size string, out io.Writer) error
 	}
 
 	cmd := exec.Command(qemuImg, "create", "-f", "qcow2", diskPath, size)
-	if qemuImg == localImg {
-		cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH="+filepath.Join(paths.RuntimeDir, "lib"))
+	if useRuntimeEnv {
+		cmd.Env = BuildRuntimeEnv(os.Environ(), RuntimeLibraryPath(paths.RuntimeDir), "")
 	}
 	cmd.Stdout = out
 	cmd.Stderr = out

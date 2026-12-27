@@ -21,8 +21,8 @@ func fakeLabPayload(withRuntime bool) fstest.MapFS {
 		"payload/archs/riscv64/arch.yaml": &fstest.MapFile{Data: []byte("qemu_bin: qemu-system-riscv64\n"), Mode: 0o644},
 	}
 	if withRuntime {
-		m["payload/runtime/bin/qemu-system-loongarch64"] = &fstest.MapFile{Data: []byte("#!/bin/sh\n"), Mode: 0o755}
-		m["payload/runtime/firmware/LOONGARCH_VIRT_CODE.fd"] = &fstest.MapFile{Data: []byte("uefi-fw"), Mode: 0o644}
+		m["payload/runtime/usr/bin/qemu-system-loongarch64"] = &fstest.MapFile{Data: []byte("#!/bin/sh\n"), Mode: 0o755}
+		m["payload/runtime/usr/share/qemu-efi-loongarch64/QEMU_EFI.fd"] = &fstest.MapFile{Data: []byte("uefi-fw"), Mode: 0o644}
 	}
 	return m
 }
@@ -32,9 +32,12 @@ func TestInstallAndUninstallLifecycleWithProxmoxISOGuard(t *testing.T) {
 	localBin := filepath.Join(tmpRoot, "usr/local/bin")
 	usrBin := filepath.Join(tmpRoot, "usr/bin")
 
-	// Simula /var/lib/vz/template/iso preesistente con una ISO condivisa Proxmox VE
+	// Simula /var/lib/vz/template/iso preesistente con una ISO condivisa Proxmox VE e /usr/share/fish presente
 	pveISO := filepath.Join(tmpRoot, "var/lib/vz/template/iso")
 	if err := os.MkdirAll(pveISO, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(tmpRoot, "usr/share/fish"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	sharedISO := filepath.Join(pveISO, "egg-of-debian-trixie-amd64.iso")
@@ -97,34 +100,37 @@ func TestInstallAndUninstallLifecycleWithProxmoxISOGuard(t *testing.T) {
 		t.Fatalf("permessi binario %s = %o, atteso 0755", binPath, info.Mode().Perm())
 	}
 
-	// Verifica /usr/lib/penguins-lab/archs e runtime
+	// Verifica /usr/lib/penguins-lab/archs, runtime e completion di sistema (bash, zsh, fish)
 	for _, rel := range []string{
 		"usr/lib/penguins-lab/archs/amd64/arch.yaml",
 		"usr/lib/penguins-lab/archs/loong64/arch.yaml",
-		"usr/lib/penguins-lab/runtime/bin/qemu-system-loongarch64",
-		"usr/lib/penguins-lab/runtime/firmware/LOONGARCH_VIRT_CODE.fd",
+		"usr/lib/penguins-lab/runtime/usr/bin/qemu-system-loongarch64",
+		"usr/lib/penguins-lab/runtime/usr/share/qemu-efi-loongarch64/QEMU_EFI.fd",
+		"usr/share/bash-completion/completions/lab",
+		"usr/local/share/zsh/site-functions/_lab",
+		"usr/share/fish/vendor_completions.d/lab.fish",
 	} {
 		p := filepath.Join(tmpRoot, rel)
 		st, statErr := os.Stat(p)
 		if statErr != nil {
 			t.Fatalf("asset statico %s mancante: %v", p, statErr)
 		}
-		if strings.Contains(rel, "runtime/bin/") && st.Mode().Perm() != 0o755 {
+		if strings.Contains(rel, "runtime/usr/bin/") && st.Mode().Perm() != 0o755 {
 			t.Fatalf("binario runtime %s permessi = %o, atteso 0755", p, st.Mode().Perm())
 		}
 	}
 
-	// Verifica /var/lib/penguins-lab/{vms,run} con chown a SUDO_USER (1000:1000) e mode 0775
+	// Verifica /var/lib/penguins-lab/{qemu-server,vms,run} con chown a SUDO_USER (1000:1000) e mode 0775
 	stateDir := filepath.Join(tmpRoot, "var/lib/penguins-lab")
-	if len(chowns) != 3 {
-		t.Fatalf("attese 3 chiamate chown per stateDir/vms/run (pveISO già presente), ottenute %d: %+v", len(chowns), chowns)
+	if len(chowns) != 4 {
+		t.Fatalf("attese 4 chiamate chown per stateDir/qemu-server/vms/run (pveISO già presente), ottenute %d: %+v", len(chowns), chowns)
 	}
 	for _, c := range chowns {
 		if c.uid != 1000 || c.gid != 1000 {
 			t.Fatalf("chown inatteso per %s: %d:%d", c.path, c.uid, c.gid)
 		}
 	}
-	for _, sub := range []string{"", "vms", "run"} {
+	for _, sub := range []string{"", "qemu-server", "vms", "run"} {
 		st, statErr := os.Stat(filepath.Join(stateDir, sub))
 		if statErr != nil {
 			t.Fatalf("directory stato mancante: %v", statErr)
@@ -164,6 +170,15 @@ func TestInstallAndUninstallLifecycleWithProxmoxISOGuard(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(tmpRoot, "usr/lib/penguins-lab")); !os.IsNotExist(err) {
 		t.Fatalf("/usr/lib/penguins-lab doveva essere rimosso")
+	}
+	for _, compRel := range []string{
+		"usr/share/bash-completion/completions/lab",
+		"usr/local/share/zsh/site-functions/_lab",
+		"usr/share/fish/vendor_completions.d/lab.fish",
+	} {
+		if _, err := os.Stat(filepath.Join(tmpRoot, compRel)); !os.IsNotExist(err) {
+			t.Fatalf("completion %s doveva essere rimossa da Uninstall", compRel)
+		}
 	}
 	if _, err := os.Stat(vmDisk); err != nil {
 		t.Fatalf("Uninstall senza --purge NON deve rimuovere %s: %v", vmDisk, err)
@@ -222,19 +237,9 @@ func TestInstallCreatesFallbackISODirWhenProxmoxISOMissing(t *testing.T) {
 	tmpRoot := t.TempDir()
 	localBin := filepath.Join(tmpRoot, "usr/local/bin")
 
-	// Prepara una directory runtime locale esterna per verificare anche la copia da LocalRuntimeDir
-	localRT := filepath.Join(t.TempDir(), "runtime")
-	if err := os.MkdirAll(filepath.Join(localRT, "bin"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(localRT, "bin/qemu-system-riscv64"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
 	var out, errOut bytes.Buffer
 	err := Install(InstallOptions{
 		PayloadFS:       fakeLabPayload(false),
-		LocalRuntimeDir: localRT,
 		TargetPrefix:    localBin,
 		RootDir:         tmpRoot,
 		NoPrerequisites: true,
@@ -248,9 +253,5 @@ func TestInstallCreatesFallbackISODirWhenProxmoxISOMissing(t *testing.T) {
 	fallbackISO := filepath.Join(tmpRoot, "var/lib/penguins-lab/iso")
 	if st, err := os.Stat(fallbackISO); err != nil || !st.IsDir() {
 		t.Fatalf("attesa creazione fallback ISO %s: %v", fallbackISO, err)
-	}
-	copiedRT := filepath.Join(tmpRoot, "usr/lib/penguins-lab/runtime/bin/qemu-system-riscv64")
-	if st, err := os.Stat(copiedRT); err != nil || st.Mode().Perm() != 0o755 {
-		t.Fatalf("attesa copia runtime locale %s con permessi 0755: err=%v", copiedRT, err)
 	}
 }

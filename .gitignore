@@ -1,9 +1,13 @@
-# Binari compilati e artefatti Go
+# Compiled binaries and Go artifacts
 /lab
 /lab-amd64
 /lab-arm64
 /lab-riscv64
 /lab-loong64
+/lab-setup
+/lab-setup-*
+/cmd/lab-setup/payload/*
+!/cmd/lab-setup/payload/.gitkeep
 /bin/
 /dist/
 *.test
@@ -12,7 +16,7 @@ coverage.*
 go.work
 go.work.sum
 
-# Immagini disco virtuali e snapshot
+# Virtual disk images and snapshots
 *.qcow2
 *.img
 *.raw
@@ -21,25 +25,26 @@ go.work.sum
 *.vhd
 *.vhdx
 
-# ISO di installazione e symlink locali agli storage (es. Proxmox / ZFS)
+# Installation ISOs and local storage symlinks (e.g. Proxmox / ZFS)
 *.iso
 /iso
 /iso/
 /original
 /original/
 
-# Firmware UEFI ed estrazioni binarie (scaricati via ./lab bootstrap o mutabili per VM)
+# UEFI firmware and extracted packages
 *.fd
 *.rom
 *.deb
 
-# Directory di stato locale, runtime portabile QEMU e PID/socket di esecuzione
+# Local state directories, VM configs (<vmid>.conf), portable QEMU runtime, and PIDs/sockets
+/qemu-server/
 /vms/
 /runtime/
 /run/
 /_extract/
 
-# File temporanei e log
+# Temporary files and logs
 *.pid
 *.log
 *.sock

@@ -1,36 +1,23 @@
-# Configurazione architettura AMD64 / x86_64
-
-description: "AMD64 / x86_64 (q35 + OVMF EDK2 UEFI + KVM)"
+description: "AMD64 / x86_64 (q35 + OVMF UEFI + KVM)"
 qemu_bin: "qemu-system-x86_64"
 machine: "q35"
-# Usata come fallback in emulazione TCG; con /dev/kvm accessibile viene usato '-enable-kvm -cpu host'
 cpu: "max"
 host_arch: "amd64"
 kvm_cpu: "host"
-
-# Porte dedicate ad amd64 (SSH -> 2267, SPICE :4 -> 5904)
-ssh_port: 2267
-vnc_display: 4
-
-# virtio-scsi espone la ISO come /dev/sr0 standard per OVMF, GRUB EFI e live-boot / Calamares
 cdrom_bus: "virtio-scsi"
-
-uefi_code: "OVMF_CODE.fd"
-uefi_vars_template: "OVMF_VARS.fd"
 
 deb_packages:
   - qemu-system-x86
   - ovmf
 
-extract_uefi_code_candidates:
+system_uefi_code:
   - "usr/share/OVMF/OVMF_CODE_4M.fd"
   - "usr/share/OVMF/OVMF_CODE.fd"
 
-extract_uefi_vars_candidates:
+system_uefi_vars:
   - "usr/share/OVMF/OVMF_VARS_4M.fd"
   - "usr/share/OVMF/OVMF_VARS.fd"
 
-# Disabilita la scheda stdvga predefinita di x86_64/q35 per evitare un doppio display SPICE accanto a bochs-display
 extra_qemu_args:
   - "-vga"
   - "none"

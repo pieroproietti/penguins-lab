@@ -13,9 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,25 +21,25 @@ import (
 	"time"
 
 	"github.com/pieroproietti/penguins-lab/internal/config"
-	"github.com/pieroproietti/penguins-lab/internal/qmp"
 	"github.com/pieroproietti/penguins-lab/internal/vm"
 )
 
-// DefaultAddr è l'indirizzo di ascolto predefinito di `./lab web` (ispirato a :8006 di Proxmox VE).
+// DefaultAddr is the default Web UI listen address (Proxmox VE uses :8006).
 const DefaultAddr = "127.0.0.1:7006"
 
 //go:embed static/*
 var embeddedStatic embed.FS
 
-// Options configura il server HTTP della Web UI.
+// Options configures the Web UI HTTP server.
 type Options struct {
-	Addr     string
-	HostArch string
-	KVMPath  string
+	Addr        string
+	HostArch    string
+	KVMPath     string
+	DiskCreator func(diskPath, size string, out io.Writer) error
 }
 
-// HostArchSummary descrive lo stato runtime e accelerazione di una singola architettura configurata.
-type HostArchSummary struct {
+// HostArchInfo describes a single QEMU architecture exposed in GET /api/host.
+type HostArchInfo struct {
 	Name          string `json:"name"`
 	Description   string `json:"description"`
 	QemuBin       string `json:"qemu_bin"`
@@ -51,123 +49,84 @@ type HostArchSummary struct {
 	NativeHost    bool   `json:"native_host"`
 	RuntimeReady  bool   `json:"runtime_ready"`
 	RuntimeSource string `json:"runtime_source,omitempty"`
-	SSHPort       int    `json:"ssh_port"`
-	SpicePort     int    `json:"spice_port"`
 	VMIDMin       int    `json:"vmid_min"`
 	VMIDMax       int    `json:"vmid_max"`
+	NextFreeVMID  int    `json:"next_free_vmid,omitempty"`
 }
 
-// HostResponse è il payload JSON restituito da `GET /api/host`.
+// HostResponse is the JSON payload for GET /api/host.
 type HostResponse struct {
-	Hostname       string            `json:"hostname"`
-	HostArch       string            `json:"host_arch"`
-	GOARCH         string            `json:"goarch"`
-	KVMDevice      string            `json:"kvm_device"`
-	KVMAvailable   bool              `json:"kvm_available"`
-	CPUs           int               `json:"cpus"`
-	LabDir         string            `json:"lab_dir"`
-	DefaultSSHUser string            `json:"default_ssh_user"`
-	Profiles       []string          `json:"profiles"`
-	Archs          []HostArchSummary `json:"archs"`
+	Hostname       string         `json:"hostname"`
+	HostArch       string         `json:"host_arch"`
+	GOARCH         string         `json:"goarch"`
+	CPUs           int            `json:"cpus"`
+	KVMDevice      string         `json:"kvm_device"`
+	KVMAvailable   bool           `json:"kvm_available"`
+	LabDir         string         `json:"lab_dir"`
+	DefaultSSHUser string         `json:"default_ssh_user"`
+	Archs          []HostArchInfo `json:"archs"`
 }
 
-// VMItem descrive una singola VM configurata restituita da `GET /api/vms`.
-type VMItem struct {
-	VMID          int    `json:"vmid"`
-	VMIDFormatted string `json:"vmid_formatted"`
-	Name          string `json:"name"`
-	Arch          string `json:"arch"`
-	Profile       string `json:"profile"`
-	Status        string `json:"status"`
-	Running       bool   `json:"running"`
-	QMPStatus     string `json:"qmp_status,omitempty"`
-	PID           int    `json:"pid,omitempty"`
-	Daemon        bool   `json:"daemon"`
-	Accel         string `json:"accel"`
-	QemuBin       string `json:"qemu_bin"`
-	Machine       string `json:"machine"`
-	CPU           string `json:"cpu"`
-	SMP           int    `json:"smp"`
-	RAM           string `json:"ram"`
-	DiskSize      string `json:"disk_size"`
-	HasDisk       bool   `json:"has_disk"`
-	DiskBytes     int64  `json:"disk_bytes"`
-	HasNVRAM      bool   `json:"has_nvram"`
-	CDROMBus      string `json:"cdrom_bus"`
-	DisplayDevice string `json:"display_device"`
-	DisplayRes    string `json:"display_res"`
-	SSHBind       string `json:"ssh_bind"`
-	SSHPort       int    `json:"ssh_port"`
-	SSHUser       string `json:"ssh_user"`
-	SpiceHost     string `json:"spice_host"`
-	SpicePort     int    `json:"spice_port"`
-	ISO           string `json:"iso,omitempty"`
-	StartedAt     string `json:"started_at,omitempty"`
-	RuntimeReady  bool   `json:"runtime_ready"`
-	RuntimeSource string `json:"runtime_source,omitempty"`
-}
-
-// ISOItem descrive un file immagine `.iso` presente in `./iso/`.
-type ISOItem struct {
-	Name      string `json:"name"`
-	RelPath   string `json:"rel_path"`
-	SizeBytes int64  `json:"size_bytes"`
-	SizeHuman string `json:"size_human"`
-	ModTime   string `json:"mod_time"`
-	ArchHint  string `json:"arch_hint,omitempty"`
-}
-
-// ActionResponse è la risposta JSON standard per le operazioni POST sulle VM.
+// ActionResponse is the standard JSON response for VM lifecycle actions.
 type ActionResponse struct {
-	OK      bool   `json:"ok"`
-	VMID    int    `json:"vmid,omitempty"`
-	Arch    string `json:"arch,omitempty"`
-	Profile string `json:"profile,omitempty"`
-	Action  string `json:"action,omitempty"`
-	Output  string `json:"output,omitempty"`
-	Error   string `json:"error,omitempty"`
+	OK      bool         `json:"ok"`
+	VMID    int          `json:"vmid,omitempty"`
+	Arch    string       `json:"arch,omitempty"`
+	Profile string       `json:"profile,omitempty"`
+	Action  string       `json:"action,omitempty"`
+	Output  string       `json:"output,omitempty"`
+	Error   string       `json:"error,omitempty"`
+	VM      *vm.VMStatus `json:"vm,omitempty"`
 }
 
-// LogsResponse contiene le ultime righe del log seriale di una VM.
+// LogsResponse holds the serial/console log of a VM.
 type LogsResponse struct {
+	VMID    int    `json:"vmid"`
 	Arch    string `json:"arch"`
+	Profile string `json:"profile"`
 	LogFile string `json:"log_file"`
 	Exists  bool   `json:"exists"`
 	Content string `json:"content"`
 }
 
-type startRequest struct {
-	ISO      string `json:"iso"`
-	RAM      string `json:"ram"`
-	SMP      int    `json:"smp"`
-	AutoInit bool   `json:"auto_init"`
+type createVMRequest struct {
+	Arch             string `json:"arch"`
+	Profile          string `json:"profile"`
+	VMID             int    `json:"vmid"`
+	DiskSize         string `json:"disk_size"`
+	RAM              string `json:"ram"`
+	SMP              int    `json:"smp"`
+	ISO              string `json:"iso"`
+	StartAfterCreate bool   `json:"start_after_create"`
 }
 
-type stopRequest struct {
+type startVMRequest struct {
+	ISO *string `json:"iso"`
+	RAM string  `json:"ram"`
+	SMP int     `json:"smp"`
+}
+
+type updateVMRequest struct {
+	ISO *string `json:"iso"`
+}
+
+type stopVMRequest struct {
 	Force          bool `json:"force"`
 	TimeoutSeconds int  `json:"timeout_seconds"`
 }
 
-type initRequest struct {
-	Size string `json:"size"`
-	VMID int    `json:"vmid"`
-}
-
-// Server espone le API REST, i terminali WebSocket+PTY e gli asset statici embeddati della Web UI di Penguins Lab.
+// Server exposes the REST API and Proxmox-style Web UI embedded in the `lab` binary.
 type Server struct {
-	paths        config.Paths
-	hostArch     string
-	goArch       string
-	kvmPath      string
-	shellBin     string
-	sshBin       string
-	opMu         sync.Mutex
-	termMu       sync.Mutex
-	termSessions map[*terminalSession]struct{}
-	handler      http.Handler
+	paths       config.Paths
+	hostArch    string
+	goArch      string
+	kvmPath     string
+	diskCreator func(diskPath, size string, out io.Writer) error
+	opMu        sync.Mutex
+	handler     http.Handler
 }
 
-// NewServer costruisce un'istanza Server pronta a servire richieste HTTP.
+// NewServer builds a Server ready to serve the REST API and embedded static assets.
 func NewServer(paths config.Paths, opts Options) (*Server, error) {
 	rawArch := opts.HostArch
 	if rawArch == "" {
@@ -175,31 +134,35 @@ func NewServer(paths config.Paths, opts Options) (*Server, error) {
 	}
 	kvmPath := opts.KVMPath
 	if kvmPath == "" {
-		kvmPath = "/dev/kvm"
+		kvmPath = vm.DefaultKVMDevice
 	}
 
 	staticSub, err := fs.Sub(embeddedStatic, "static")
 	if err != nil {
-		return nil, fmt.Errorf("caricamento asset statici embeddati: %w", err)
+		return nil, fmt.Errorf("embedded static assets: %w", err)
 	}
 
 	s := &Server{
-		paths:    paths,
-		hostArch: config.NormalizeArch(rawArch),
-		goArch:   rawArch,
-		kvmPath:  kvmPath,
+		paths:       paths,
+		hostArch:    config.NormalizeArch(rawArch),
+		goArch:      rawArch,
+		kvmPath:     kvmPath,
+		diskCreator: opts.DiskCreator,
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/host", s.handleHost)
 	mux.HandleFunc("GET /api/vms", s.handleListVMs)
 	mux.HandleFunc("GET /api/isos", s.handleListISOs)
-	mux.HandleFunc("GET /api/terminal/host", s.handleTerminalHost)
-	mux.HandleFunc("GET /api/terminal/vm/{vmid}", s.handleTerminalVM)
-	mux.HandleFunc("GET /api/vms/{vmid}/logs", s.handleVMLogsByID)
-	mux.HandleFunc("GET /api/vms/{arch}/{profile}/logs", s.handleVMLogsByArchProfile)
-	mux.HandleFunc("POST /api/vms/{vmid}/{action}", s.handleVMActionByID)
-	mux.HandleFunc("POST /api/vms/{arch}/{profile}/{action}", s.handleVMActionByArchProfile)
+	mux.HandleFunc("POST /api/vms", s.handleCreateVM)
+	mux.HandleFunc("PATCH /api/vms/{vmid}", s.handleUpdateVM)
+	mux.HandleFunc("PUT /api/vms/{vmid}", s.handleUpdateVM)
+	mux.HandleFunc("POST /api/vms/{vmid}/start", s.handleStartVM)
+	mux.HandleFunc("POST /api/vms/{vmid}/stop", s.handleStopVM)
+	mux.HandleFunc("POST /api/vms/{vmid}/reboot", s.handleRebootVM)
+	mux.HandleFunc("DELETE /api/vms/{vmid}", s.handleDestroyVM)
+	mux.HandleFunc("GET /api/vms/{vmid}/logs", s.handleVMLogs)
+	mux.HandleFunc("GET /api/vms/{vmid}/spice", s.handleVMSpice)
 	mux.HandleFunc("/api/", s.handleNotFoundAPI)
 	mux.Handle("/", http.FileServer(http.FS(staticSub)))
 
@@ -207,36 +170,35 @@ func NewServer(paths config.Paths, opts Options) (*Server, error) {
 	return s, nil
 }
 
-// Handler restituisce l'http.Handler registrato (utile anche nei test con httptest).
+// Handler returns the main http.Handler (also used in tests with httptest).
 func (s *Server) Handler() http.Handler {
 	return s.handler
 }
 
-// ListenAndServe avvia il server HTTP sull'indirizzo configurato e gestisce SIGINT/SIGTERM.
+// ListenAndServe starts the HTTP server and waits for SIGINT/SIGTERM for graceful shutdown.
 func ListenAndServe(paths config.Paths, opts Options, out io.Writer) error {
 	addr := strings.TrimSpace(opts.Addr)
 	if addr == "" {
 		addr = DefaultAddr
 	}
-
-	srvModel, err := NewServer(paths, opts)
+	srv, err := NewServer(paths, opts)
 	if err != nil {
 		return err
 	}
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return fmt.Errorf("apertura socket TCP %s fallita: %w", addr, err)
+		return fmt.Errorf("TCP listen on %s failed: %w", addr, err)
 	}
+	defer removeOwnPIDFile(paths)
 
 	httpSrv := &http.Server{
-		Handler:           srvModel.Handler(),
+		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	httpSrv.RegisterOnShutdown(srvModel.Close)
 
-	fmt.Fprintf(out, "==> Penguins Lab Web UI attiva su http://%s\n", ln.Addr().String())
-	fmt.Fprintf(out, "    Host: %s | Lab: %s | Premi Ctrl+C per terminare\n", srvModel.hostArch, paths.LabDir)
+	fmt.Fprintf(out, "==> Penguins Lab Web UI listening on http://%s\n", ln.Addr().String())
+	fmt.Fprintf(out, "    Host: %s | Lab: %s | Ctrl+C to quit\n", srv.hostArch, paths.LabDir)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -255,7 +217,7 @@ func ListenAndServe(paths config.Paths, opts Options, out io.Writer) error {
 	case serveErr := <-errCh:
 		return serveErr
 	case sig := <-sigCh:
-		fmt.Fprintf(out, "\n==> Ricevuto segnale %s, arresto server web...\n", sig)
+		fmt.Fprintf(out, "\n==> Signal %s received, shutting down Web UI...\n", sig)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = httpSrv.Shutdown(ctx)
@@ -264,10 +226,7 @@ func ListenAndServe(paths config.Paths, opts Options, out io.Writer) error {
 }
 
 func (s *Server) handleNotFoundAPI(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusNotFound, ActionResponse{
-		OK:    false,
-		Error: "endpoint API non trovato",
-	})
+	writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: "API endpoint not found"})
 }
 
 func (s *Server) handleHost(w http.ResponseWriter, _ *http.Request) {
@@ -276,52 +235,51 @@ func (s *Server) handleHost(w http.ResponseWriter, _ *http.Request) {
 		hostname = "penguins-host"
 	}
 
-	defaultUser := "artisan"
-	if defs, err := config.LoadDefaults(s.paths); err == nil && defs.DefaultSSHUser != "" {
-		defaultUser = defs.DefaultSSHUser
-	}
-
-	profiles, _ := config.ListProfiles(s.paths)
-	if profiles == nil {
-		profiles = []string{}
-	}
-
 	archNames, err := config.ListArchs(s.paths)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, ActionResponse{OK: false, Error: err.Error()})
 		return
 	}
-	config.SortArchsByRange(archNames)
+
+	usedIDs := make(map[int]bool)
+	if instances, lErr := config.LoadAllVMs(s.paths); lErr == nil {
+		for _, inst := range instances {
+			usedIDs[inst.VMID] = true
+		}
+	}
 
 	kvmAvail := vm.IsDeviceReadWrite(s.kvmPath)
-	archSummaries := make([]HostArchSummary, 0, len(archNames))
-
-	for _, a := range archNames {
-		archCfg, err := config.LoadArch(s.paths, a)
-		if err != nil {
+	archInfos := make([]HostArchInfo, 0, len(archNames))
+	for _, name := range archNames {
+		archCfg, lErr := config.LoadArch(s.paths, name)
+		if lErr != nil {
 			continue
 		}
 		rt, rtOK := vm.ResolveRuntime(s.paths, archCfg)
 		useKVM := vm.CanUseKVMOn(archCfg, s.hostArch, s.kvmPath)
-		native := archCfg.HostArch != "" && config.NormalizeArch(archCfg.HostArch) == s.hostArch
+		effMachine, effCPU, accel := vm.EffectiveSpec(archCfg, useKVM)
 		minID, maxID := config.ArchVMIDRange(archCfg.Name)
+		nextFree := 0
+		for id := minID; id <= maxID; id++ {
+			if !usedIDs[id] {
+				nextFree = id
+				break
+			}
+		}
 
-		effMachine, effCPU, accel := effectiveAccelSpec(archCfg, useKVM)
-
-		archSummaries = append(archSummaries, HostArchSummary{
+		archInfos = append(archInfos, HostArchInfo{
 			Name:          archCfg.Name,
 			Description:   archCfg.Description,
 			QemuBin:       archCfg.QemuBin,
 			Machine:       effMachine,
 			CPU:           effCPU,
 			Accel:         accel,
-			NativeHost:    native,
+			NativeHost:    config.NormalizeArch(archCfg.HostArch) == s.hostArch,
 			RuntimeReady:  rtOK,
 			RuntimeSource: rt.Source,
-			SSHPort:       archCfg.SSHPort,
-			SpicePort:     archCfg.VNCPort(),
 			VMIDMin:       minID,
 			VMIDMax:       maxID,
+			NextFreeVMID:  nextFree,
 		})
 	}
 
@@ -329,533 +287,489 @@ func (s *Server) handleHost(w http.ResponseWriter, _ *http.Request) {
 		Hostname:       hostname,
 		HostArch:       s.hostArch,
 		GOARCH:         s.goArch,
+		CPUs:           runtime.NumCPU(),
 		KVMDevice:      s.kvmPath,
 		KVMAvailable:   kvmAvail,
-		CPUs:           runtime.NumCPU(),
 		LabDir:         s.paths.LabDir,
-		DefaultSSHUser: defaultUser,
-		Profiles:       profiles,
-		Archs:          archSummaries,
+		DefaultSSHUser: config.DefaultSSHUser,
+		Archs:          archInfos,
 	})
 }
 
-type archRuntimeCache struct {
-	cfg       config.ArchConfig
-	rt        vm.ResolvedRuntime
-	rtOK      bool
-	useKVM    bool
-	running   bool
-	pid       int
-	state     vm.State
-	qmpStatus string
-}
-
 func (s *Server) handleListVMs(w http.ResponseWriter, _ *http.Request) {
-	instances, err := config.LoadAllVMs(s.paths)
+	items, err := vm.List(s.paths, vm.ListOptions{
+		HostArch: s.hostArch,
+		KVMPath:  s.kvmPath,
+	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, ActionResponse{OK: false, Error: err.Error()})
 		return
 	}
-
-	defaults, _ := config.LoadDefaults(s.paths)
-	cache := make(map[string]*archRuntimeCache)
-
-	loadArchCache := func(archName string) (*archRuntimeCache, error) {
-		if c, ok := cache[archName]; ok {
-			return c, nil
-		}
-		archCfg, err := config.LoadArch(s.paths, archName)
-		if err != nil {
-			return nil, err
-		}
-		rt, rtOK := vm.ResolveRuntime(s.paths, archCfg)
-		pid, st, running := vm.GetRunningPID(s.paths, archCfg)
-		qmpSt := ""
-		if running {
-			sock := st.QMPSocket
-			if sock == "" {
-				sock = filepath.Join(s.paths.RunDir, archCfg.Name+".qmp.sock")
-			}
-			if qs, qErr := qmp.QueryStatus(sock, 350*time.Millisecond); qErr == nil {
-				qmpSt = qs
-			}
-		}
-		c := &archRuntimeCache{
-			cfg:       archCfg,
-			rt:        rt,
-			rtOK:      rtOK,
-			useKVM:    vm.CanUseKVMOn(archCfg, s.hostArch, s.kvmPath),
-			running:   running,
-			pid:       pid,
-			state:     st,
-			qmpStatus: qmpSt,
-		}
-		cache[archName] = c
-		return c, nil
-	}
-
-	items := make([]VMItem, 0, len(instances))
-	for _, inst := range instances {
-		ac, err := loadArchCache(inst.Arch)
-		if err != nil {
-			continue
-		}
-		profCfg, err := config.LoadProfile(s.paths, inst.Profile)
-		if err != nil {
-			profCfg = defaults
-			profCfg.Name = inst.Profile
-		}
-
-		effMachine, effCPU, accel := effectiveAccelSpec(ac.cfg, ac.useKVM)
-		displayDev := profCfg.DisplayDevice
-		if ac.cfg.DisplayDevice != "" {
-			displayDev = ac.cfg.DisplayDevice
-		}
-		if displayDev == "" {
-			displayDev = "bochs-display"
-		}
-
-		diskPath := filepath.Join(inst.Dir, "disk.qcow2")
-		varsPath := filepath.Join(inst.Dir, "vars.fd")
-		var diskBytes int64
-		hasDisk := false
-		if st, err := os.Stat(diskPath); err == nil && !st.IsDir() {
-			hasDisk = true
-			diskBytes = st.Size()
-		}
-		hasNVRAM := false
-		if st, err := os.Stat(varsPath); err == nil && !st.IsDir() {
-			hasNVRAM = true
-		}
-
-		isThisRunning := ac.running && (ac.state.Profile == inst.Profile || (ac.state.Profile == "" && ac.state.VMID == inst.VMID))
-		status := "stopped"
-		pid := 0
-		daemon := false
-		qmpSt := ""
-		iso := ""
-		startedAt := ""
-		sshPort := ac.cfg.SSHPort
-		spicePort := ac.cfg.VNCPort()
-
-		if isThisRunning {
-			status = "running"
-			pid = ac.pid
-			daemon = ac.state.Daemon
-			qmpSt = ac.qmpStatus
-			iso = ac.state.ISO
-			if !ac.state.StartedAt.IsZero() {
-				startedAt = ac.state.StartedAt.Format(time.RFC3339)
-			}
-			if ac.state.SSHPort > 0 {
-				sshPort = ac.state.SSHPort
-			}
-			if ac.state.VNCPort > 0 {
-				spicePort = ac.state.VNCPort
-			}
-		}
-
-		sshUser := profCfg.DefaultSSHUser
-		if sshUser == "" {
-			sshUser = "artisan"
-		}
-		sshBind := profCfg.SSHBind
-		if sshBind == "" {
-			sshBind = "0.0.0.0"
-		}
-		spiceHost := profCfg.VNCHost
-		if spiceHost == "" {
-			spiceHost = "127.0.0.1"
-		}
-
-		items = append(items, VMItem{
-			VMID:          inst.VMID,
-			VMIDFormatted: config.FormatVMID(inst.VMID),
-			Name:          fmt.Sprintf("%s-%s", inst.Arch, inst.Profile),
-			Arch:          inst.Arch,
-			Profile:       inst.Profile,
-			Status:        status,
-			Running:       isThisRunning,
-			QMPStatus:     qmpSt,
-			PID:           pid,
-			Daemon:        daemon,
-			Accel:         accel,
-			QemuBin:       ac.cfg.QemuBin,
-			Machine:       effMachine,
-			CPU:           effCPU,
-			SMP:           profCfg.SMP,
-			RAM:           profCfg.RAM,
-			DiskSize:      profCfg.DiskSize,
-			HasDisk:       hasDisk,
-			DiskBytes:     diskBytes,
-			HasNVRAM:      hasNVRAM,
-			CDROMBus:      ac.cfg.CDROMBus,
-			DisplayDevice: displayDev,
-			DisplayRes:    profCfg.DisplayRes,
-			SSHBind:       sshBind,
-			SSHPort:       sshPort,
-			SSHUser:       sshUser,
-			SpiceHost:     spiceHost,
-			SpicePort:     spicePort,
-			ISO:           iso,
-			StartedAt:     startedAt,
-			RuntimeReady:  ac.rtOK,
-			RuntimeSource: ac.rt.Source,
-		})
-	}
-
 	writeJSON(w, http.StatusOK, items)
 }
 
 func (s *Server) handleListISOs(w http.ResponseWriter, _ *http.Request) {
-	isoDir := filepath.Join(s.paths.LabDir, "iso")
-	entries, err := os.ReadDir(isoDir)
+	isos, err := vm.ListISOs(s.paths)
 	if err != nil {
-		if os.IsNotExist(err) {
-			writeJSON(w, http.StatusOK, []ISOItem{})
-			return
-		}
 		writeJSON(w, http.StatusInternalServerError, ActionResponse{OK: false, Error: err.Error()})
 		return
 	}
-
-	isos := make([]ISOItem, 0, len(entries))
-	for _, e := range entries {
-		name := e.Name()
-		if strings.HasPrefix(name, ".") || !strings.HasSuffix(strings.ToLower(name), ".iso") {
-			continue
-		}
-		fullPath := filepath.Join(isoDir, name)
-		st, err := os.Stat(fullPath)
-		if err != nil || st.IsDir() {
-			continue
-		}
-		isos = append(isos, ISOItem{
-			Name:      name,
-			RelPath:   filepath.ToSlash(filepath.Join("iso", name)),
-			SizeBytes: st.Size(),
-			SizeHuman: formatBytes(st.Size()),
-			ModTime:   st.ModTime().Format(time.RFC3339),
-			ArchHint:  detectISOArchHint(name),
-		})
-	}
-
-	sort.Slice(isos, func(i, j int) bool {
-		return isos[i].Name < isos[j].Name
-	})
 	writeJSON(w, http.StatusOK, isos)
 }
 
-func (s *Server) handleVMLogsByID(w http.ResponseWriter, r *http.Request) {
-	id, isVMID, err := config.ParseVMIDArg(r.PathValue("vmid"))
-	if err != nil || !isVMID {
-		writeJSON(w, http.StatusBadRequest, ActionResponse{OK: false, Error: "vmid non valido (atteso 01-99)"})
+func (s *Server) handleCreateVM(w http.ResponseWriter, r *http.Request) {
+	var req createVMRequest
+	if err := decodeJSON(r.Body, &req, false); err != nil {
+		writeJSON(w, http.StatusBadRequest, ActionResponse{OK: false, Error: err.Error()})
 		return
 	}
-	inst, err := config.ResolveVMID(s.paths, id)
+
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+
+	var outBuf bytes.Buffer
+	inst, err := vm.Create(s.paths, vm.CreateOptions{
+		Arch:        req.Arch,
+		Profile:     req.Profile,
+		VMID:        req.VMID,
+		DiskSize:    req.DiskSize,
+		RAM:         req.RAM,
+		SMP:         req.SMP,
+		ISO:         req.ISO,
+		CallerPWD:   s.paths.LabDir,
+		DiskCreator: s.diskCreator,
+	}, &outBuf)
 	if err != nil {
-		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
-		return
-	}
-	s.serveArchLogs(w, r, inst.Arch)
-}
-
-func (s *Server) handleVMLogsByArchProfile(w http.ResponseWriter, r *http.Request) {
-	archCfg, err := config.LoadArch(s.paths, r.PathValue("arch"))
-	if err != nil {
-		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
-		return
-	}
-	s.serveArchLogs(w, r, archCfg.Name)
-}
-
-func (s *Server) serveArchLogs(w http.ResponseWriter, r *http.Request, arch string) {
-	lines := 200
-	if rawLines := strings.TrimSpace(r.URL.Query().Get("lines")); rawLines != "" {
-		if n, err := strconv.Atoi(rawLines); err == nil && n >= 0 && n <= 5000 {
-			lines = n
-		}
-	}
-
-	logPath := vm.LogFilePath(s.paths, arch)
-	if _, err := os.Stat(logPath); os.IsNotExist(err) {
-		writeJSON(w, http.StatusOK, LogsResponse{
-			Arch:    arch,
-			LogFile: logPath,
-			Exists:  false,
-			Content: "",
+		writeJSON(w, http.StatusBadRequest, ActionResponse{
+			OK:     false,
+			Error:  err.Error(),
+			Output: strings.TrimSpace(outBuf.String()),
 		})
 		return
 	}
 
-	var buf bytes.Buffer
-	if err := vm.TailLogs(s.paths, arch, lines, false, &buf); err != nil {
-		writeJSON(w, http.StatusInternalServerError, ActionResponse{OK: false, Error: err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, LogsResponse{
-		Arch:    arch,
-		LogFile: logPath,
-		Exists:  true,
-		Content: buf.String(),
-	})
-}
-
-func (s *Server) handleVMActionByID(w http.ResponseWriter, r *http.Request) {
-	id, isVMID, err := config.ParseVMIDArg(r.PathValue("vmid"))
-	if err != nil || !isVMID {
-		writeJSON(w, http.StatusBadRequest, ActionResponse{OK: false, Error: "vmid non valido (atteso 01-99)"})
-		return
-	}
-
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
-
-	inst, err := config.ResolveVMID(s.paths, id)
-	if err != nil {
-		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
-		return
+	action := "create"
+	if req.StartAfterCreate {
+		if startErr := vm.Start(s.paths, vm.StartOptions{
+			Instance:  inst,
+			ISOArg:    req.ISO,
+			CallerPWD: s.paths.LabDir,
+			HostArch:  s.hostArch,
+			KVMPath:   s.kvmPath,
+		}, &outBuf, &outBuf); startErr != nil {
+			writeJSON(w, http.StatusConflict, ActionResponse{
+				OK:      false,
+				VMID:    inst.VMID,
+				Arch:    inst.Arch,
+				Profile: inst.Profile,
+				Action:  "create+start",
+				Error:   startErr.Error(),
+				Output:  strings.TrimSpace(outBuf.String()),
+			})
+			return
+		}
+		action = "create+start"
 	}
 
-	s.executeVMAction(w, r, inst.VMID, inst.Arch, inst.Profile, strings.ToLower(strings.TrimSpace(r.PathValue("action"))))
-}
-
-func (s *Server) handleVMActionByArchProfile(w http.ResponseWriter, r *http.Request) {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
-
-	archCfg, err := config.LoadArch(s.paths, r.PathValue("arch"))
-	if err != nil {
-		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
-		return
-	}
-	profCfg, err := config.LoadProfile(s.paths, r.PathValue("profile"))
-	if err != nil {
-		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
-		return
-	}
-
-	vmid := 0
-	if instances, err := config.LoadAllVMs(s.paths); err == nil {
-		for _, inst := range instances {
-			if inst.Arch == archCfg.Name && inst.Profile == profCfg.Name {
-				vmid = inst.VMID
+	var createdStatus *vm.VMStatus
+	if list, lErr := vm.List(s.paths, vm.ListOptions{HostArch: s.hostArch, KVMPath: s.kvmPath}); lErr == nil {
+		for i := range list {
+			if list[i].VMID == inst.VMID {
+				createdStatus = &list[i]
 				break
 			}
 		}
 	}
 
-	s.executeVMAction(w, r, vmid, archCfg.Name, profCfg.Name, strings.ToLower(strings.TrimSpace(r.PathValue("action"))))
+	writeJSON(w, http.StatusCreated, ActionResponse{
+		OK:      true,
+		VMID:    inst.VMID,
+		Arch:    inst.Arch,
+		Profile: inst.Profile,
+		Action:  action,
+		Output:  strings.TrimSpace(outBuf.String()),
+		VM:      createdStatus,
+	})
 }
 
-func (s *Server) executeVMAction(w http.ResponseWriter, r *http.Request, vmid int, arch, profile, action string) {
+func (s *Server) lookupVMStatus(vmid int) *vm.VMStatus {
+	list, err := vm.List(s.paths, vm.ListOptions{HostArch: s.hostArch, KVMPath: s.kvmPath})
+	if err != nil {
+		return nil
+	}
+	for i := range list {
+		if list[i].VMID == vmid {
+			return &list[i]
+		}
+	}
+	return nil
+}
+
+func (s *Server) handleUpdateVM(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathVMID(w, r)
+	if !ok {
+		return
+	}
+	var req updateVMRequest
+	if err := decodeJSON(r.Body, &req, false); err != nil {
+		writeJSON(w, http.StatusBadRequest, ActionResponse{OK: false, Error: err.Error()})
+		return
+	}
+
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+
+	inst, err := config.ResolveVMID(s.paths, id)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
+		return
+	}
+
+	if req.ISO != nil {
+		updated, setErr := vm.SetISO(s.paths, inst, *req.ISO, s.paths.LabDir)
+		if setErr != nil {
+			writeJSON(w, http.StatusBadRequest, ActionResponse{
+				OK:    false,
+				VMID:  inst.VMID,
+				Error: setErr.Error(),
+			})
+			return
+		}
+		inst = updated
+	}
+
+	msg := fmt.Sprintf("VM %s updated", config.FormatVMID(inst.VMID))
+	if req.ISO != nil {
+		if inst.ISO == "" {
+			msg = fmt.Sprintf("VM %s: ISO cleared (UEFI disk boot)", config.FormatVMID(inst.VMID))
+		} else {
+			msg = fmt.Sprintf("VM %s: ISO set to %s", config.FormatVMID(inst.VMID), inst.ISO)
+		}
+	}
+
+	writeJSON(w, http.StatusOK, ActionResponse{
+		OK:      true,
+		VMID:    inst.VMID,
+		Arch:    inst.Arch,
+		Profile: inst.Profile,
+		Action:  "update",
+		Output:  msg,
+		VM:      s.lookupVMStatus(inst.VMID),
+	})
+}
+
+func (s *Server) handleStartVM(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathVMID(w, r)
+	if !ok {
+		return
+	}
+	var req startVMRequest
+	if err := decodeJSON(r.Body, &req, true); err != nil {
+		writeJSON(w, http.StatusBadRequest, ActionResponse{OK: false, Error: err.Error()})
+		return
+	}
+
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+
+	inst, err := config.ResolveVMID(s.paths, id)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
+		return
+	}
+
+	isoArg := ""
+	if req.ISO != nil {
+		updated, setErr := vm.SetISO(s.paths, inst, *req.ISO, s.paths.LabDir)
+		if setErr != nil {
+			writeJSON(w, http.StatusBadRequest, ActionResponse{
+				OK:    false,
+				VMID:  inst.VMID,
+				Error: setErr.Error(),
+			})
+			return
+		}
+		inst = updated
+		isoArg = inst.ISO
+	}
+
 	var outBuf bytes.Buffer
-
-	switch action {
-	case "init":
-		var req initRequest
-		if err := decodeOptionalJSON(r.Body, &req); err != nil {
-			writeJSON(w, http.StatusBadRequest, ActionResponse{OK: false, Error: err.Error()})
-			return
-		}
-		if vmid != 0 && req.VMID == 0 {
-			req.VMID = vmid
-		}
-		if err := vm.Init(s.paths, vm.InitOptions{
-			Arch:       arch,
-			Profile:    profile,
-			CustomSize: strings.TrimSpace(req.Size),
-			VMID:       req.VMID,
-		}, &outBuf); err != nil {
-			writeJSON(w, http.StatusBadRequest, ActionResponse{OK: false, Error: err.Error(), Output: outBuf.String()})
-			return
-		}
-		if instances, err := config.LoadAllVMs(s.paths); err == nil {
-			for _, inst := range instances {
-				if inst.Arch == arch && inst.Profile == profile {
-					vmid = inst.VMID
-					break
-				}
-			}
-		}
-
-	case "start":
-		var req startRequest
-		if err := decodeOptionalJSON(r.Body, &req); err != nil {
-			writeJSON(w, http.StatusBadRequest, ActionResponse{OK: false, Error: err.Error()})
-			return
-		}
-		if req.AutoInit {
-			if err := vm.Init(s.paths, vm.InitOptions{
-				Arch:    arch,
-				Profile: profile,
-				VMID:    vmid,
-			}, &outBuf); err != nil {
-				writeJSON(w, http.StatusBadRequest, ActionResponse{OK: false, Error: err.Error(), Output: outBuf.String()})
-				return
-			}
-		}
-		startOpts := vm.StartOptions{
-			Arch:        arch,
-			Profile:     profile,
-			VMID:        vmid,
-			ISOArg:      strings.TrimSpace(req.ISO),
-			CallerPWD:   s.paths.LabDir,
-			Daemon:      true,
-			RAMOverride: strings.TrimSpace(req.RAM),
-			SMPOverride: req.SMP,
-		}
-		if err := vm.Start(s.paths, startOpts, &outBuf, &outBuf); err != nil {
-			writeJSON(w, http.StatusConflict, ActionResponse{OK: false, Error: err.Error(), Output: outBuf.String()})
-			return
-		}
-		if vmid == 0 {
-			if instances, err := config.LoadAllVMs(s.paths); err == nil {
-				for _, inst := range instances {
-					if inst.Arch == arch && inst.Profile == profile {
-						vmid = inst.VMID
-						break
-					}
-				}
-			}
-		}
-
-	case "stop":
-		var req stopRequest
-		if err := decodeOptionalJSON(r.Body, &req); err != nil {
-			writeJSON(w, http.StatusBadRequest, ActionResponse{OK: false, Error: err.Error()})
-			return
-		}
-		stopOpts := vm.StopOptions{
-			Force:   req.Force,
-			Timeout: time.Duration(req.TimeoutSeconds) * time.Second,
-		}
-		var err error
-		if vmid > 0 {
-			err = vm.StopByVMID(s.paths, vmid, stopOpts, &outBuf)
-		} else {
-			err = s.stopByArchAndProfile(arch, profile, stopOpts, &outBuf)
-		}
-		if err != nil {
-			writeJSON(w, http.StatusConflict, ActionResponse{OK: false, Error: err.Error(), Output: outBuf.String()})
-			return
-		}
-
-	case "reboot":
-		var err error
-		if vmid > 0 {
-			err = vm.RebootByVMID(s.paths, vmid, &outBuf)
-		} else {
-			err = s.rebootByArchAndProfile(arch, profile, &outBuf)
-		}
-		if err != nil {
-			writeJSON(w, http.StatusConflict, ActionResponse{OK: false, Error: err.Error(), Output: outBuf.String()})
-			return
-		}
-
-	default:
-		writeJSON(w, http.StatusBadRequest, ActionResponse{
-			OK:    false,
-			Error: fmt.Sprintf("azione sconosciuta '%s' (supportate: start, stop, reboot, init)", action),
+	if err := vm.Start(s.paths, vm.StartOptions{
+		Instance:    inst,
+		ISOArg:      isoArg,
+		CallerPWD:   s.paths.LabDir,
+		RAMOverride: req.RAM,
+		SMPOverride: req.SMP,
+		HostArch:    s.hostArch,
+		KVMPath:     s.kvmPath,
+	}, &outBuf, &outBuf); err != nil {
+		writeJSON(w, http.StatusConflict, ActionResponse{
+			OK:     false,
+			VMID:   inst.VMID,
+			Error:  err.Error(),
+			Output: strings.TrimSpace(outBuf.String()),
 		})
 		return
 	}
 
 	writeJSON(w, http.StatusOK, ActionResponse{
 		OK:      true,
-		VMID:    vmid,
-		Arch:    arch,
-		Profile: profile,
-		Action:  action,
+		VMID:    inst.VMID,
+		Arch:    inst.Arch,
+		Profile: inst.Profile,
+		Action:  "start",
+		Output:  strings.TrimSpace(outBuf.String()),
+		VM:      s.lookupVMStatus(inst.VMID),
+	})
+}
+
+func (s *Server) handleStopVM(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathVMID(w, r)
+	if !ok {
+		return
+	}
+	var req stopVMRequest
+	if err := decodeJSON(r.Body, &req, true); err != nil {
+		writeJSON(w, http.StatusBadRequest, ActionResponse{OK: false, Error: err.Error()})
+		return
+	}
+
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+
+	inst, err := config.ResolveVMID(s.paths, id)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
+		return
+	}
+
+	var outBuf bytes.Buffer
+	if err := vm.Stop(s.paths, inst, vm.StopOptions{
+		Force:   req.Force,
+		Timeout: time.Duration(req.TimeoutSeconds) * time.Second,
+	}, &outBuf); err != nil {
+		writeJSON(w, http.StatusConflict, ActionResponse{
+			OK:     false,
+			VMID:   inst.VMID,
+			Error:  err.Error(),
+			Output: strings.TrimSpace(outBuf.String()),
+		})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, ActionResponse{
+		OK:      true,
+		VMID:    inst.VMID,
+		Arch:    inst.Arch,
+		Profile: inst.Profile,
+		Action:  "stop",
 		Output:  strings.TrimSpace(outBuf.String()),
 	})
 }
 
-func (s *Server) stopByArchAndProfile(arch, profile string, opts vm.StopOptions, out io.Writer) error {
-	archCfg, err := config.LoadArch(s.paths, arch)
+func (s *Server) handleRebootVM(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathVMID(w, r)
+	if !ok {
+		return
+	}
+
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+
+	inst, err := config.ResolveVMID(s.paths, id)
 	if err != nil {
-		return err
+		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
+		return
 	}
-	if pid, st, running := vm.GetRunningPID(s.paths, archCfg); running && st.Profile != "" && st.Profile != profile {
-		return fmt.Errorf("la VM '%s/%s' non è in esecuzione (sull'architettura '%s' è attiva '%s/%s', PID %d)",
-			arch, profile, arch, arch, st.Profile, pid)
+
+	var outBuf bytes.Buffer
+	if err := vm.Reboot(s.paths, inst, &outBuf); err != nil {
+		writeJSON(w, http.StatusConflict, ActionResponse{
+			OK:     false,
+			VMID:   inst.VMID,
+			Error:  err.Error(),
+			Output: strings.TrimSpace(outBuf.String()),
+		})
+		return
 	}
-	return vm.StopOne(s.paths, arch, opts, out)
+
+	writeJSON(w, http.StatusOK, ActionResponse{
+		OK:      true,
+		VMID:    inst.VMID,
+		Arch:    inst.Arch,
+		Profile: inst.Profile,
+		Action:  "reboot",
+		Output:  strings.TrimSpace(outBuf.String()),
+	})
 }
 
-func (s *Server) rebootByArchAndProfile(arch, profile string, out io.Writer) error {
-	archCfg, err := config.LoadArch(s.paths, arch)
+func (s *Server) handleDestroyVM(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathVMID(w, r)
+	if !ok {
+		return
+	}
+	forceStop := r.URL.Query().Get("force") == "1" || r.URL.Query().Get("force") == "true"
+
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+
+	inst, err := config.ResolveVMID(s.paths, id)
 	if err != nil {
-		return err
+		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
+		return
 	}
-	if pid, st, running := vm.GetRunningPID(s.paths, archCfg); running && st.Profile != "" && st.Profile != profile {
-		return fmt.Errorf("la VM '%s/%s' non è in esecuzione (sull'architettura '%s' è attiva '%s/%s', PID %d)",
-			arch, profile, arch, arch, st.Profile, pid)
+
+	var outBuf bytes.Buffer
+	if forceStop {
+		_ = vm.Stop(s.paths, inst, vm.StopOptions{Force: true, Timeout: 3 * time.Second}, &outBuf)
 	}
-	return vm.RebootOne(s.paths, arch, out)
+
+	if err := vm.Destroy(s.paths, inst, &outBuf); err != nil {
+		writeJSON(w, http.StatusConflict, ActionResponse{
+			OK:     false,
+			VMID:   inst.VMID,
+			Error:  err.Error(),
+			Output: strings.TrimSpace(outBuf.String()),
+		})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, ActionResponse{
+		OK:      true,
+		VMID:    inst.VMID,
+		Arch:    inst.Arch,
+		Profile: inst.Profile,
+		Action:  "destroy",
+		Output:  strings.TrimSpace(outBuf.String()),
+	})
 }
 
-func effectiveAccelSpec(archCfg config.ArchConfig, useKVM bool) (machine, cpu, accel string) {
-	machine = archCfg.Machine
-	cpu = archCfg.CPU
-	accel = "tcg"
-	if useKVM {
-		accel = "kvm"
-		if archCfg.KVMMachine != "" {
-			machine = archCfg.KVMMachine
+func (s *Server) handleVMLogs(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathVMID(w, r)
+	if !ok {
+		return
+	}
+	inst, err := config.ResolveVMID(s.paths, id)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
+		return
+	}
+
+	lines := 250
+	if raw := strings.TrimSpace(r.URL.Query().Get("lines")); raw != "" {
+		if n, convErr := strconv.Atoi(raw); convErr == nil && n >= 0 && n <= 5000 {
+			lines = n
 		}
-		if archCfg.KVMCPU != "" {
-			cpu = archCfg.KVMCPU
-		} else {
-			cpu = "host"
+	}
+
+	logFile, exists, content, err := vm.ReadLogs(s.paths, inst, lines)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, ActionResponse{OK: false, Error: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, LogsResponse{
+		VMID:    inst.VMID,
+		Arch:    inst.Arch,
+		Profile: inst.Profile,
+		LogFile: logFile,
+		Exists:  exists,
+		Content: content,
+	})
+}
+
+func (s *Server) handleVMSpice(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathVMID(w, r)
+	if !ok {
+		return
+	}
+	inst, err := config.ResolveVMID(s.paths, id)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
+		return
+	}
+	config.ApplyVMDefaults(&inst.VMConfig)
+
+	archCfg, err := config.LoadArch(s.paths, inst.Arch)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, ActionResponse{OK: false, Error: err.Error()})
+		return
+	}
+
+	_, st, running := vm.GetRunningState(s.paths, inst, archCfg)
+	if !running {
+		writeJSON(w, http.StatusConflict, ActionResponse{
+			OK:    false,
+			VMID:  inst.VMID,
+			Error: fmt.Sprintf("VM %s (%s/%s) is not running", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile),
+		})
+		return
+	}
+
+	spiceHost := resolveSpiceConnectHost(inst.SpiceHost, r.Host)
+	spicePort := inst.SpicePort
+	if st.SpicePort > 0 {
+		spicePort = st.SpicePort
+	}
+	vmidFormatted := config.FormatVMID(inst.VMID)
+	body := vm.FormatVirtViewerVV(inst, spiceHost, spicePort)
+
+	w.Header().Set("Content-Type", "application/x-virt-viewer; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"vm-%s.vv\"", vmidFormatted))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, body)
+}
+
+func resolveSpiceConnectHost(configuredHost, reqHost string) string {
+	h := strings.TrimSpace(configuredHost)
+	if h != "" && h != "0.0.0.0" && h != "::" {
+		return h
+	}
+	candidate := strings.TrimSpace(reqHost)
+	if hostOnly, _, err := net.SplitHostPort(candidate); err == nil {
+		candidate = hostOnly
+	}
+	candidate = strings.Trim(candidate, "[]")
+	if candidate != "" && candidate != "0.0.0.0" && candidate != "::" && candidate != "example.com" {
+		return candidate
+	}
+	return config.DefaultSpiceHost
+}
+
+func parsePathVMID(w http.ResponseWriter, r *http.Request) (int, bool) {
+	id, isVMID, err := config.ParseVMIDArg(r.PathValue("vmid"))
+	if err != nil || !isVMID {
+		msg := "invalid vmid (expected 01–99)"
+		if err != nil {
+			msg = err.Error()
 		}
+		writeJSON(w, http.StatusBadRequest, ActionResponse{OK: false, Error: msg})
+		return 0, false
 	}
-	return machine, cpu, accel
+	return id, true
 }
 
-func detectISOArchHint(name string) string {
-	n := strings.ToLower(name)
-	switch {
-	case strings.Contains(n, "amd64") || strings.Contains(n, "x86_64") || strings.Contains(n, "x86-64"):
-		return "amd64"
-	case strings.Contains(n, "arm64") || strings.Contains(n, "aarch64"):
-		return "arm64"
-	case strings.Contains(n, "loong64") || strings.Contains(n, "loongarch64") || strings.Contains(n, "loongarch"):
-		return "loong64"
-	case strings.Contains(n, "riscv64") || strings.Contains(n, "riscv"):
-		return "riscv64"
-	default:
-		return ""
-	}
-}
-
-func formatBytes(b int64) string {
-	const unit = 1024
-	if b < unit {
-		return fmt.Sprintf("%d B", b)
-	}
-	div, exp := int64(unit), 0
-	for n := b / unit; n >= unit; n /= unit {
-		div *= unit
-		exp++
-	}
-	return fmt.Sprintf("%.1f %ciB", float64(b)/float64(div), "KMGTPE"[exp])
-}
-
-func decodeOptionalJSON(body io.ReadCloser, dst any) error {
+func decodeJSON(body io.ReadCloser, dst any, optional bool) error {
 	if body == nil {
-		return nil
+		if optional {
+			return nil
+		}
+		return fmt.Errorf("missing JSON body")
 	}
 	defer body.Close()
-	data, err := io.ReadAll(io.LimitReader(body, 1<<20))
+
+	raw, err := io.ReadAll(io.LimitReader(body, 1<<20))
 	if err != nil {
-		return fmt.Errorf("lettura body JSON: %w", err)
+		return err
 	}
-	if len(bytes.TrimSpace(data)) == 0 {
-		return nil
+	if len(bytes.TrimSpace(raw)) == 0 {
+		if optional {
+			return nil
+		}
+		return fmt.Errorf("empty JSON body")
 	}
-	if err := json.Unmarshal(data, dst); err != nil {
-		return fmt.Errorf("JSON non valido: %w", err)
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return fmt.Errorf("invalid JSON: %w", err)
 	}
 	return nil
 }
@@ -865,6 +779,6 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
 	_ = enc.Encode(payload)
 }

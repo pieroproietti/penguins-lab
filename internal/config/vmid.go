@@ -7,52 +7,86 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 const (
-	// MinVMID è il valore minimo consentito per una VM in penguins-lab.
+	// MinVMID is the minimum allowed VMID in penguins-lab.
 	MinVMID = 1
-	// MaxVMID è il valore massimo consentito (1-99, per non sovrapporsi al range 100+ di Proxmox VE).
+	// MaxVMID is the maximum allowed VMID (01–99, kept separate from Proxmox VE's 100+ range).
 	MaxVMID = 99
 )
 
-// VMConfig rappresenta i metadati persistenti della singola istanza VM in vms/<arch>/<profilo>/vm.yaml.
+// VMConfig represents persistent VM configuration stored in `<data_dir>/qemu-server/<vmid>.conf`
+// using Proxmox VE-style `key: value` syntax (`/etc/pve/local/qemu-server/<vmid>.conf`).
 type VMConfig struct {
-	VMID    int    `yaml:"vmid"`
-	Arch    string `yaml:"arch,omitempty"`
-	Profile string `yaml:"profile,omitempty"`
+	VMID          int
+	Arch          string
+	Profile       string
+	Cores         int
+	Sockets       int
+	SMP           int
+	MemoryMB      int
+	RAM           string
+	CPU           string
+	Bios          string
+	Boot          string
+	SCSIHW        string
+	Net0          string
+	OSType        string
+	VGA           string
+	DiskSize      string
+	DiskVol       string
+	SSHPort       int
+	SpicePort     int
+	SSHUser       string
+	SSHBind       string
+	SpiceHost     string
+	Keymap        string
+	DisplayRes    string
+	DisplayDevice string
+	ISO           string
+	ExtraConf     map[string]string
 }
 
-// VMInstance descrive una VM configurata e risolta su disco con il relativo VMID.
+// VMInstance describes a resolved on-disk VM with all effective parameters.
 type VMInstance struct {
-	VMID       int
-	Arch       string
-	Profile    string
+	VMConfig
 	Dir        string
 	ConfigPath string
+	DiskPath   string
+	VarsPath   string
 	HasDisk    bool
+	HasNVRAM   bool
 }
 
-// ValidateVMID verifica che il vmid sia compreso nell'intervallo valido 1-99.
+// DefaultSSHPort computes the deterministic, collision-free host SSH port for the VMID (2201–2299).
+func DefaultSSHPort(vmid int) int {
+	return 2200 + vmid
+}
+
+// DefaultSpicePort computes the deterministic, collision-free SPICE port for the VMID (5901–5999).
+func DefaultSpicePort(vmid int) int {
+	return 5900 + vmid
+}
+
+// ValidateVMID checks that the VMID falls within the 01–99 range reserved for penguins-lab.
 func ValidateVMID(id int) error {
 	if id < MinVMID || id > MaxVMID {
-		return fmt.Errorf("vmid %d non valido: deve essere compreso tra %02d e %02d (il range 100+ è riservato a Proxmox VE)", id, MinVMID, MaxVMID)
+		return fmt.Errorf("vmid %d out of range: allowed %02d–%02d (100+ reserved for Proxmox VE)", id, MinVMID, MaxVMID)
 	}
 	return nil
 }
 
-// FormatVMID formatta un vmid valido a due cifre con zero iniziale (es. 1 -> "01", 40 -> "40").
+// FormatVMID formats a VMID as a two-digit string (%02d).
 func FormatVMID(id int) string {
-	if id <= 0 {
-		return "-"
+	if id < MinVMID || id > MaxVMID {
+		return "--"
 	}
 	return fmt.Sprintf("%02d", id)
 }
 
-// ParseVMIDArg rileva se un argomento CLI è un identificativo numerico (es. "1", "01", "40")
-// e ne valida l'appartenenza al range 1-99. Se l'argomento non è numerico (es. "amd64"), restituisce isVMID=false.
+// ParseVMIDArg detects whether a token is numeric (e.g. "10", "01", "-3", "100") and validates the 01–99 range.
+// If the token is non-numeric (e.g. "amd64"), it returns isVMID=false and err=nil.
 func ParseVMIDArg(arg string) (id int, isVMID bool, err error) {
 	s := strings.TrimSpace(arg)
 	if !isNumericToken(s) {
@@ -60,7 +94,7 @@ func ParseVMIDArg(arg string) (id int, isVMID bool, err error) {
 	}
 	n, convErr := strconv.Atoi(s)
 	if convErr != nil {
-		return 0, true, fmt.Errorf("vmid %q non valido: deve essere un intero tra %02d e %02d", arg, MinVMID, MaxVMID)
+		return 0, true, fmt.Errorf("invalid vmid %q: expected integer %02d–%02d", arg, MinVMID, MaxVMID)
 	}
 	if err := ValidateVMID(n); err != nil {
 		return 0, true, err
@@ -87,7 +121,8 @@ func isNumericToken(s string) bool {
 	return true
 }
 
-// ArchVMIDRange restituisce il range di auto-assegnazione del VMID per l'architettura indicata.
+// ArchVMIDRange returns the default VMID range for each architecture:
+// 10–19 amd64, 20–29 arm64, 30–39 loong64 (loongarch64), 40–49 riscv64.
 func ArchVMIDRange(arch string) (minID, maxID int) {
 	switch NormalizeArch(arch) {
 	case "amd64":
@@ -103,162 +138,199 @@ func ArchVMIDRange(arch string) (minID, maxID int) {
 	}
 }
 
-// VMConfigPath restituisce il percorso di vm.yaml per una coppia <arch>/<profilo>.
-func VMConfigPath(paths Paths, arch, profile string) string {
-	return filepath.Join(paths.VMsDir, arch, profile, "vm.yaml")
+// SortArchsByRange sorts architecture names by their VMID range order (amd64, arm64, loong64, riscv64).
+func SortArchsByRange(archs []string) {
+	sort.Slice(archs, func(i, j int) bool {
+		minI, _ := ArchVMIDRange(archs[i])
+		minJ, _ := ArchVMIDRange(archs[j])
+		if minI != minJ {
+			return minI < minJ
+		}
+		return archs[i] < archs[j]
+	})
 }
 
-// SaveVMConfig valida e salva la configurazione vm.yaml della VM.
+// ApplyVMDefaults fills missing optional values in VMConfig.
+func ApplyVMDefaults(cfg *VMConfig) {
+	cfg.Arch = NormalizeArch(cfg.Arch)
+	cfg.Profile = strings.TrimSpace(cfg.Profile)
+
+	if cfg.Sockets <= 0 {
+		cfg.Sockets = 1
+	}
+	if cfg.SMP <= 0 {
+		if cfg.Cores > 0 {
+			cfg.SMP = cfg.Cores * cfg.Sockets
+		} else {
+			cfg.SMP = DefaultSMP
+		}
+	}
+	if cfg.Cores <= 0 || cfg.Cores*cfg.Sockets != cfg.SMP {
+		if cfg.Sockets > 1 && cfg.SMP%cfg.Sockets == 0 {
+			cfg.Cores = cfg.SMP / cfg.Sockets
+		} else {
+			cfg.Sockets = 1
+			cfg.Cores = cfg.SMP
+		}
+	}
+
+	if strings.TrimSpace(cfg.RAM) == "" {
+		if cfg.MemoryMB > 0 {
+			cfg.RAM = FormatMemoryHuman(cfg.MemoryMB)
+		} else {
+			cfg.RAM = DefaultRAM
+		}
+	}
+	if cfg.MemoryMB <= 0 {
+		if mb, err := ParseMemoryMB(cfg.RAM); err == nil && mb > 0 {
+			cfg.MemoryMB = mb
+		} else {
+			cfg.MemoryMB = 4096
+		}
+	}
+
+	if strings.TrimSpace(cfg.Bios) == "" {
+		cfg.Bios = "ovmf"
+	}
+	if strings.TrimSpace(cfg.Boot) == "" {
+		cfg.Boot = "order=ide2;scsi0"
+	}
+	if strings.TrimSpace(cfg.CPU) == "" && cfg.Arch != "" {
+		cfg.CPU = DefaultPVECPU(cfg.Arch)
+	}
+	if strings.TrimSpace(cfg.SCSIHW) == "" {
+		cfg.SCSIHW = "virtio-scsi-pci"
+	}
+	if strings.TrimSpace(cfg.Net0) == "" {
+		cfg.Net0 = "virtio,mode=user"
+	}
+	if strings.TrimSpace(cfg.OSType) == "" {
+		cfg.OSType = "l26"
+	}
+	if strings.TrimSpace(cfg.DiskSize) == "" {
+		cfg.DiskSize = DefaultDiskSize
+	}
+	if cfg.SSHPort <= 0 && cfg.VMID >= MinVMID && cfg.VMID <= MaxVMID {
+		cfg.SSHPort = DefaultSSHPort(cfg.VMID)
+	}
+	if cfg.SpicePort <= 0 && cfg.VMID >= MinVMID && cfg.VMID <= MaxVMID {
+		cfg.SpicePort = DefaultSpicePort(cfg.VMID)
+	}
+	if strings.TrimSpace(cfg.SSHUser) == "" {
+		cfg.SSHUser = DefaultSSHUser
+	}
+	if strings.TrimSpace(cfg.SSHBind) == "" {
+		cfg.SSHBind = DefaultSSHBind
+	}
+	if strings.TrimSpace(cfg.SpiceHost) == "" {
+		cfg.SpiceHost = DefaultSpiceHost
+	}
+	if strings.TrimSpace(cfg.Keymap) == "" {
+		cfg.Keymap = DefaultKeymap
+	}
+	if strings.TrimSpace(cfg.DisplayRes) == "" {
+		cfg.DisplayRes = DefaultDisplayRes
+	}
+	if strings.TrimSpace(cfg.DisplayDevice) == "" {
+		cfg.DisplayDevice = DefaultDisplayDevice
+	}
+	if strings.TrimSpace(cfg.VGA) == "" {
+		cfg.VGA = formatPVEVGA("", cfg.DisplayDevice)
+	}
+}
+
+// SaveVMConfig validates and persists configuration in Proxmox VE `<vmid>.conf` format (`key: value`,
+// sorted alphabetically by key).
 func SaveVMConfig(cfgPath string, cfg VMConfig) error {
-	if err := ValidateVMID(cfg.VMID); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o775); err != nil {
-		return err
-	}
-	data, err := yaml.Marshal(cfg)
+	content, err := FormatPVEConf(cfg)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(cfgPath, data, 0o664)
+	dir := filepath.Dir(cfgPath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	_ = os.Chmod(dir, 0o755)
+	if err := os.WriteFile(cfgPath, []byte(content), 0o644); err != nil {
+		return err
+	}
+	return os.Chmod(cfgPath, 0o644)
 }
 
-// LoadAllVMs scansiona tutte le VM in vms/<arch>/<profilo>/, valida range (1-99) e univocità dei vmid,
-// e assegna/persiste automaticamente un vmid alle eventuali VM legacy già presenti su disco prive di vm.yaml.
+// LoadAllVMs reads `<data_dir>/qemu-server/<vmid>.conf`, validates 01–99 range and uniqueness,
+// and returns all VMs sorted by ascending VMID.
 func LoadAllVMs(paths Paths) ([]VMInstance, error) {
-	archEntries, err := os.ReadDir(paths.VMsDir)
+	qemuServerDir := paths.QemuServerDir
+	if qemuServerDir == "" && paths.LabDir != "" {
+		qemuServerDir = filepath.Join(paths.LabDir, "qemu-server")
+	}
+
+	confEntries, err := os.ReadDir(qemuServerDir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("lettura %s: %w", paths.VMsDir, err)
+		return nil, fmt.Errorf("read %s: %w", qemuServerDir, err)
 	}
 
-	var archNames []string
-	for _, e := range archEntries {
-		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
-			archNames = append(archNames, e.Name())
+	var confNames []string
+	for _, e := range confEntries {
+		if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") && strings.HasSuffix(e.Name(), ".conf") {
+			confNames = append(confNames, e.Name())
 		}
 	}
-	sortArchsByVMIDRange(archNames)
+	sort.Strings(confNames)
 
-	type pendingLegacy struct {
-		arch       string
-		profile    string
-		vmDir      string
-		cfgPath    string
-		hasDisk    bool
-		prefProfID int
-	}
+	byID := make(map[int]VMInstance, len(confNames))
+	byKey := make(map[string]VMInstance, len(confNames))
+	instances := make([]VMInstance, 0, len(confNames))
 
-	byID := make(map[int]VMInstance)
-	var instances []VMInstance
-	var legacyList []pendingLegacy
-
-	for _, archName := range archNames {
-		archDir := filepath.Join(paths.VMsDir, archName)
-		profEntries, err := os.ReadDir(archDir)
-		if err != nil {
+	for _, fname := range confNames {
+		stem := strings.TrimSuffix(fname, ".conf")
+		vmid, isID, idErr := ParseVMIDArg(stem)
+		if idErr != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Join(qemuServerDir, fname), idErr)
+		}
+		if !isID {
 			continue
 		}
-		var profNames []string
-		for _, pe := range profEntries {
-			if pe.IsDir() && !strings.HasPrefix(pe.Name(), ".") {
-				profNames = append(profNames, pe.Name())
-			}
-		}
-		sort.Strings(profNames)
 
-		for _, profName := range profNames {
-			vmDir := filepath.Join(archDir, profName)
-			cfgPath := filepath.Join(vmDir, "vm.yaml")
-			diskPath := filepath.Join(vmDir, "disk.qcow2")
-			varsPath := filepath.Join(vmDir, "vars.fd")
-
-			hasDisk := isRegularFile(diskPath)
-			hasVars := isRegularFile(varsPath)
-			hasCfg := isRegularFile(cfgPath)
-
-			if !hasCfg && !hasDisk && !hasVars {
-				continue
-			}
-
-			if hasCfg {
-				raw, err := os.ReadFile(cfgPath)
-				if err != nil {
-					return nil, fmt.Errorf("lettura %s: %w", cfgPath, err)
-				}
-				var vmCfg VMConfig
-				if err := yaml.Unmarshal(raw, &vmCfg); err != nil {
-					return nil, fmt.Errorf("parsing %s: %w", cfgPath, err)
-				}
-				if err := ValidateVMID(vmCfg.VMID); err != nil {
-					return nil, fmt.Errorf("%s (%s/%s): %w", cfgPath, archName, profName, err)
-				}
-				if prev, dup := byID[vmCfg.VMID]; dup {
-					return nil, fmt.Errorf("vmid %s duplicato: assegnato sia a '%s/%s' che a '%s/%s'",
-						FormatVMID(vmCfg.VMID), prev.Arch, prev.Profile, archName, profName)
-				}
-				inst := VMInstance{
-					VMID:       vmCfg.VMID,
-					Arch:       archName,
-					Profile:    profName,
-					Dir:        vmDir,
-					ConfigPath: cfgPath,
-					HasDisk:    hasDisk,
-				}
-				byID[vmCfg.VMID] = inst
-				instances = append(instances, inst)
-				continue
-			}
-
-			prefID := 0
-			if profCfg, err := LoadProfile(paths, profName); err == nil && profCfg.VMID > 0 {
-				prefID = profCfg.VMID
-			}
-			legacyList = append(legacyList, pendingLegacy{
-				arch:       archName,
-				profile:    profName,
-				vmDir:      vmDir,
-				cfgPath:    cfgPath,
-				hasDisk:    hasDisk,
-				prefProfID: prefID,
-			})
+		confPath := filepath.Join(qemuServerDir, fname)
+		if prev, dup := byID[vmid]; dup {
+			return nil, fmt.Errorf("duplicate vmid %s in qemu-server (%s and %s)",
+				FormatVMID(vmid), filepath.Base(prev.ConfigPath), fname)
 		}
-	}
 
-	// Auto-assegna e salva vm.yaml per eventuali VM esistenti create prima dell'introduzione di vmid
-	for _, leg := range legacyList {
-		assigned := 0
-		if leg.prefProfID > 0 {
-			if _, taken := byID[leg.prefProfID]; !taken {
-				assigned = leg.prefProfID
-			}
+		raw, err := os.ReadFile(confPath)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", confPath, err)
 		}
-		if assigned == 0 {
-			id, err := nextFreeVMIDInRange(leg.arch, byID)
-			if err != nil {
-				return nil, err
-			}
-			assigned = id
+		vmCfg, err := ParsePVEConf(vmid, raw)
+		if err != nil {
+			return nil, fmt.Errorf("parse %s: %w", confPath, err)
 		}
-		vmCfg := VMConfig{
-			VMID:    assigned,
-			Arch:    leg.arch,
-			Profile: leg.profile,
+
+		key := vmCfg.Arch + "/" + vmCfg.Profile
+		if prevKey, exists := byKey[key]; exists {
+			return nil, fmt.Errorf("duplicate VM for %s (vmid %s and vmid %s)",
+				key, FormatVMID(prevKey.VMID), FormatVMID(vmid))
 		}
-		if err := SaveVMConfig(leg.cfgPath, vmCfg); err != nil {
-			return nil, fmt.Errorf("salvataggio %s: %w", leg.cfgPath, err)
-		}
+
+		vmDir := VMStorageDir(paths, vmid)
+		diskPath := resolveDiskPathFromConf(paths, vmid, vmCfg.DiskVol)
+		varsPath := filepath.Join(vmDir, "nvram.fd")
+
 		inst := VMInstance{
-			VMID:       assigned,
-			Arch:       leg.arch,
-			Profile:    leg.profile,
-			Dir:        leg.vmDir,
-			ConfigPath: leg.cfgPath,
-			HasDisk:    leg.hasDisk,
+			VMConfig:   vmCfg,
+			Dir:        vmDir,
+			ConfigPath: confPath,
+			DiskPath:   diskPath,
+			VarsPath:   varsPath,
+			HasDisk:    isRegularFile(diskPath),
+			HasNVRAM:   isRegularFile(varsPath),
 		}
-		byID[assigned] = inst
+		byID[vmid] = inst
+		byKey[key] = inst
 		instances = append(instances, inst)
 	}
 
@@ -268,107 +340,45 @@ func LoadAllVMs(paths Paths) ([]VMInstance, error) {
 	return instances, nil
 }
 
-// PlanVMID valida e determina il VMID per <arch>/<profilo> senza scrivere file su disco.
-// Restituisce (vmid, isNewOrUpdated, error).
-func PlanVMID(paths Paths, arch, profile string, explicitVMID int) (int, bool, error) {
+// AllocateVMID validates an explicit VMID or auto-assigns the first free VMID in the architecture's range.
+func AllocateVMID(paths Paths, arch, profile string, explicitVMID int) (int, error) {
 	archCfg, err := LoadArch(paths, arch)
 	if err != nil {
-		return 0, false, err
+		return 0, err
 	}
-	profCfg, err := LoadProfile(paths, profile)
-	if err != nil {
-		return 0, false, err
+	if err := ValidateProfile(profile); err != nil {
+		return 0, err
 	}
 	if explicitVMID != 0 {
 		if err := ValidateVMID(explicitVMID); err != nil {
-			return 0, false, err
+			return 0, err
 		}
 	}
 
 	instances, err := LoadAllVMs(paths)
 	if err != nil {
-		return 0, false, err
+		return 0, err
 	}
 
 	byID := make(map[int]VMInstance, len(instances))
-	var existing *VMInstance
-	for i := range instances {
-		inst := instances[i]
+	for _, inst := range instances {
 		byID[inst.VMID] = inst
-		if inst.Arch == archCfg.Name && inst.Profile == profCfg.Name {
-			existing = &instances[i]
+		if inst.Arch == archCfg.Name && inst.Profile == profile {
+			return 0, fmt.Errorf("VM '%s/%s' already exists with vmid %s", inst.Arch, inst.Profile, FormatVMID(inst.VMID))
 		}
 	}
 
-	if existing != nil {
-		if explicitVMID == 0 || explicitVMID == existing.VMID {
-			return existing.VMID, false, nil
+	if explicitVMID != 0 {
+		if prev, used := byID[explicitVMID]; used {
+			return 0, fmt.Errorf("vmid %s is already used by '%s/%s'", FormatVMID(explicitVMID), prev.Arch, prev.Profile)
 		}
-		if other, taken := byID[explicitVMID]; taken {
-			return 0, false, fmt.Errorf("vmid %s già utilizzato da '%s/%s'",
-				FormatVMID(explicitVMID), other.Arch, other.Profile)
-		}
-		return explicitVMID, true, nil
+		return explicitVMID, nil
 	}
 
-	targetID := explicitVMID
-	if targetID == 0 && profCfg.VMID != 0 {
-		targetID = profCfg.VMID
-	}
-	if targetID != 0 {
-		if other, taken := byID[targetID]; taken {
-			return 0, false, fmt.Errorf("vmid %s già utilizzato da '%s/%s'",
-				FormatVMID(targetID), other.Arch, other.Profile)
-		}
-		return targetID, true, nil
-	}
-
-	freeID, err := nextFreeVMIDInRange(archCfg.Name, byID)
-	if err != nil {
-		return 0, false, err
-	}
-	return freeID, true, nil
+	return nextFreeVMIDInRange(archCfg.Name, byID)
 }
 
-// EnsureVM assegna (o aggiorna/conferma) il VMID per <arch>/<profilo> e persiste vms/<arch>/<profilo>/vm.yaml.
-func EnsureVM(paths Paths, arch, profile string, explicitVMID int) (VMInstance, bool, error) {
-	archCfg, err := LoadArch(paths, arch)
-	if err != nil {
-		return VMInstance{}, false, err
-	}
-	profCfg, err := LoadProfile(paths, profile)
-	if err != nil {
-		return VMInstance{}, false, err
-	}
-
-	vmid, changed, err := PlanVMID(paths, archCfg.Name, profCfg.Name, explicitVMID)
-	if err != nil {
-		return VMInstance{}, false, err
-	}
-
-	vmDir := filepath.Join(paths.VMsDir, archCfg.Name, profCfg.Name)
-	cfgPath := filepath.Join(vmDir, "vm.yaml")
-	if changed || !isRegularFile(cfgPath) {
-		if err := SaveVMConfig(cfgPath, VMConfig{
-			VMID:    vmid,
-			Arch:    archCfg.Name,
-			Profile: profCfg.Name,
-		}); err != nil {
-			return VMInstance{}, false, err
-		}
-	}
-
-	return VMInstance{
-		VMID:       vmid,
-		Arch:       archCfg.Name,
-		Profile:    profCfg.Name,
-		Dir:        vmDir,
-		ConfigPath: cfgPath,
-		HasDisk:    isRegularFile(filepath.Join(vmDir, "disk.qcow2")),
-	}, changed, nil
-}
-
-// ResolveVMID cerca una VM configurata tramite il suo vmid numerico (1-99).
+// ResolveVMID locates an existing VM by its numeric VMID (01–99).
 func ResolveVMID(paths Paths, vmid int) (VMInstance, error) {
 	if err := ValidateVMID(vmid); err != nil {
 		return VMInstance{}, err
@@ -382,23 +392,55 @@ func ResolveVMID(paths Paths, vmid int) (VMInstance, error) {
 			return inst, nil
 		}
 	}
-	return VMInstance{}, fmt.Errorf("nessuna VM configurata con vmid %s (controlla './lab status' o inizializzala con './lab init <arch> [profilo]')", FormatVMID(vmid))
+	return VMInstance{}, fmt.Errorf("no VM found with vmid %s", FormatVMID(vmid))
 }
 
-// SortArchsByRange ordina i nomi delle architetture in base al range crescente di VMID (amd64, arm64, loong64, riscv64, altre).
-func SortArchsByRange(archs []string) {
-	sortArchsByVMIDRange(archs)
-}
-
-func sortArchsByVMIDRange(archs []string) {
-	sort.Slice(archs, func(i, j int) bool {
-		minI, _ := ArchVMIDRange(archs[i])
-		minJ, _ := ArchVMIDRange(archs[j])
-		if minI != minJ {
-			return minI < minJ
+// ResolveArchProfile locates an existing VM by <arch> (or alias) and <profile>.
+func ResolveArchProfile(paths Paths, arch, profile string) (VMInstance, error) {
+	archCfg, err := LoadArch(paths, arch)
+	if err != nil {
+		return VMInstance{}, err
+	}
+	if err := ValidateProfile(profile); err != nil {
+		return VMInstance{}, err
+	}
+	instances, err := LoadAllVMs(paths)
+	if err != nil {
+		return VMInstance{}, err
+	}
+	for _, inst := range instances {
+		if inst.Arch == archCfg.Name && inst.Profile == profile {
+			return inst, nil
 		}
-		return archs[i] < archs[j]
-	})
+	}
+	return VMInstance{}, fmt.Errorf("no VM found for '%s/%s' (create it with 'lab create %s %s')",
+		archCfg.Name, profile, archCfg.Name, profile)
+}
+
+// ResolveTarget accepts either `<vmid>` (1 token) or `<arch> <profile>` (2 tokens) from args
+// and returns the resolved VMInstance along with any remaining arguments.
+func ResolveTarget(paths Paths, args []string) (VMInstance, []string, error) {
+	if len(args) == 0 {
+		return VMInstance{}, nil, fmt.Errorf("specify <vmid> or <arch> <profile>")
+	}
+	if id, isVMID, err := ParseVMIDArg(args[0]); err != nil {
+		return VMInstance{}, nil, err
+	} else if isVMID {
+		inst, err := ResolveVMID(paths, id)
+		if err != nil {
+			return VMInstance{}, nil, err
+		}
+		return inst, args[1:], nil
+	}
+
+	if len(args) < 2 {
+		return VMInstance{}, nil, fmt.Errorf("specify the profile for architecture %q (e.g. '%s test') or pass <vmid>", args[0], args[0])
+	}
+	inst, err := ResolveArchProfile(paths, args[0], args[1])
+	if err != nil {
+		return VMInstance{}, nil, err
+	}
+	return inst, args[2:], nil
 }
 
 func nextFreeVMIDInRange(arch string, taken map[int]VMInstance) (int, error) {
@@ -408,7 +450,7 @@ func nextFreeVMIDInRange(arch string, taken map[int]VMInstance) (int, error) {
 			return id, nil
 		}
 	}
-	return 0, fmt.Errorf("nessun vmid libero nel range %02d-%02d per l'architettura '%s'", minID, maxID, arch)
+	return 0, fmt.Errorf("no free vmid in range %02d–%02d for '%s'", minID, maxID, arch)
 }
 
 func isRegularFile(p string) bool {

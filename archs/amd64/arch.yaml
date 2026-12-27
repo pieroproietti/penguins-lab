@@ -1,0 +1,26 @@
+description: "AMD64 / x86_64 (q35 + OVMF UEFI + KVM)"
+qemu_bin: "qemu-system-x86_64"
+machine: "q35"
+cpu: "max"
+host_arch: "amd64"
+kvm_cpu: "host"
+cdrom_bus: "virtio-scsi"
+
+uefi_code: "OVMF_CODE.fd"
+uefi_vars_template: "OVMF_VARS.fd"
+
+deb_packages:
+  - qemu-system-x86
+  - ovmf
+
+system_uefi_code:
+  - "usr/share/OVMF/OVMF_CODE_4M.fd"
+  - "usr/share/OVMF/OVMF_CODE.fd"
+
+system_uefi_vars:
+  - "usr/share/OVMF/OVMF_VARS_4M.fd"
+  - "usr/share/OVMF/OVMF_VARS.fd"
+
+extra_qemu_args:
+  - "-vga"
+  - "none"

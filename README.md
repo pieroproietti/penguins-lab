@@ -1,0 +1,61 @@
+# Penguins Lab
+
+Orchestratore **QEMU/KVM multi-architettura** in stile **Proxmox VE** pensato per il testing e lo sviluppo di [`penguins-eggs`](https://github.com/pieroproietti/penguins-eggs), scritto in **Go puro** con zero dipendenze Node.js/npm, nessun database e asset Web completamente embeddati (`//go:embed`) in un singolo binario statico `lab`.
+
+## Principi architetturali
+
+- **Binario unico (`lab`)** statico (`CGO_ENABLED=0`) con CLI e Web UI integrate.
+- **Core unico (`internal/config`, `internal/vm`, `internal/setup`)** condiviso 1:1 tra CLI e API REST, senza logica duplicata.
+- **Simmetria con Proxmox VE senza conflitti**:
+  - Range VMID **`01–99`** (formattati `%02d`, lasciando `100+` a Proxmox VE):
+    - `10–19` → `amd64` (`x86_64`) — `q35` + OVMF UEFI
+    - `20–29` → `arm64` (`aarch64`) — `virt` + `cortex-a72` / `host` + AAVMF UEFI
+    - `30–39` → `loong64` (`loongarch64`) — `virt` + `la464` / `host` + UEFI LoongArch64
+    - `40–49` → `riscv64` — `virt,acpi=off` + `rv64` / `host` + OpenSBI + UEFI RISC-V
+  - Porte deterministiche prive di collisioni per VMID: **SSH `2200 + vmid`** (`2201–2299`), **SPICE `5900 + vmid`** (`5901–5999`).
+  - Web UI di default su **`127.0.0.1:7006`** (Proxmox VE usa `8006`).
+  - Guardia automatica su host Proxmox VE in `lab setup` per non interferire mai con `pve-qemu-kvm`.
+- **KVM nativo automatico + fallback TCG**: usa `-enable-kvm -cpu host` quando `runtime.GOARCH` coincide con l'architettura della VM e `/dev/kvm` è accessibile in R/W; usa emulazione TCG sulle altre architetture.
+- **Risoluzione runtime dual-mode**: priorità a `./runtime/` (isolato/rootless) con fallback automatico sui pacchetti Debian di sistema.
+
+## Compilazione e test
+
+```bash
+make build       # compila ./lab per l'host corrente (-ldflags="-s -w")
+make build-all   # cross-compila lab-amd64, lab-arm64, lab-riscv64, lab-loong64
+make test        # esegue tutti gli unit test (go test -count=1 ./...)
+```
+
+## Comandi CLI
+
+Ogni comando che opera su una VM accetta `<target>` sia come **`<vmid>`** (es. `10` o `01`) sia come **`<arch> <profilo>`** (es. `amd64 eggs` o `loongarch64 test`):
+
+```bash
+# Verifica pacchetti Debian e /dev/kvm (oppure installa ciò che manca)
+./lab setup --check
+./lab setup -y
+
+# Crea una VM (auto-assegna il primo VMID libero nella fascia dell'architettura)
+./lab create amd64 eggs
+./lab create riscv64 test --vmid 42 --iso iso/egg-riscv64.iso
+
+# Elenca tutte le VM (colonne: VMID, ARCH, PROFILE, STATUS, ACCEL, SSH, SPICE)
+./lab list
+
+# Avvia, riavvia o ferma una VM
+./lab start 10 --iso iso/egg-amd64.iso
+./lab reboot 10
+./lab stop 10
+./lab stop 10 --force
+
+# Connessione grafica SPICE (default) o SSH
+./lab connect 10
+./lab connect ssh 10
+
+# Elimina definitivamente una VM
+./lab destroy 10
+./lab destroy riscv64 test --yes
+
+# Avvia la Web UI stile Proxmox VE su http://127.0.0.1:7006
+./lab web
+```

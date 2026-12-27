@@ -1,0 +1,567 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/pieroproietti/penguins-lab/internal/config"
+	"github.com/pieroproietti/penguins-lab/internal/setup"
+	"github.com/pieroproietti/penguins-lab/internal/vm"
+	"github.com/pieroproietti/penguins-lab/internal/web"
+)
+
+// App incapsula gli stream I/O e la risoluzione percorsi per la CLI `lab`.
+type App struct {
+	PathsFinder func() (config.Paths, error)
+	In          io.Reader
+	Out         io.Writer
+	Err         io.Writer
+}
+
+// Execute esegue la CLI con os.Args[1:] e gli stream standard del processo.
+func Execute() error {
+	app := App{
+		PathsFinder: defaultPaths,
+		In:          os.Stdin,
+		Out:         os.Stdout,
+		Err:         os.Stderr,
+	}
+	return app.Run(os.Args[1:])
+}
+
+func defaultPaths() (config.Paths, error) {
+	dir, err := config.FindLabDir()
+	if err != nil {
+		return config.Paths{}, err
+	}
+	return config.NewPaths(dir), nil
+}
+
+// Run instrada il sottocomando CLI richiesto.
+func (a App) Run(args []string) error {
+	if len(args) == 0 {
+		a.printUsage()
+		return nil
+	}
+
+	sub := strings.TrimSpace(args[0])
+	rest := args[1:]
+
+	switch sub {
+	case "help", "-h", "--help":
+		a.printUsage()
+		return nil
+	case "list", "status":
+		return a.runList(rest)
+	case "create", "init":
+		return a.runCreate(rest)
+	case "start", "up":
+		return a.runStart(rest)
+	case "stop":
+		return a.runStop(rest)
+	case "reboot":
+		return a.runReboot(rest)
+	case "connect":
+		return a.runConnect(rest, false)
+	case "ssh":
+		return a.runConnect(rest, true)
+	case "destroy":
+		return a.runDestroy(rest)
+	case "setup", "deps":
+		return a.runSetup(rest)
+	case "web":
+		return a.runWeb(rest)
+	default:
+		return fmt.Errorf("comando sconosciuto %q (esegui 'lab help' per l'elenco comandi)", sub)
+	}
+}
+
+func (a App) printUsage() {
+	fmt.Fprint(a.Out, `Penguins Lab — Orchestratore QEMU/KVM multi-architettura in stile Proxmox VE
+
+Uso:
+  lab <comando> [argomenti] [opzioni]
+
+Comandi (<target> accetta sia <vmid> es. 10 o 01, sia <arch> <profilo>):
+  list (alias: status)                 Elenca le VM (VMID, ARCH, PROFILE, STATUS, ACCEL, SSH, SPICE)
+  create <arch> <profilo> [--vmid N]   Crea una nuova VM (auto-VMID 10-49 per architettura)
+  start <target> [--iso FILE]          Avvia una VM (alias: up)
+  stop <target> [--force]              Arresta una VM (ACPI QMP -> SIGTERM, o hard stop con --force)
+  reboot <target>                      Riavvia a caldo una VM attiva via QMP
+  connect <target>                     Apre il viewer grafico SPICE della VM
+  connect ssh <target> [utente]        Apre una sessione SSH verso la VM
+  destroy <target> [--yes]             Elimina definitivamente una VM (con conferma o --yes)
+  setup [--check] [-y|--yes] [--no-gui] Verifica/installa pacchetti Debian e /dev/kvm (alias: deps)
+  web [--addr 127.0.0.1:7006]          Avvia la Web UI stile Proxmox VE embeddata
+`)
+}
+
+func (a App) runList(args []string) error {
+	for _, tok := range args {
+		if tok == "-h" || tok == "--help" {
+			fmt.Fprintln(a.Out, "Uso: lab list (alias: status)")
+			return nil
+		}
+		return fmt.Errorf("argomento non supportato per 'list': %s", tok)
+	}
+
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	rows, err := vm.List(paths, vm.ListOptions{})
+	if err != nil {
+		return err
+	}
+
+	fmt.Fprintf(a.Out, "%-5s %-9s %-14s %-9s %-6s %-6s %-6s\n",
+		"VMID", "ARCH", "PROFILE", "STATUS", "ACCEL", "SSH", "SPICE")
+	for _, r := range rows {
+		fmt.Fprintf(a.Out, "%-5s %-9s %-14s %-9s %-6s %-6d %-6d\n",
+			r.VMIDFormatted, r.Arch, r.Profile, r.Status, r.Accel, r.SSHPort, r.SpicePort)
+	}
+	return nil
+}
+
+func (a App) runCreate(args []string) error {
+	var (
+		vmid     int
+		diskSize string
+		ram      string
+		smp      int
+		iso      string
+		pos      []string
+	)
+
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		switch {
+		case tok == "-h" || tok == "--help":
+			fmt.Fprintln(a.Out, "Uso: lab create <arch> <profilo> [--vmid N] [--size 32G] [--ram 4G] [--smp 4] [--iso FILE]")
+			return nil
+		case tok == "--vmid" || strings.HasPrefix(tok, "--vmid="):
+			val, next, err := takeFlagVal(args, i, "--vmid")
+			if err != nil {
+				return err
+			}
+			i = next
+			n, convErr := strconv.Atoi(val)
+			if convErr != nil {
+				return fmt.Errorf("--vmid %q non valido", val)
+			}
+			vmid = n
+		case tok == "--size" || tok == "-s" || strings.HasPrefix(tok, "--size="):
+			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
+			if err != nil {
+				return err
+			}
+			i = next
+			diskSize = val
+		case tok == "--ram" || strings.HasPrefix(tok, "--ram="):
+			val, next, err := takeFlagVal(args, i, "--ram")
+			if err != nil {
+				return err
+			}
+			i = next
+			ram = val
+		case tok == "--smp" || strings.HasPrefix(tok, "--smp="):
+			val, next, err := takeFlagVal(args, i, "--smp")
+			if err != nil {
+				return err
+			}
+			i = next
+			n, convErr := strconv.Atoi(val)
+			if convErr != nil || n <= 0 {
+				return fmt.Errorf("--smp %q non valido", val)
+			}
+			smp = n
+		case tok == "--iso" || strings.HasPrefix(tok, "--iso="):
+			val, next, err := takeFlagVal(args, i, "--iso")
+			if err != nil {
+				return err
+			}
+			i = next
+			iso = val
+		case strings.HasPrefix(tok, "-"):
+			return fmt.Errorf("opzione sconosciuta per 'create': %s", tok)
+		default:
+			pos = append(pos, tok)
+		}
+	}
+
+	if len(pos) != 2 {
+		return fmt.Errorf("uso: lab create <arch> <profilo> [--vmid N]")
+	}
+
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	wd, _ := os.Getwd()
+	_, err = vm.Create(paths, vm.CreateOptions{
+		Arch:      pos[0],
+		Profile:   pos[1],
+		VMID:      vmid,
+		DiskSize:  diskSize,
+		RAM:       ram,
+		SMP:       smp,
+		ISO:       iso,
+		CallerPWD: wd,
+	}, a.Out)
+	return err
+}
+
+func (a App) runStart(args []string) error {
+	var (
+		iso        string
+		ram        string
+		smp        int
+		foreground bool
+		pos        []string
+	)
+
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		switch {
+		case tok == "-h" || tok == "--help":
+			fmt.Fprintln(a.Out, "Uso: lab start <vmid | arch profilo> [--iso FILE] [--ram 4G] [--smp 4] [--foreground]")
+			return nil
+		case tok == "-d" || tok == "--daemon":
+			foreground = false
+		case tok == "--foreground":
+			foreground = true
+		case tok == "--iso" || strings.HasPrefix(tok, "--iso="):
+			val, next, err := takeFlagVal(args, i, "--iso")
+			if err != nil {
+				return err
+			}
+			i = next
+			iso = val
+		case tok == "--ram" || strings.HasPrefix(tok, "--ram="):
+			val, next, err := takeFlagVal(args, i, "--ram")
+			if err != nil {
+				return err
+			}
+			i = next
+			ram = val
+		case tok == "--smp" || strings.HasPrefix(tok, "--smp="):
+			val, next, err := takeFlagVal(args, i, "--smp")
+			if err != nil {
+				return err
+			}
+			i = next
+			n, convErr := strconv.Atoi(val)
+			if convErr != nil || n <= 0 {
+				return fmt.Errorf("--smp %q non valido", val)
+			}
+			smp = n
+		case strings.HasPrefix(tok, "-"):
+			return fmt.Errorf("opzione sconosciuta per 'start': %s", tok)
+		default:
+			pos = append(pos, tok)
+		}
+	}
+
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	inst, rem, err := config.ResolveTarget(paths, pos)
+	if err != nil {
+		return err
+	}
+	if len(rem) > 1 {
+		return fmt.Errorf("troppi argomenti per 'start': %s", strings.Join(rem, " "))
+	}
+	if len(rem) == 1 && iso == "" {
+		iso = rem[0]
+	}
+
+	wd, _ := os.Getwd()
+	return vm.Start(paths, vm.StartOptions{
+		Instance:    inst,
+		ISOArg:      iso,
+		CallerPWD:   wd,
+		Foreground:  foreground,
+		RAMOverride: ram,
+		SMPOverride: smp,
+	}, a.Out, a.Err)
+}
+
+func (a App) runStop(args []string) error {
+	var (
+		force   bool
+		all     bool
+		timeout = 5 * time.Second
+		pos     []string
+	)
+
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		switch {
+		case tok == "-h" || tok == "--help":
+			fmt.Fprintln(a.Out, "Uso: lab stop <vmid | arch profilo> [--force]")
+			return nil
+		case tok == "-f" || tok == "--force":
+			force = true
+		case tok == "--all":
+			all = true
+		case tok == "--timeout" || strings.HasPrefix(tok, "--timeout="):
+			val, next, err := takeFlagVal(args, i, "--timeout")
+			if err != nil {
+				return err
+			}
+			i = next
+			secs, convErr := strconv.Atoi(val)
+			if convErr != nil || secs <= 0 {
+				return fmt.Errorf("--timeout %q non valido", val)
+			}
+			timeout = time.Duration(secs) * time.Second
+		case strings.HasPrefix(tok, "-"):
+			return fmt.Errorf("opzione sconosciuta per 'stop': %s", tok)
+		default:
+			pos = append(pos, tok)
+		}
+	}
+
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+
+	if all || (len(pos) == 1 && pos[0] == "all") {
+		instances, err := config.LoadAllVMs(paths)
+		if err != nil {
+			return err
+		}
+		for _, inst := range instances {
+			if err := vm.Stop(paths, inst, vm.StopOptions{Force: force, Timeout: timeout}, a.Out); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	inst, rem, err := config.ResolveTarget(paths, pos)
+	if err != nil {
+		return err
+	}
+	if len(rem) > 0 {
+		return fmt.Errorf("argomenti non attesi per 'stop': %s", strings.Join(rem, " "))
+	}
+	return vm.Stop(paths, inst, vm.StopOptions{Force: force, Timeout: timeout}, a.Out)
+}
+
+func (a App) runReboot(args []string) error {
+	var pos []string
+	for _, tok := range args {
+		if tok == "-h" || tok == "--help" {
+			fmt.Fprintln(a.Out, "Uso: lab reboot <vmid | arch profilo>")
+			return nil
+		}
+		if strings.HasPrefix(tok, "-") {
+			return fmt.Errorf("opzione sconosciuta per 'reboot': %s", tok)
+		}
+		pos = append(pos, tok)
+	}
+
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	inst, rem, err := config.ResolveTarget(paths, pos)
+	if err != nil {
+		return err
+	}
+	if len(rem) > 0 {
+		return fmt.Errorf("argomenti non attesi per 'reboot': %s", strings.Join(rem, " "))
+	}
+	return vm.Reboot(paths, inst, a.Out)
+}
+
+func (a App) runConnect(args []string, forceSSH bool) error {
+	var pos []string
+	for _, tok := range args {
+		if tok == "-h" || tok == "--help" {
+			fmt.Fprintln(a.Out, "Uso:\n  lab connect <target>            (viewer SPICE)\n  lab connect ssh <target> [user] (SSH)")
+			return nil
+		}
+		if strings.HasPrefix(tok, "-") {
+			return fmt.Errorf("opzione sconosciuta per 'connect': %s", tok)
+		}
+		pos = append(pos, tok)
+	}
+
+	mode := vm.ConnectViewer
+	if forceSSH {
+		mode = vm.ConnectSSH
+	} else if len(pos) > 0 {
+		switch pos[0] {
+		case "ssh":
+			mode = vm.ConnectSSH
+			pos = pos[1:]
+		case "viewer", "spice":
+			mode = vm.ConnectViewer
+			pos = pos[1:]
+		}
+	}
+
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	inst, rem, err := config.ResolveTarget(paths, pos)
+	if err != nil {
+		return err
+	}
+
+	sshUser := ""
+	if mode == vm.ConnectSSH && len(rem) == 1 {
+		sshUser = rem[0]
+		rem = nil
+	}
+	if len(rem) > 0 {
+		return fmt.Errorf("argomenti non attesi per 'connect': %s", strings.Join(rem, " "))
+	}
+
+	return vm.Connect(paths, inst, vm.ConnectOptions{
+		Mode:    mode,
+		SSHUser: sshUser,
+	}, a.Out)
+}
+
+func (a App) runDestroy(args []string) error {
+	var (
+		assumeYes bool
+		pos       []string
+	)
+
+	for _, tok := range args {
+		switch tok {
+		case "-h", "--help":
+			fmt.Fprintln(a.Out, "Uso: lab destroy <vmid | arch profilo> [-y|--yes]")
+			return nil
+		case "-y", "--yes":
+			assumeYes = true
+		default:
+			if strings.HasPrefix(tok, "-") {
+				return fmt.Errorf("opzione sconosciuta per 'destroy': %s", tok)
+			}
+			pos = append(pos, tok)
+		}
+	}
+
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	inst, rem, err := config.ResolveTarget(paths, pos)
+	if err != nil {
+		return err
+	}
+	if len(rem) > 0 {
+		return fmt.Errorf("argomenti non attesi per 'destroy': %s", strings.Join(rem, " "))
+	}
+
+	if !assumeYes {
+		fmt.Fprintf(a.Out, "Eliminare definitivamente la VM %s (%s/%s)? [y/N] ",
+			config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+		if !setup.Confirm(a.In) {
+			return fmt.Errorf("operazione annullata")
+		}
+	}
+
+	return vm.Destroy(paths, inst, a.Out)
+}
+
+func (a App) runSetup(args []string) error {
+	var (
+		checkOnly bool
+		assumeYes bool
+		noGUI     bool
+		archs     []string
+	)
+
+	for _, tok := range args {
+		switch tok {
+		case "-h", "--help":
+			fmt.Fprintln(a.Out, "Uso: lab setup [--check] [-y|--yes] [--no-gui] [arch...|host|all]")
+			return nil
+		case "--check":
+			checkOnly = true
+		case "-y", "--yes":
+			assumeYes = true
+		case "--no-gui":
+			noGUI = true
+		default:
+			if strings.HasPrefix(tok, "-") {
+				return fmt.Errorf("opzione sconosciuta per 'setup': %s", tok)
+			}
+			archs = append(archs, tok)
+		}
+	}
+
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	return setup.Run(paths, setup.Options{
+		Archs:     archs,
+		CheckOnly: checkOnly,
+		AssumeYes: assumeYes,
+		NoGUI:     noGUI,
+	}, a.In, a.Out, a.Err)
+}
+
+func (a App) runWeb(args []string) error {
+	addr := web.DefaultAddr
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		switch {
+		case tok == "-h" || tok == "--help":
+			fmt.Fprintf(a.Out, "Uso: lab web [--addr %s]\n", web.DefaultAddr)
+			return nil
+		case tok == "--addr" || strings.HasPrefix(tok, "--addr="):
+			val, next, err := takeFlagVal(args, i, "--addr")
+			if err != nil {
+				return err
+			}
+			i = next
+			addr = val
+		default:
+			return fmt.Errorf("opzione sconosciuta per 'web': %s", tok)
+		}
+	}
+
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	return web.ListenAndServe(paths, web.Options{Addr: addr}, a.Out)
+}
+
+func tokFlagName(tok string) string {
+	if idx := strings.IndexByte(tok, '='); idx > 0 {
+		return tok[:idx]
+	}
+	return tok
+}
+
+func takeFlagVal(args []string, idx int, flagName string) (string, int, error) {
+	tok := args[idx]
+	if eq := strings.IndexByte(tok, '='); eq >= 0 {
+		val := strings.TrimSpace(tok[eq+1:])
+		if val == "" {
+			return "", idx, fmt.Errorf("valore mancante per %s", flagName)
+		}
+		return val, idx, nil
+	}
+	if idx+1 >= len(args) {
+		return "", idx, fmt.Errorf("valore mancante per %s", flagName)
+	}
+	return strings.TrimSpace(args[idx+1]), idx + 1, nil
+}

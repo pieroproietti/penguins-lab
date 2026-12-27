@@ -1,0 +1,22 @@
+description: "ARM64 / AArch64 (virt + cortex-a72 + AAVMF UEFI)"
+qemu_bin: "qemu-system-aarch64"
+machine: "virt"
+kvm_machine: "virt,gic-version=max"
+cpu: "cortex-a72"
+host_arch: "arm64"
+kvm_cpu: "host"
+cdrom_bus: "virtio-scsi"
+
+uefi_code: "AAVMF_CODE.fd"
+uefi_vars_template: "AAVMF_VARS.fd"
+
+deb_packages:
+  - qemu-system-arm
+  - qemu-efi-aarch64
+
+system_uefi_code:
+  - "usr/share/AAVMF/AAVMF_CODE.no-secboot.fd"
+  - "usr/share/AAVMF/AAVMF_CODE.fd"
+
+system_uefi_vars:
+  - "usr/share/AAVMF/AAVMF_VARS.fd"

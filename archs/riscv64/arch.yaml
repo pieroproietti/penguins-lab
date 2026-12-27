@@ -1,0 +1,24 @@
+description: "RISC-V 64-bit (virt,acpi=off + rv64 + OpenSBI + UEFI riscv64)"
+qemu_bin: "qemu-system-riscv64"
+machine: "virt,acpi=off"
+cpu: "rv64"
+host_arch: "riscv64"
+kvm_cpu: "host"
+cdrom_bus: "virtio-blk"
+
+uefi_code: "RISCV_VIRT_CODE.fd"
+uefi_vars_template: "RISCV_VIRT_VARS.fd"
+
+deb_packages:
+  - qemu-system-riscv
+  - qemu-efi-riscv64
+  - opensbi
+
+system_uefi_code:
+  - "usr/share/qemu-efi-riscv64/RISCV_VIRT_CODE.fd"
+
+system_uefi_vars:
+  - "usr/share/qemu-efi-riscv64/RISCV_VIRT_VARS.fd"
+
+system_extra_files:
+  - "usr/lib/riscv64-linux-gnu/opensbi/generic/fw_dynamic.bin"

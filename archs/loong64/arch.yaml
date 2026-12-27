@@ -1,0 +1,22 @@
+description: "LoongArch 64-bit (virt + la464 + UEFI loongarch64)"
+qemu_bin: "qemu-system-loongarch64"
+machine: "virt"
+cpu: "la464"
+host_arch: "loong64"
+kvm_cpu: "host"
+cdrom_bus: "virtio-scsi"
+
+uefi_code: "LOONGARCH_VIRT_CODE.fd"
+uefi_vars_template: "LOONGARCH_VIRT_VARS.fd"
+
+deb_packages:
+  - qemu-system-misc
+  - qemu-efi-loongarch64
+
+system_uefi_code:
+  - "usr/share/qemu-efi-loongarch64/QEMU_EFI.fd"
+  - "usr/share/qemu-efi-loongarch64/LOONGARCH_VIRT_CODE.fd"
+
+system_uefi_vars:
+  - "usr/share/qemu-efi-loongarch64/QEMU_VARS.fd"
+  - "usr/share/qemu-efi-loongarch64/LOONGARCH_VIRT_VARS.fd"

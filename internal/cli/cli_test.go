@@ -70,4 +70,24 @@ func TestCLIListAndDestroyFlow(t *testing.T) {
 	if err := app.Run([]string{"destroy", "loongarch64", "test", "-y"}); err != nil {
 		t.Fatalf("destroy loongarch64 test -y: %v", err)
 	}
+
+	// 'lab stop' senza argomenti gestisce il demone Web (anche con PID stantio) senza errori
+	_ = os.MkdirAll(paths.RunDir, 0o755)
+	staleWebPID := filepath.Join(paths.RunDir, "web.pid")
+	_ = os.WriteFile(staleWebPID, []byte("99999998\n"), 0o644)
+	out.Reset()
+	if err := app.Run([]string{"stop"}); err != nil {
+		t.Fatalf("cli stop (demone web stantio): %v", err)
+	}
+	if _, err := os.Stat(staleWebPID); !os.IsNotExist(err) {
+		t.Fatalf("attesa pulizia %s da 'lab stop'", staleWebPID)
+	}
+
+	// Validazione conflitto flag tra modalità demone Web e modalità VM
+	if err := app.Run([]string{"start", "--iso", "test.iso"}); err == nil {
+		t.Fatalf("atteso errore per 'lab start --iso ...' senza target VM")
+	}
+	if err := app.Run([]string{"start", "10", "--addr", "127.0.0.1:7006"}); err == nil {
+		t.Fatalf("atteso errore per 'lab start <vmid> --addr ...'")
+	}
 }

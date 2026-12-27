@@ -189,6 +189,7 @@ func ListenAndServe(paths config.Paths, opts Options, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("ascolto TCP su %s fallito: %w", addr, err)
 	}
+	defer removeOwnPIDFile(paths)
 
 	httpSrv := &http.Server{
 		Handler:           srv.Handler(),

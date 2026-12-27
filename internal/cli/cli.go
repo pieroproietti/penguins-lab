@@ -87,6 +87,8 @@ Uso:
   lab <comando> [argomenti] [opzioni]
 
 Comandi (<target> accetta sia <vmid> es. 10 o 01, sia <arch> <profilo>):
+  start [--addr 127.0.0.1:7006]        Avvia la Web UI in background (run/web.pid, run/web.log)
+  stop                                 Arresta il demone Web UI in background
   list (alias: status)                 Elenca le VM (VMID, ARCH, PROFILE, STATUS, ACCEL, SSH, SPICE)
   create <arch> <profilo> [--vmid N]   Crea una nuova VM (auto-VMID 10-49 per architettura)
   start <target> [--iso FILE]          Avvia una VM (alias: up)
@@ -96,7 +98,7 @@ Comandi (<target> accetta sia <vmid> es. 10 o 01, sia <arch> <profilo>):
   connect ssh <target> [utente]        Apre una sessione SSH verso la VM
   destroy <target> [--yes]             Elimina definitivamente una VM (con conferma o --yes)
   setup [--check] [-y|--yes] [--no-gui] Verifica/installa pacchetti Debian e /dev/kvm (alias: deps)
-  web [--addr 127.0.0.1:7006]          Avvia la Web UI stile Proxmox VE embeddata
+  web [--addr 127.0.0.1:7006]          Avvia la Web UI in foreground (per debug)
 `)
 }
 
@@ -217,6 +219,8 @@ func (a App) runCreate(args []string) error {
 
 func (a App) runStart(args []string) error {
 	var (
+		addr       string
+		hasAddr    bool
 		iso        string
 		ram        string
 		smp        int
@@ -228,8 +232,16 @@ func (a App) runStart(args []string) error {
 		tok := args[i]
 		switch {
 		case tok == "-h" || tok == "--help":
-			fmt.Fprintln(a.Out, "Uso: lab start <vmid | arch profilo> [--iso FILE] [--ram 4G] [--smp 4] [--foreground]")
+			fmt.Fprintf(a.Out, "Uso:\n  lab start [--addr %s]                                  (avvia Web UI in background)\n  lab start <vmid | arch profilo> [--iso FILE] [--ram 4G] [--smp 4] [--foreground] (avvia una VM)\n", web.DefaultAddr)
 			return nil
+		case tok == "--addr" || strings.HasPrefix(tok, "--addr="):
+			val, next, err := takeFlagVal(args, i, "--addr")
+			if err != nil {
+				return err
+			}
+			i = next
+			addr = val
+			hasAddr = true
 		case tok == "-d" || tok == "--daemon":
 			foreground = false
 		case tok == "--foreground":
@@ -270,6 +282,18 @@ func (a App) runStart(args []string) error {
 	if err != nil {
 		return err
 	}
+
+	// Senza argomenti target: avvia il demone integrato della Web UI.
+	if len(pos) == 0 {
+		if iso != "" || ram != "" || smp > 0 || foreground {
+			return fmt.Errorf("specifica il target VM (<vmid> o <arch> <profilo>) per le opzioni --iso/--ram/--smp/--foreground")
+		}
+		return web.StartDaemon(paths, web.DaemonOptions{Addr: addr}, a.Out)
+	}
+	if hasAddr {
+		return fmt.Errorf("--addr è supportato solo per il demone Web UI ('lab start [--addr ...]')")
+	}
+
 	inst, rem, err := config.ResolveTarget(paths, pos)
 	if err != nil {
 		return err
@@ -294,17 +318,18 @@ func (a App) runStart(args []string) error {
 
 func (a App) runStop(args []string) error {
 	var (
-		force   bool
-		all     bool
-		timeout = 5 * time.Second
-		pos     []string
+		force      bool
+		all        bool
+		hasTimeout bool
+		timeout    = 5 * time.Second
+		pos        []string
 	)
 
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
 		switch {
 		case tok == "-h" || tok == "--help":
-			fmt.Fprintln(a.Out, "Uso: lab stop <vmid | arch profilo> [--force]")
+			fmt.Fprintln(a.Out, "Uso:\n  lab stop                                 (arresta il demone Web UI)\n  lab stop <vmid | arch profilo> [--force] (arresta una VM)")
 			return nil
 		case tok == "-f" || tok == "--force":
 			force = true
@@ -321,6 +346,7 @@ func (a App) runStop(args []string) error {
 				return fmt.Errorf("--timeout %q non valido", val)
 			}
 			timeout = time.Duration(secs) * time.Second
+			hasTimeout = true
 		case strings.HasPrefix(tok, "-"):
 			return fmt.Errorf("opzione sconosciuta per 'stop': %s", tok)
 		default:
@@ -344,6 +370,15 @@ func (a App) runStop(args []string) error {
 			}
 		}
 		return nil
+	}
+
+	// Senza argomenti target: arresta il demone integrato della Web UI (attesa 3s -> SIGKILL).
+	if len(pos) == 0 {
+		webTimeout := 3 * time.Second
+		if hasTimeout {
+			webTimeout = timeout
+		}
+		return web.StopDaemon(paths, webTimeout, a.Out)
 	}
 
 	inst, rem, err := config.ResolveTarget(paths, pos)

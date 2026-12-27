@@ -56,6 +56,10 @@ Ogni comando che opera su una VM accetta `<target>` sia come **`<vmid>`** (es. `
 ./lab destroy 10
 ./lab destroy riscv64 test --yes
 
-# Avvia la Web UI stile Proxmox VE su http://127.0.0.1:7006
+# Avvia/arresta la Web UI stile Proxmox VE in modalità demone (run/web.pid, run/web.log)
+./lab start
+./lab stop
+
+# Oppure avvia la Web UI in foreground su http://127.0.0.1:7006 (per debug)
 ./lab web
 ```

@@ -450,7 +450,7 @@ _lab_completions() {
     for (( i=1; i < COMP_CWORD; i++ )); do
         word="${COMP_WORDS[i]}"
         case "${word}" in
-            --home|--lang|--vmid|--size|-s|--ram|--smp|--iso|--addr|--timeout|--prefix|--root)
+            --home|--lang|--vmid|--size|-s|--ram|--smp|--iso|--addr|--bind|--host|--port|--timeout|--prefix|--root)
                 (( i++ ))
                 continue
                 ;;
@@ -479,8 +479,16 @@ _lab_completions() {
             _lab_complete_isos "${cur}"
             return 0
             ;;
-        --addr)
-            COMPREPLY=( $(compgen -W "127.0.0.1:7006 0.0.0.0:7006" -- "${cur}") )
+        --addr|--bind)
+            COMPREPLY=( $(compgen -W "127.0.0.1:7006" -- "${cur}") )
+            return 0
+            ;;
+        --host)
+            COMPREPLY=( $(compgen -W "127.0.0.1" -- "${cur}") )
+            return 0
+            ;;
+        --port)
+            COMPREPLY=( $(compgen -W "7006" -- "${cur}") )
             return 0
             ;;
         --size|-s)
@@ -551,7 +559,7 @@ _lab_completions() {
 
         start|up)
             if [[ "${cur}" == -* ]]; then
-                COMPREPLY=( $(compgen -W "--addr -d --daemon --foreground --iso --ram --smp --help -h" -- "${cur}") )
+                COMPREPLY=( $(compgen -W "--bind --host --port --addr -d --daemon --foreground --iso --ram --smp --help -h" -- "${cur}") )
             elif [[ ${#pos_args[@]} -eq 0 ]]; then
                 local vmids="$(_lab_list_vmids)"
                 COMPREPLY=( $(compgen -W "${vmids} ${archs}" -- "${cur}") )
@@ -670,7 +678,7 @@ _lab_completions() {
             ;;
 
         web)
-            COMPREPLY=( $(compgen -W "--addr --help -h" -- "${cur}") )
+            COMPREPLY=( $(compgen -W "--bind --host --port --addr --help -h" -- "${cur}") )
             return 0
             ;;
     esac
@@ -812,7 +820,10 @@ _lab() {
             ;;
         start|up)
             _arguments \
-                '--addr[Web UI daemon listen address]:addr:(127.0.0.1:7006 0.0.0.0:7006)' \
+                '--bind[Web UI daemon listen address]:addr:(127.0.0.1:7006)' \
+                '--host[Web UI daemon listen host]:host:(127.0.0.1)' \
+                '--port[Web UI daemon listen port]:port:(7006)' \
+                '--addr[Web UI daemon listen address]:addr:(127.0.0.1:7006)' \
                 '-d[Run in daemon mode]' \
                 '--daemon[Run in daemon mode]' \
                 '--foreground[Run QEMU in the foreground]' \
@@ -892,7 +903,10 @@ _lab() {
             ;;
         web)
             _arguments \
-                '--addr[HTTP listen address]:addr:(127.0.0.1:7006 0.0.0.0:7006)' \
+                '--bind[HTTP listen address]:addr:(127.0.0.1:7006)' \
+                '--host[HTTP listen host]:host:(127.0.0.1)' \
+                '--port[HTTP listen port]:port:(7006)' \
+                '--addr[HTTP listen address]:addr:(127.0.0.1:7006)' \
                 '--help[Show help]' \
                 '-h[Show help]'
             ;;
@@ -977,7 +991,10 @@ complete -c lab -n "__fish_seen_subcommand_from create init" -l iso -r -F -d "IS
 complete -c lab -n "__fish_seen_subcommand_from start up stop reboot cdrom iso eject destroy connect ssh" -a "(__lab_vmids)"
 complete -c lab -n "__fish_seen_subcommand_from cdrom iso" -l eject -d "Eject CD-ROM ISO"
 complete -c lab -n "__fish_seen_subcommand_from cdrom iso" -l iso -r -F -d "ISO image"
-complete -c lab -n "__fish_seen_subcommand_from start up" -l addr -xa "127.0.0.1:7006 0.0.0.0:7006" -d "Web UI daemon address"
+complete -c lab -n "__fish_seen_subcommand_from start up" -l bind -xa "127.0.0.1:7006" -d "Web UI daemon bind address"
+complete -c lab -n "__fish_seen_subcommand_from start up" -l host -xa "127.0.0.1" -d "Web UI daemon bind host"
+complete -c lab -n "__fish_seen_subcommand_from start up" -l port -xa "7006" -d "Web UI daemon bind port"
+complete -c lab -n "__fish_seen_subcommand_from start up" -l addr -xa "127.0.0.1:7006" -d "Web UI daemon address"
 complete -c lab -n "__fish_seen_subcommand_from start up" -l foreground -d "Run QEMU in the foreground"
 complete -c lab -n "__fish_seen_subcommand_from start up" -s d -l daemon -d "Run QEMU in the background"
 complete -c lab -n "__fish_seen_subcommand_from start up" -l iso -r -F -d "ISO image"
@@ -1005,7 +1022,10 @@ complete -c lab -n "__fish_seen_subcommand_from uninstall" -l usr-bin -d "Target
 complete -c lab -n "__fish_seen_subcommand_from uninstall" -l root -r -a "(__fish_complete_directories)" -d "Target root filesystem"
 
 # web
-complete -c lab -n "__fish_seen_subcommand_from web" -l addr -xa "127.0.0.1:7006 0.0.0.0:7006" -d "HTTP listen address"
+complete -c lab -n "__fish_seen_subcommand_from web" -l bind -xa "127.0.0.1:7006" -d "HTTP listen address"
+complete -c lab -n "__fish_seen_subcommand_from web" -l host -xa "127.0.0.1" -d "HTTP listen host"
+complete -c lab -n "__fish_seen_subcommand_from web" -l port -xa "7006" -d "HTTP listen port"
+complete -c lab -n "__fish_seen_subcommand_from web" -l addr -xa "127.0.0.1:7006" -d "HTTP listen address"
 `
 }
 

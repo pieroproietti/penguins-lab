@@ -26,8 +26,16 @@ import (
 	"github.com/pieroproietti/penguins-lab/internal/vm"
 )
 
-// DefaultAddr is the default Web UI listen address (Proxmox VE uses :8006).
-const DefaultAddr = "127.0.0.1:7006"
+const (
+	// DefaultHost is the default loopback interface for the Web UI HTTP server.
+	DefaultHost = "127.0.0.1"
+	// DefaultPort is the default TCP port for the Web UI HTTP server (Proxmox VE uses 8006).
+	DefaultPort = "7006"
+	// DefaultAddr is the default Web UI listen address, bound strictly to 127.0.0.1.
+	DefaultAddr = DefaultHost + ":" + DefaultPort
+	// EnvBindAddr optionally overrides the Web UI bind address when no CLI bind flag is set.
+	EnvBindAddr = "PENGUINS_LAB_BIND"
+)
 
 //go:embed static/*
 var embeddedStatic embed.FS
@@ -35,9 +43,80 @@ var embeddedStatic embed.FS
 // Options configures the Web UI HTTP server.
 type Options struct {
 	Addr        string
+	Host        string
+	Port        string
 	HostArch    string
 	KVMPath     string
 	DiskCreator func(diskPath, size string, out io.Writer) error
+}
+
+// ResolveListenAddr normalizes an HTTP listen address from optional addr/bind, host, and port
+// overrides, always defaulting an omitted host (including ":<port>") strictly to 127.0.0.1
+// so the Web UI never listens on all interfaces unless explicitly requested (e.g. 0.0.0.0 or ::).
+func ResolveListenAddr(addr, host, port string) (string, error) {
+	resolvedHost := DefaultHost
+	resolvedPort := DefaultPort
+
+	if s := strings.TrimSpace(addr); s != "" {
+		switch {
+		case strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]"):
+			inner := strings.TrimSpace(s[1 : len(s)-1])
+			if inner == "" {
+				return "", fmt.Errorf("invalid listen address %q", addr)
+			}
+			resolvedHost = inner
+		case net.ParseIP(s) != nil:
+			resolvedHost = s
+		default:
+			if h, p, err := net.SplitHostPort(s); err == nil {
+				h = strings.TrimSpace(h)
+				p = strings.TrimSpace(p)
+				if p == "" {
+					return "", fmt.Errorf("missing port in listen address %q", addr)
+				}
+				n, convErr := strconv.Atoi(p)
+				if convErr != nil || n < 0 || n > 65535 {
+					return "", fmt.Errorf("invalid port %q in listen address %q", p, addr)
+				}
+				if h != "" {
+					resolvedHost = h
+				} else {
+					resolvedHost = DefaultHost
+				}
+				resolvedPort = strconv.Itoa(n)
+			} else if !strings.Contains(s, ":") {
+				resolvedHost = s
+			} else {
+				return "", fmt.Errorf("invalid listen address %q", addr)
+			}
+		}
+	}
+
+	if h := strings.TrimSpace(host); h != "" {
+		if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+			h = strings.TrimSpace(h[1 : len(h)-1])
+		}
+		if h == "" || (strings.Contains(h, ":") && net.ParseIP(h) == nil) {
+			return "", fmt.Errorf("invalid listen host %q", host)
+		}
+		resolvedHost = h
+	}
+
+	if p := strings.TrimSpace(port); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 || n > 65535 {
+			return "", fmt.Errorf("invalid listen port %q (expected 1-65535)", port)
+		}
+		resolvedPort = strconv.Itoa(n)
+	}
+
+	return net.JoinHostPort(resolvedHost, resolvedPort), nil
+}
+
+// NormalizeListenAddr normalizes a single listen address string, defaulting an empty string or
+// omitted host (":<port>") to 127.0.0.1.
+func NormalizeListenAddr(addr string) (string, error) {
+	return ResolveListenAddr(addr, "", "")
 }
 
 // HostArchInfo describes a single QEMU architecture exposed in GET /api/host.
@@ -232,9 +311,9 @@ func (s *Server) Handler() http.Handler {
 
 // ListenAndServe starts the HTTP server and waits for SIGINT/SIGTERM for graceful shutdown.
 func ListenAndServe(paths config.Paths, opts Options, out io.Writer) error {
-	addr := strings.TrimSpace(opts.Addr)
-	if addr == "" {
-		addr = DefaultAddr
+	addr, err := ResolveListenAddr(opts.Addr, opts.Host, opts.Port)
+	if err != nil {
+		return err
 	}
 	srv, err := NewServer(paths, opts)
 	if err != nil {

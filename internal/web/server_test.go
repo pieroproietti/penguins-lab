@@ -931,3 +931,51 @@ func TestWebPageTitleAndLiveCDROMHotSwapEndpoints(t *testing.T) {
 		t.Fatalf("expected newest task to be OK Eject ISO, got: %+v", tasks)
 	}
 }
+
+func TestResolveListenAddrDefaultsStrictlyToLoopback(t *testing.T) {
+	if DefaultHost != "127.0.0.1" || DefaultAddr != "127.0.0.1:7006" {
+		t.Fatalf("unexpected defaults: host=%q addr=%q", DefaultHost, DefaultAddr)
+	}
+
+	cases := []struct {
+		addr string
+		host string
+		port string
+		want string
+	}{
+		{"", "", "", "127.0.0.1:7006"},
+		{":7006", "", "", "127.0.0.1:7006"},
+		{":8080", "", "", "127.0.0.1:8080"},
+		{":0", "", "", "127.0.0.1:0"},
+		{"", "", "9006", "127.0.0.1:9006"},
+		{"127.0.0.1", "", "", "127.0.0.1:7006"},
+		{"127.0.0.1:7006", "", "", "127.0.0.1:7006"},
+		{"0.0.0.0", "", "", "0.0.0.0:7006"},
+		{"0.0.0.0:8080", "", "", "0.0.0.0:8080"},
+		{"", "0.0.0.0", "", "0.0.0.0:7006"},
+		{"", "0.0.0.0", "8080", "0.0.0.0:8080"},
+		{"::1", "", "", "[::1]:7006"},
+		{"[::1]", "", "8080", "[::1]:8080"},
+	}
+
+	for _, tc := range cases {
+		got, err := ResolveListenAddr(tc.addr, tc.host, tc.port)
+		if err != nil {
+			t.Fatalf("ResolveListenAddr(%q, %q, %q) error: %v", tc.addr, tc.host, tc.port, err)
+		}
+		if got != tc.want {
+			t.Errorf("ResolveListenAddr(%q, %q, %q) = %q, want %q", tc.addr, tc.host, tc.port, got, tc.want)
+		}
+	}
+
+	for _, bad := range [][3]string{
+		{"127.0.0.1:99999", "", ""},
+		{"", "", "99999"},
+		{"", "", "notaport"},
+		{"[]", "", ""},
+	} {
+		if got, err := ResolveListenAddr(bad[0], bad[1], bad[2]); err == nil {
+			t.Errorf("ResolveListenAddr(%v) = %q, expected error", bad, got)
+		}
+	}
+}

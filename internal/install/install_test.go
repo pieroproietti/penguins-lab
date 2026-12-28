@@ -135,8 +135,12 @@ func TestInstallAndUninstallLifecycleWithProxmoxISOGuard(t *testing.T) {
 		if statErr != nil {
 			t.Fatalf("missing state directory: %v", statErr)
 		}
-		if st.Mode().Perm() != 0o775 {
-			t.Fatalf("permissions on %s = %o, want 0775", filepath.Join(stateDir, sub), st.Mode().Perm())
+		wantPerm := os.FileMode(0o775)
+		if sub == "run" {
+			wantPerm = 0o700
+		}
+		if st.Mode().Perm() != wantPerm {
+			t.Fatalf("permissions on %s = %o, want %04o", filepath.Join(stateDir, sub), st.Mode().Perm(), wantPerm)
 		}
 	}
 

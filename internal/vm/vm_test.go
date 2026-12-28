@@ -646,8 +646,12 @@ func TestLiveQEMUCDROMHotSwapInsertSwapEject(t *testing.T) {
 	})
 
 	qmpSock := QMPUnixSocketPath(paths, 19)
-	if _, stErr := os.Stat(qmpSock); stErr != nil {
+	qmpInfo, stErr := os.Stat(qmpSock)
+	if stErr != nil {
 		t.Fatalf("expected QMP socket at %s: %v", qmpSock, stErr)
+	}
+	if qmpInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("QMP socket %s permissions = %04o, want 0600", qmpSock, qmpInfo.Mode().Perm())
 	}
 
 	// 0. Initially running with empty cdrom0
@@ -715,4 +719,90 @@ func freeLocalTCPPort(t *testing.T) int {
 	port := ln.Addr().(*net.TCPAddr).Port
 	_ = ln.Close()
 	return port
+}
+
+func TestQemuLoopbackBindingsAndQMPSocketPermissions(t *testing.T) {
+	if config.DefaultSSHBind != "127.0.0.1" {
+		t.Fatalf("DefaultSSHBind = %q, want \"127.0.0.1\"", config.DefaultSSHBind)
+	}
+	if config.DefaultSpiceHost != "127.0.0.1" {
+		t.Fatalf("DefaultSpiceHost = %q, want \"127.0.0.1\"", config.DefaultSpiceHost)
+	}
+
+	paths := setupTestLab(t)
+	rt := ResolvedRuntime{
+		Source:       "system",
+		QemuBinPath:  "/usr/bin/qemu-system-x86_64",
+		UEFICodePath: "/usr/share/OVMF/OVMF_CODE_4M.fd",
+		UEFIVarsPath: "/usr/share/OVMF/OVMF_VARS_4M.fd",
+	}
+	amdCfg, err := config.LoadArch(paths, "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Even when SSHBind and SpiceHost are unset on VMInstance, BuildQemuArgs must bind strictly to 127.0.0.1 and disable VNC/host GUI.
+	rawInst := config.VMInstance{
+		VMConfig: config.VMConfig{
+			VMID:      10,
+			Arch:      "amd64",
+			Profile:   "loopback",
+			SSHPort:   2210,
+			SpicePort: 5910,
+		},
+		DiskPath: "/vms/10/disk.qcow2",
+		VarsPath: "/vms/10/nvram.fd",
+	}
+	args := BuildQemuArgs(rt, false, amdCfg, rawInst, "", "/run/10.pid", "/run/10.qmp", "/run/10.log", true)
+	joined := strings.Join(args, " ")
+
+	for _, want := range []string{
+		"-display none",
+		"-spice port=5910,addr=127.0.0.1,disable-ticketing=on",
+		"-netdev user,id=net0,hostfwd=tcp:127.0.0.1:2210-:22",
+		"-serial file:/run/10.log",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("BuildQemuArgs missing %q in:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "0.0.0.0") || strings.Contains(joined, "-vnc") {
+		t.Errorf("BuildQemuArgs must not expose 0.0.0.0 or VNC by default:\n%s", joined)
+	}
+
+	// Verify RunDir creation uses 0700 and enforceQMPSocketPerms restricts QMP socket to 0600.
+	if err := saveState(paths, State{VMID: 10, Arch: "amd64", Profile: "loopback"}); err != nil {
+		t.Fatalf("saveState: %v", err)
+	}
+	runInfo, err := os.Stat(paths.RunDir)
+	if err != nil {
+		t.Fatalf("stat RunDir: %v", err)
+	}
+	if runInfo.Mode().Perm() != 0o700 {
+		t.Errorf("RunDir permissions = %04o, want 0700", runInfo.Mode().Perm())
+	}
+
+	shortDir, err := os.MkdirTemp("/tmp", "plab-qmpperm-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortDir) })
+	sockPath := filepath.Join(shortDir, "10.qmp")
+	pidPath := filepath.Join(shortDir, "10.pid")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	defer ln.Close()
+	_ = os.Chmod(sockPath, 0o777)
+	_ = os.WriteFile(pidPath, []byte("1234\n"), 0o600)
+
+	enforceQMPSocketPerms(sockPath, pidPath, 100*time.Millisecond)
+	sockInfo, err := os.Stat(sockPath)
+	if err != nil {
+		t.Fatalf("stat QMP socket: %v", err)
+	}
+	if sockInfo.Mode().Perm() != 0o600 {
+		t.Errorf("QMP socket permissions = %04o, want 0600", sockInfo.Mode().Perm())
+	}
 }

@@ -161,9 +161,10 @@ func (a App) printUsage() {
   list                                   %s
 
 %s
-  start [--addr %s]          %-44s [sudo]
+  start [--bind %s]          %-44s [sudo]
   stop                                   %-44s [sudo]
-  web [--addr %s]            %s
+  web [--bind %s]            %s
+  ssh -L %s:%s <user>@<host>   (SSH tunnel for remote Web UI access)
 
 %s
   setup [arch...|host|all] [--check]     %-44s [sudo]
@@ -201,6 +202,8 @@ func (a App) printUsage() {
 		i18n.T("cli.help.cmd_stop_web"),
 		web.DefaultAddr,
 		i18n.T("cli.help.cmd_web"),
+		web.DefaultPort,
+		web.DefaultAddr,
 		i18n.T("cli.help.section_system"),
 		i18n.T("cli.help.cmd_setup"),
 		i18n.T("cli.help.cmd_uninstall"),
@@ -351,7 +354,20 @@ func (a App) runCreate(sub string, args []string) error {
 
 func (a App) runStart(sub string, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Fprintf(a.Out, "Usage:\n  sudo lab start [--addr %s]                                   (start the background Web UI daemon)\n  sudo lab start <vmid | arch profile> [--iso FILE] [--ram 4G] [--smp 4] [--foreground] (start a VM)\n", web.DefaultAddr)
+		fmt.Fprintf(a.Out, `Usage:
+  sudo lab start [--bind %s] [--host %s] [--port %s]   (start the background Web UI daemon)
+  sudo lab start <vmid | arch profile> [--iso FILE] [--ram 4G] [--smp 4] [--foreground] (start a VM)
+
+Web UI bind options (loopback-only 127.0.0.1 by default):
+  --bind, --addr <host:port>   HTTP listen address (default: %s; env: %s)
+  --host <host>                HTTP listen host override (default: %s)
+  --port <port>                HTTP listen port override (default: %s)
+
+Remote access:
+  Use an SSH tunnel rather than exposing 0.0.0.0:
+    ssh -L <port>:127.0.0.1:<port> <user>@<host>
+    ssh -L %s:%s <user>@<host>
+`, web.DefaultAddr, web.DefaultHost, web.DefaultPort, web.DefaultAddr, web.EnvBindAddr, web.DefaultHost, web.DefaultPort, web.DefaultPort, web.DefaultAddr)
 		return nil
 	}
 	if err := a.requireRoot(sub, args...); err != nil {
@@ -360,6 +376,8 @@ func (a App) runStart(sub string, args []string) error {
 
 	var (
 		addr       string
+		host       string
+		port       string
 		hasAddr    bool
 		iso        string
 		ram        string
@@ -371,13 +389,34 @@ func (a App) runStart(sub string, args []string) error {
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
 		switch {
-		case tok == "--addr" || strings.HasPrefix(tok, "--addr="):
-			val, next, err := takeFlagVal(args, i, "--addr")
+		case tok == "--addr" || strings.HasPrefix(tok, "--addr="),
+			tok == "--bind" || strings.HasPrefix(tok, "--bind="):
+			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
 			if err != nil {
 				return err
 			}
 			i = next
 			addr = val
+			hasAddr = true
+		case tok == "--host" || strings.HasPrefix(tok, "--host="):
+			val, next, err := takeFlagVal(args, i, "--host")
+			if err != nil {
+				return err
+			}
+			i = next
+			host = val
+			hasAddr = true
+		case tok == "--port" || strings.HasPrefix(tok, "--port="):
+			val, next, err := takeFlagVal(args, i, "--port")
+			if err != nil {
+				return err
+			}
+			i = next
+			n, convErr := strconv.Atoi(val)
+			if convErr != nil || n <= 0 || n > 65535 {
+				return errors.New(i18n.T("cli.err.invalid_flag_value", "flag", "--port", "val", val))
+			}
+			port = strconv.Itoa(n)
 			hasAddr = true
 		case tok == "-d" || tok == "--daemon":
 			foreground = false
@@ -425,7 +464,16 @@ func (a App) runStart(sub string, args []string) error {
 		if iso != "" || ram != "" || smp > 0 || foreground {
 			return errors.New(i18n.T("cli.err.start_vm_flags_need_target"))
 		}
-		return web.StartDaemon(paths, web.DaemonOptions{Addr: addr}, a.Out)
+		if !hasAddr {
+			if envBind := strings.TrimSpace(a.getenv(web.EnvBindAddr)); envBind != "" {
+				addr = envBind
+			}
+		}
+		resolvedAddr, addrErr := web.ResolveListenAddr(addr, host, port)
+		if addrErr != nil {
+			return addrErr
+		}
+		return web.StartDaemon(paths, web.DaemonOptions{Addr: resolvedAddr}, a.Out)
 	}
 	if hasAddr {
 		return errors.New(i18n.T("cli.err.addr_only_web"))
@@ -911,30 +959,78 @@ Options:
 }
 
 func (a App) runWeb(args []string) error {
-	addr := web.DefaultAddr
+	var (
+		addr    string
+		host    string
+		port    string
+		hasFlag bool
+	)
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
 		switch {
 		case tok == "-h" || tok == "--help":
-			fmt.Fprintf(a.Out, "Usage: lab web [--addr %s]\n", web.DefaultAddr)
+			fmt.Fprintf(a.Out, `Usage: lab web [--bind %s] [--host %s] [--port %s]
+
+Options:
+  --bind, --addr <host:port>   HTTP listen address (default: %s; env: %s)
+  --host <host>                HTTP listen host override (default: %s)
+  --port <port>                HTTP listen port override (default: %s)
+
+Remote access:
+  The Web UI binds strictly to 127.0.0.1 by default. Use an SSH tunnel for remote access:
+    ssh -L <port>:127.0.0.1:<port> <user>@<host>
+    ssh -L %s:%s <user>@<host>
+`, web.DefaultAddr, web.DefaultHost, web.DefaultPort, web.DefaultAddr, web.EnvBindAddr, web.DefaultHost, web.DefaultPort, web.DefaultPort, web.DefaultAddr)
 			return nil
-		case tok == "--addr" || strings.HasPrefix(tok, "--addr="):
-			val, next, err := takeFlagVal(args, i, "--addr")
+		case tok == "--addr" || strings.HasPrefix(tok, "--addr="),
+			tok == "--bind" || strings.HasPrefix(tok, "--bind="):
+			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
 			if err != nil {
 				return err
 			}
 			i = next
 			addr = val
+			hasFlag = true
+		case tok == "--host" || strings.HasPrefix(tok, "--host="):
+			val, next, err := takeFlagVal(args, i, "--host")
+			if err != nil {
+				return err
+			}
+			i = next
+			host = val
+			hasFlag = true
+		case tok == "--port" || strings.HasPrefix(tok, "--port="):
+			val, next, err := takeFlagVal(args, i, "--port")
+			if err != nil {
+				return err
+			}
+			i = next
+			n, convErr := strconv.Atoi(val)
+			if convErr != nil || n <= 0 || n > 65535 {
+				return errors.New(i18n.T("cli.err.invalid_flag_value", "flag", "--port", "val", val))
+			}
+			port = strconv.Itoa(n)
+			hasFlag = true
 		default:
 			return errors.New(i18n.T("cli.err.unknown_option", "cmd", "web", "opt", tok))
 		}
+	}
+
+	if !hasFlag {
+		if envBind := strings.TrimSpace(a.getenv(web.EnvBindAddr)); envBind != "" {
+			addr = envBind
+		}
+	}
+	resolvedAddr, err := web.ResolveListenAddr(addr, host, port)
+	if err != nil {
+		return err
 	}
 
 	paths, err := a.PathsFinder()
 	if err != nil {
 		return err
 	}
-	return web.ListenAndServe(paths, web.Options{Addr: addr}, a.Out)
+	return web.ListenAndServe(paths, web.Options{Addr: resolvedAddr}, a.Out)
 }
 
 func (a App) runCompletion(args []string) error {

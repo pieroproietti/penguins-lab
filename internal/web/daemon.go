@@ -20,6 +20,8 @@ import (
 // DaemonOptions configures background startup of the Web server (`lab start`).
 type DaemonOptions struct {
 	Addr         string
+	Host         string
+	Port         string
 	Executable   string
 	ExtraArgs    []string
 	ExtraEnv     []string
@@ -52,6 +54,8 @@ func GetDaemonStatus(paths config.Paths) (pid int, addr string, running bool) {
 	}
 	if detectedAddr == "" {
 		detectedAddr = DefaultAddr
+	} else if norm, normErr := NormalizeListenAddr(detectedAddr); normErr == nil {
+		detectedAddr = norm
 	}
 	return n, detectedAddr, true
 }
@@ -59,9 +63,9 @@ func GetDaemonStatus(paths config.Paths) (pid int, addr string, running bool) {
 // StartDaemon starts the Web server in the background (setsid), recording PID and logs in run/.
 // If the daemon is already running, it reports the URL on out and returns without error.
 func StartDaemon(paths config.Paths, opts DaemonOptions, out io.Writer) error {
-	addr := strings.TrimSpace(opts.Addr)
-	if addr == "" {
-		addr = DefaultAddr
+	addr, err := ResolveListenAddr(opts.Addr, opts.Host, opts.Port)
+	if err != nil {
+		return err
 	}
 
 	if pid, activeAddr, running := GetDaemonStatus(paths); running {
@@ -73,7 +77,7 @@ func StartDaemon(paths config.Paths, opts DaemonOptions, out io.Writer) error {
 	logPath := LogFilePath(paths)
 	_ = os.Remove(pidPath)
 
-	if err := os.MkdirAll(paths.RunDir, 0o775); err != nil {
+	if err := os.MkdirAll(paths.RunDir, 0o700); err != nil {
 		return fmt.Errorf("create run directory %s: %w", paths.RunDir, err)
 	}
 	if paths.LabDir != "" {
@@ -91,10 +95,11 @@ func StartDaemon(paths config.Paths, opts DaemonOptions, out io.Writer) error {
 		exe = resolvedExe
 	}
 
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o664)
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return fmt.Errorf("open log %s: %w", logPath, err)
 	}
+	_ = logFile.Chmod(0o600)
 	defer logFile.Close()
 
 	cmdArgs := make([]string, 0, len(opts.ExtraArgs)+3)
@@ -254,10 +259,12 @@ func inspectWebProcess(pid int) (alive bool, addr string) {
 		if tok == "web" {
 			hasWebSubcmd = true
 		}
-		if tok == "--addr" && i+1 < len(parts) && parts[i+1] != "" {
+		if (tok == "--addr" || tok == "--bind") && i+1 < len(parts) && parts[i+1] != "" {
 			addr = parts[i+1]
 		} else if strings.HasPrefix(tok, "--addr=") {
 			addr = strings.TrimPrefix(tok, "--addr=")
+		} else if strings.HasPrefix(tok, "--bind=") {
+			addr = strings.TrimPrefix(tok, "--bind=")
 		}
 	}
 	if !hasWebSubcmd {

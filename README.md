@@ -12,8 +12,8 @@
     - `20–29` → `arm64` (`aarch64`) — `virt` + `cortex-a72` / `host` + AAVMF UEFI
     - `30–39` → `loong64` (`loongarch64`) — `virt` + `la464` / `host` + LoongArch64 UEFI
     - `40–49` → `riscv64` — `virt,acpi=off` + `rv64` / `host` + OpenSBI + RISC-V UEFI
-  - Deterministic, collision-free ports per VMID: **SSH `2200 + vmid`** (`2201–2299`), **SPICE `5900 + vmid`** (`5901–5999`).
-  - Default Web UI address on **`127.0.0.1:7006`** (Proxmox VE uses `8006`).
+  - Deterministic, collision-free ports per VMID, bound strictly to **`127.0.0.1`** by default: **SSH `127.0.0.1:(2200 + vmid)`** (`2201–2299`), **SPICE `127.0.0.1:(5900 + vmid)`** (`5901–5999`), and **`0600` QMP Unix domain sockets** (`run/<vmid>.qmp`).
+  - Default Web UI address bound strictly to **`127.0.0.1:7006`** (Proxmox VE uses `8006`), never `0.0.0.0`.
   - Automatic Proxmox VE host guard in `lab setup <arch>`: extracts missing `.deb` packages into the isolated runtime `/usr/lib/penguins-lab/runtime/` without modifying `pve-qemu-kvm`.
 - **Automatic native KVM + TCG fallback**: enables `-enable-kvm -cpu host` whenever `runtime.GOARCH` matches the guest architecture and `/dev/kvm` is accessible R/W; falls back to TCG emulation for cross-architecture guests.
 - **FHS runtime resolution**: prioritizes `/usr/lib/penguins-lab/runtime/` (isolated) with transparent fallback to Debian system packages.
@@ -82,12 +82,20 @@ lab connect ssh 10
 sudo lab destroy 10
 sudo lab destroy riscv64 test --yes
 
-# Start/stop the Proxmox VE-style Web UI daemon (run/web.pid, run/web.log)
+# Start/stop the Proxmox VE-style Web UI daemon on http://127.0.0.1:7006 (run/web.pid, run/web.log)
 sudo lab start
 sudo lab stop
 
 # Or run the Web UI in the foreground on http://127.0.0.1:7006 (for debugging)
 lab web
+
+# Explicit bind override if ever needed (never listens on all interfaces by default)
+sudo lab start --bind 127.0.0.1:7006
+lab web --host 127.0.0.1 --port 7006
+
+# Remote access via SSH tunnel (Web UI, SPICE, and VM SSH bind strictly to 127.0.0.1 by default)
+ssh -L <port>:127.0.0.1:<port> <user>@<host>
+ssh -L 7006:127.0.0.1:7006 <user>@<host>
 
 # Generate or install shell completions (bash, zsh, fish)
 source <(lab completion bash)

@@ -107,6 +107,12 @@ func TestCLIListAndDestroyFlow(t *testing.T) {
 	if err := app.Run([]string{"start", "10", "--addr", "127.0.0.1:7006"}); err == nil {
 		t.Fatalf("expected error for 'lab start <vmid> --addr ...'")
 	}
+	if err := app.Run([]string{"start", "10", "--bind", "127.0.0.1:7006"}); err == nil {
+		t.Fatalf("expected error for 'lab start <vmid> --bind ...'")
+	}
+	if err := app.Run([]string{"start", "10", "--host", "127.0.0.1"}); err == nil {
+		t.Fatalf("expected error for 'lab start <vmid> --host ...'")
+	}
 
 	// Offline CLI CD-ROM insert, swap, and eject via 'lab cdrom' and 'lab eject'
 	_ = os.MkdirAll(paths.ISODir, 0o755)
@@ -372,6 +378,8 @@ func TestCLIRequireRootAndAnnotatedHelp(t *testing.T) {
 	for _, want := range []string{
 		"VM Management",
 		"Web Daemon",
+		"127.0.0.1:7006",
+		"ssh -L 7006:127.0.0.1:7006",
 		"System:",
 		"[sudo]",
 		"/usr/lib/penguins-lab/",
@@ -380,6 +388,19 @@ func TestCLIRequireRootAndAnnotatedHelp(t *testing.T) {
 	} {
 		if !strings.Contains(helpText, want) {
 			t.Errorf("'lab --help' output missing %q:\n%s", want, helpText)
+		}
+	}
+
+	for _, helpCmd := range [][]string{{"start", "--help"}, {"web", "--help"}} {
+		out.Reset()
+		if err := app.Run(helpCmd); err != nil {
+			t.Fatalf("Run(%v) failed: %v", helpCmd, err)
+		}
+		gotHelp := out.String()
+		for _, want := range []string{"--bind", "--host", "127.0.0.1:7006", "ssh -L <port>:127.0.0.1:<port>"} {
+			if !strings.Contains(gotHelp, want) {
+				t.Errorf("Run(%v) help output missing %q:\n%s", helpCmd, want, gotHelp)
+			}
 		}
 	}
 }

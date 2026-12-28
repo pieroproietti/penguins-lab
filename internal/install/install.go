@@ -326,14 +326,22 @@ func Install(opts InstallOptions, out, errOut io.Writer) error {
 		}
 	}
 
+	runMode := os.FileMode(0o700)
+	if !hasRealUser && chownGID >= 0 {
+		runMode = os.ModeSetgid | 0o750
+	}
+
 	stateDir := rootJoined(rootDir, DefaultStateDir)
-	for _, dir := range []string{
-		stateDir,
-		filepath.Join(stateDir, "qemu-server"),
-		filepath.Join(stateDir, "vms"),
-		filepath.Join(stateDir, "run"),
+	for _, item := range []struct {
+		dir  string
+		mode os.FileMode
+	}{
+		{stateDir, stateMode},
+		{filepath.Join(stateDir, "qemu-server"), stateMode},
+		{filepath.Join(stateDir, "vms"), stateMode},
+		{filepath.Join(stateDir, "run"), runMode},
 	} {
-		if err := ensureStateDir(dir, stateMode, chownUID, chownGID, chownFn); err != nil {
+		if err := ensureStateDir(item.dir, item.mode, chownUID, chownGID, chownFn); err != nil {
 			return err
 		}
 	}

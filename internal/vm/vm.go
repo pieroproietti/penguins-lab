@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -575,15 +576,56 @@ func cleanupRunFiles(paths config.Paths, vmid int) {
 	_ = os.Remove(legacyQMPSocketPath(paths, vmid))
 }
 
+const (
+	runDirPerm  = 0o700
+	qmpSockPerm = 0o600
+	vmLogPerm   = 0o600
+)
+
+var qmpUmaskMu sync.Mutex
+
+func startCmdWithQMPMask(cmd *exec.Cmd) error {
+	qmpUmaskMu.Lock()
+	oldMask := syscall.Umask(0o077)
+	err := cmd.Start()
+	syscall.Umask(oldMask)
+	qmpUmaskMu.Unlock()
+	return err
+}
+
+func enforceQMPSocketPerms(qmpSock, pidFile string, wait time.Duration) {
+	deadline := time.Now().Add(wait)
+	qmpDone := false
+	pidDone := pidFile == ""
+	for {
+		if !qmpDone {
+			if _, err := os.Lstat(qmpSock); err == nil {
+				_ = os.Chmod(qmpSock, qmpSockPerm)
+				qmpDone = true
+			}
+		}
+		if !pidDone {
+			if _, err := os.Lstat(pidFile); err == nil {
+				_ = os.Chmod(pidFile, 0o644)
+				pidDone = true
+			}
+		}
+		if (qmpDone && pidDone) || !time.Now().Before(deadline) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func saveState(paths config.Paths, st State) error {
-	if err := os.MkdirAll(paths.RunDir, 0o775); err != nil {
+	if err := os.MkdirAll(paths.RunDir, runDirPerm); err != nil {
 		return err
 	}
 	data, err := yaml.Marshal(st)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(stateFilePath(paths, st.VMID), data, 0o664)
+	return os.WriteFile(stateFilePath(paths, st.VMID), data, 0o644)
 }
 
 func loadState(paths config.Paths, vmid int) (State, error) {
@@ -1075,11 +1117,21 @@ func BuildQemuArgs(
 		args = append(args, "-enable-kvm")
 	}
 
+	spiceHost := strings.TrimSpace(inst.SpiceHost)
+	if spiceHost == "" {
+		spiceHost = config.DefaultSpiceHost
+	}
+	sshBind := strings.TrimSpace(inst.SSHBind)
+	if sshBind == "" {
+		sshBind = config.DefaultSSHBind
+	}
+
 	args = append(args,
 		"-cpu", cpuModel,
 		"-m", inst.RAM,
 		"-smp", strconv.Itoa(inst.SMP),
-		"-spice", fmt.Sprintf("port=%d,addr=%s,disable-ticketing=on", inst.SpicePort, inst.SpiceHost),
+		"-display", "none",
+		"-spice", fmt.Sprintf("port=%d,addr=%s,disable-ticketing=on", inst.SpicePort, spiceHost),
 		"-device", "virtio-serial-pci",
 		"-chardev", "spicevmc,id=vdagent,name=vdagent",
 		"-device", "virtserialport,chardev=vdagent,name=com.redhat.spice.0",
@@ -1088,7 +1140,6 @@ func BuildQemuArgs(
 
 	switch displayDev {
 	case "none":
-		args = append(args, "-display", "none")
 	case "bochs-display", "virtio-gpu-pci":
 		args = append(args, "-device", fmt.Sprintf("%s,xres=%s,yres=%s", displayDev, xres, yres))
 	default:
@@ -1130,7 +1181,7 @@ func BuildQemuArgs(
 	}
 
 	args = append(args,
-		"-netdev", fmt.Sprintf("user,id=net0,hostfwd=tcp:%s:%d-:22", inst.SSHBind, inst.SSHPort),
+		"-netdev", fmt.Sprintf("user,id=net0,hostfwd=tcp:%s:%d-:22", sshBind, inst.SSHPort),
 		"-device", "virtio-net-pci,netdev=net0",
 		"-device", "virtio-rng-pci",
 	)
@@ -1202,7 +1253,7 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 			return fmt.Errorf("copy NVRAM %s: %w", inst.VarsPath, err)
 		}
 	}
-	if err := os.MkdirAll(paths.RunDir, 0o775); err != nil {
+	if err := os.MkdirAll(paths.RunDir, runDirPerm); err != nil {
 		return err
 	}
 
@@ -1231,7 +1282,8 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 		StartedAt: time.Now(),
 	}
 	if daemon {
-		_ = os.WriteFile(logFile, nil, 0o664)
+		_ = os.WriteFile(logFile, nil, vmLogPerm)
+		_ = os.Chmod(logFile, vmLogPerm)
 	}
 	if err := saveState(paths, st); err != nil {
 		return fmt.Errorf("save runtime state: %w", err)
@@ -1259,10 +1311,15 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 	cmd.Stderr = errOut
 
 	if daemon {
-		if err := cmd.Run(); err != nil {
+		if err := startCmdWithQMPMask(cmd); err != nil {
 			cleanupRunFiles(paths, inst.VMID)
 			return fmt.Errorf("failed to start QEMU: %w", err)
 		}
+		if err := cmd.Wait(); err != nil {
+			cleanupRunFiles(paths, inst.VMID)
+			return fmt.Errorf("failed to start QEMU: %w", err)
+		}
+		enforceQMPSocketPerms(qmpSock, pidFile, 0)
 		if rawPID, err := os.ReadFile(pidFile); err == nil {
 			if pid, convErr := strconv.Atoi(strings.TrimSpace(string(rawPID))); convErr == nil {
 				st.PID = pid
@@ -1274,10 +1331,11 @@ func Start(paths config.Paths, opts StartOptions, out, errOut io.Writer) error {
 	}
 
 	cmd.Stdin = os.Stdin
-	if err := cmd.Start(); err != nil {
+	if err := startCmdWithQMPMask(cmd); err != nil {
 		cleanupRunFiles(paths, inst.VMID)
 		return fmt.Errorf("failed to start QEMU: %w", err)
 	}
+	go enforceQMPSocketPerms(qmpSock, pidFile, 3*time.Second)
 	st.PID = cmd.Process.Pid
 	_ = saveState(paths, st)
 
@@ -1640,7 +1698,7 @@ func writeVirtViewerVVFile(paths config.Paths, inst config.VMInstance) (string, 
 	vmidTag := config.FormatVMID(inst.VMID)
 	body := FormatVirtViewerVV(inst, inst.SpiceHost, inst.SpicePort)
 
-	if err := os.MkdirAll(paths.RunDir, 0o775); err == nil {
+	if err := os.MkdirAll(paths.RunDir, runDirPerm); err == nil {
 		vvPath := filepath.Join(paths.RunDir, fmt.Sprintf("vm-%s.vv", vmidTag))
 		if wErr := os.WriteFile(vvPath, []byte(body), 0o600); wErr == nil {
 			return vvPath, nil

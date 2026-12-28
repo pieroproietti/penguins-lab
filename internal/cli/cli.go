@@ -119,6 +119,10 @@ func (a App) Run(args []string) error {
 		return a.runStop(rest)
 	case "reboot":
 		return a.runReboot(rest)
+	case "cdrom", "iso":
+		return a.runCDROM(sub, rest, false)
+	case "eject":
+		return a.runCDROM(sub, rest, true)
 	case "connect":
 		return a.runConnect(rest, false)
 	case "ssh":
@@ -150,6 +154,7 @@ func (a App) printUsage() {
   start <vmid> [--iso FILE]              %-44s [sudo]
   stop <vmid> [--force]                  %-44s [sudo]
   reboot <vmid>                          %-44s [sudo]
+  cdrom <vmid> <FILE | --eject>          %-44s [sudo]
   destroy <vmid> [--yes]                 %-44s [sudo]
   connect <vmid>                         %s
   connect ssh <vmid> [user]              %s
@@ -185,6 +190,7 @@ func (a App) printUsage() {
 		i18n.T("cli.help.cmd_start_vm"),
 		i18n.T("cli.help.cmd_stop_vm"),
 		i18n.T("cli.help.cmd_reboot"),
+		i18n.T("cli.help.cmd_cdrom"),
 		i18n.T("cli.help.cmd_destroy"),
 		i18n.T("cli.help.cmd_connect"),
 		i18n.T("cli.help.cmd_connect_ssh"),
@@ -556,6 +562,109 @@ func (a App) runReboot(args []string) error {
 		return errors.New(i18n.T("cli.err.unexpected_args", "cmd", "reboot", "args", strings.Join(rem, " ")))
 	}
 	return vm.Reboot(paths, inst, a.Out)
+}
+
+func (a App) runCDROM(sub string, args []string, forceEject bool) error {
+	if hasHelpFlag(args) {
+		if forceEject {
+			fmt.Fprintln(a.Out, "Usage: sudo lab eject <vmid | arch profile>")
+		} else {
+			fmt.Fprintf(a.Out, "Usage:\n  sudo lab %s <vmid | arch profile> <iso_file>\n  sudo lab %s <vmid | arch profile> --eject\n", sub, sub)
+		}
+		return nil
+	}
+	if err := a.requireRoot(sub, args...); err != nil {
+		return err
+	}
+
+	var (
+		ejectFlag bool
+		isoFlag   string
+		pos       []string
+	)
+
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		switch {
+		case !forceEject && (tok == "-e" || tok == "--eject"):
+			ejectFlag = true
+		case !forceEject && (tok == "--iso" || strings.HasPrefix(tok, "--iso=")):
+			val, next, err := takeFlagVal(args, i, "--iso")
+			if err != nil {
+				return err
+			}
+			i = next
+			isoFlag = val
+		case strings.HasPrefix(tok, "-"):
+			return errors.New(i18n.T("cli.err.unknown_option", "cmd", sub, "opt", tok))
+		default:
+			pos = append(pos, tok)
+		}
+	}
+
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	inst, rem, err := config.ResolveTarget(paths, pos)
+	if err != nil {
+		return err
+	}
+
+	if forceEject {
+		if len(rem) > 0 {
+			return errors.New(i18n.T("cli.err.unexpected_args", "cmd", sub, "args", strings.Join(rem, " ")))
+		}
+		ejectFlag = true
+	} else {
+		if len(rem) == 1 && isoFlag == "" && !ejectFlag {
+			if strings.EqualFold(rem[0], "eject") || strings.EqualFold(rem[0], "none") {
+				ejectFlag = true
+			} else {
+				isoFlag = rem[0]
+			}
+			rem = nil
+		}
+		if len(rem) > 0 {
+			return errors.New(i18n.T("cli.err.unexpected_args", "cmd", sub, "args", strings.Join(rem, " ")))
+		}
+		if ejectFlag && strings.TrimSpace(isoFlag) != "" {
+			return fmt.Errorf("cannot combine --eject with an ISO path")
+		}
+		if !ejectFlag && strings.TrimSpace(isoFlag) == "" {
+			return fmt.Errorf("usage: sudo lab %s <vmid | arch profile> <iso_file | --eject>", sub)
+		}
+	}
+
+	wasRunning := false
+	if archCfg, lErr := config.LoadArch(paths, inst.Arch); lErr == nil {
+		_, _, wasRunning = vm.GetRunningState(paths, inst, archCfg)
+	}
+
+	if ejectFlag {
+		updated, ejErr := vm.EjectISO(paths, inst)
+		if ejErr != nil {
+			return ejErr
+		}
+		key := "cli.vm.iso_ejected"
+		if wasRunning {
+			key = "cli.vm.iso_ejected_live"
+		}
+		fmt.Fprintln(a.Out, i18n.T(key, "vmid", config.FormatVMID(updated.VMID)))
+		return nil
+	}
+
+	wd, _ := os.Getwd()
+	updated, setErr := vm.SetISO(paths, inst, isoFlag, wd)
+	if setErr != nil {
+		return setErr
+	}
+	key := "cli.vm.iso_mounted"
+	if wasRunning {
+		key = "cli.vm.iso_mounted_live"
+	}
+	fmt.Fprintln(a.Out, i18n.T(key, "vmid", config.FormatVMID(updated.VMID), "iso", updated.ISO))
+	return nil
 }
 
 func (a App) runConnect(args []string, forceSSH bool) error {

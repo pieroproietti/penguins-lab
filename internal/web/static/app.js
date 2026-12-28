@@ -2,6 +2,7 @@
   "use strict";
 
   const STORAGE_LANG_KEY = "penguins_lab_lang";
+  const STORAGE_TASKS_COLLAPSED_KEY = "penguins_lab_tasks_collapsed";
   const SUPPORTED_LOCALES = ["de", "en", "es", "fr", "it", "pl", "pt", "bg", "ru", "uk", "ja", "zh", "fa"];
 
   const FALLBACK_EN = {
@@ -18,24 +19,28 @@
     "web.topbar.node": "Node: {hostname}",
     "web.topbar.vms_count": "VMs: {active}/{total}",
     "web.sidebar.datacenter": "Datacenter",
+    "web.sidebar.server_view": "Server View",
     "web.tree.host_node": "Host Node",
     "web.tree.node_badge": "node",
     "web.tree.vms_group": "Virtual Machines (01–99)",
     "web.tree.no_vms": "No VMs configured",
-    "web.tree.storage_group": "Storage",
     "web.toolbar.start": "Start",
     "web.toolbar.stop": "Stop",
+    "web.toolbar.shutdown": "Shutdown",
+    "web.toolbar.force_stop": "Force Stop",
     "web.toolbar.reboot": "Reboot",
+    "web.toolbar.console": "Console",
     "web.toolbar.connect": "Connect",
     "web.toolbar.ssh": "SSH",
+    "web.toolbar.delete": "Delete",
     "web.toolbar.destroy": "Destroy",
     "web.toolbar.create_vm": "Create VM",
     "web.toolbar.connect_running_title": "Download .vv file to open SPICE console (virt-viewer)",
     "web.toolbar.connect_stopped_title": "Start the VM to open the SPICE console",
-    "web.toolbar.storage_label": "Storage local-iso — {count} ISO images",
     "web.toolbar.host_label": "Host Node '{hostname}' ({arch})",
     "web.tabs.summary": "Summary",
     "web.tabs.hardware": "Hardware",
+    "web.tabs.logs": "Logs",
     "web.tabs.console": "Console/Log",
     "web.status.running_pid": "RUNNING (PID {pid})",
     "web.status.running": "RUNNING",
@@ -63,16 +68,6 @@
     "web.host.col_accel": "Acceleration",
     "web.host.col_runtime": "Runtime",
     "web.host.col_actions": "Actions",
-    "web.storage.empty": "No .iso files found in ISO storage.",
-    "web.storage.multi_unknown": "multi/unknown",
-    "web.storage.create_with_iso": "+ Create VM with ISO",
-    "web.storage.panel_title": "Storage local-iso",
-    "web.storage.files_count": "{count} .iso files",
-    "web.storage.col_iso": "ISO Image",
-    "web.storage.col_arch": "Arch",
-    "web.storage.col_size": "Size",
-    "web.storage.col_modified": "Modified",
-    "web.storage.col_actions": "Actions",
     "web.vm.runtime_ready_isolated": "ready (isolated runtime)",
     "web.vm.runtime_ready_system": "ready (system)",
     "web.vm.runtime_missing_hint": "missing (run sudo lab setup)",
@@ -82,12 +77,10 @@
     "web.vm.spice_start_hint": "start the VM to download .vv",
     "web.vm.card_status": "Status",
     "web.vm.vm_stopped_sub": "VM stopped",
-    "web.vm.card_accel_cpu": "Acceleration & CPU",
-    "web.vm.card_ram_disk": "RAM & Disk",
     "web.vm.allocated": "Allocated: {size}",
     "web.vm.disk_not_present": "not present",
-    "web.vm.card_ssh_spice": "SSH & SPICE",
     "web.vm.summary_title": "VM {vmid} Summary ({name})",
+    "web.vm.guest_info_title": "Access & Configuration",
     "web.vm.field_vmid": "VMID",
     "web.vm.field_arch_profile": "Architecture / Profile",
     "web.vm.field_qemu_bin": "QEMU Binary",
@@ -97,11 +90,32 @@
     "web.vm.field_spice_viewer": "SPICE Viewer",
     "web.vm.field_ssh_access": "SSH Access",
     "web.vm.field_serial_log": "Serial Log",
+    "web.vm.uptime": "Uptime",
+    "web.vm.node": "Node",
+    "web.vm.cpu_usage": "CPU usage",
+    "web.vm.mem_usage": "Memory usage",
+    "web.vm.bootdisk_size": "Bootdisk size",
+    "web.vm.cpu_of": "{pct}% of {cpus} CPU(s)",
+    "web.vm.usage_of": "{pct}% ({used} of {max})",
+    "web.vm.ssh_port": "SSH Port",
+    "web.vm.ssh_command": "SSH Command",
     "web.vm.quick_boot_empty": "— Boot from qcow2 disk (no ISO) —",
-    "web.vm.quick_boot_title": "Quick Boot VM {vmid}",
-    "web.vm.quick_boot_start": "▶ Start VM {vmid}",
     "web.vm.iso_external": "{iso} (external)",
     "web.hw.title": "Hardware Configuration — VM {vmid}",
+    "web.hw.edit": "Edit",
+    "web.hw.insert_iso": "Insert ISO",
+    "web.hw.change_iso": "Change ISO",
+    "web.hw.eject": "Eject",
+    "web.hw.save": "Save",
+    "web.hw.edit_title": "Edit {item} — VM {vmid}",
+    "web.hw.stop_to_edit": "Stop the VM to edit hardware settings",
+    "web.hw.live_cdrom_hint": "CD/DVD (ISO) supports live hot-swap; stop the VM to edit other hardware",
+    "web.hw.edit_hint": "Select or double-click a hardware item to edit",
+    "web.hw.disk_grow_hint": "Disk size (e.g. 16G, 32G, 64G — can only be increased)",
+    "web.hw.boot_order": "Boot Order",
+    "web.hw.boot_iso_first": "CD-ROM / ISO first (order=ide2;scsi0)",
+    "web.hw.boot_disk_first": "Hard Disk first (order=scsi0;ide2)",
+    "web.hw.updated": "VM {vmid}: hardware configuration updated",
     "web.hw.memory": "Memory",
     "web.hw.processors": "Processors",
     "web.hw.bios": "BIOS / Firmware",
@@ -118,8 +132,6 @@
     "web.console.auto_refresh": "Auto-refresh",
     "web.console.reload_log": "↻ Reload Log",
     "web.console.download_vv_title": "Download {url} (virt-viewer)",
-    "web.ssh.title": "SSH Connection — VM {vmid} ({name})",
-    "web.ssh.desc": "Connect via SSH using the forwarded host port:",
     "web.stop.title": "Stop VM {vmid} ({name})",
     "web.stop.prompt": "Choose how to stop VM {vmid}:",
     "web.stop.acpi": "■ ACPI Shutdown (QMP)",
@@ -141,6 +153,14 @@
     "web.create.no_iso": "— No ISO —",
     "web.create.start_after": "Start VM immediately after creation",
     "web.create.submit": "Create VM",
+    "web.tasks.title": "Tasks",
+    "web.tasks.empty": "No recent tasks",
+    "web.tasks.col_start": "Start Time",
+    "web.tasks.col_end": "End Time",
+    "web.tasks.col_node": "Node",
+    "web.tasks.col_desc": "Description",
+    "web.tasks.col_status": "Status",
+    "web.tasks.detail_title": "Task Viewer — {desc}",
     "web.modal.action": "Action",
     "web.common.loading": "Loading...",
     "web.common.retry": "Retry",
@@ -154,6 +174,8 @@
     "web.err.iso_warning": "ISO storage warning: {err}",
     "web.err.read_logs": "Failed to read logs: {err}",
     "web.err.save_iso": "Failed to save ISO on VM {vmid}: {err}",
+    "web.err.eject_iso": "Failed to eject ISO on VM {vmid}: {err}",
+    "web.err.update_hw": "Failed to update VM {vmid}: {err}",
     "web.err.action_failed": "Failed to {action} VM {vmid}: {err}",
     "web.err.spice_error": "SPICE console error: {err}",
     "web.err.vm_not_running_spice": "VM {vmid} is not running: start it before opening the SPICE console.",
@@ -161,6 +183,7 @@
     "web.err.create_failed": "Failed to create VM: {err}",
     "web.banner.iso_set": "VM {vmid}: ISO set to {iso}",
     "web.banner.iso_cleared": "VM {vmid}: ISO cleared (UEFI disk boot)",
+    "web.banner.iso_ejected": "VM {vmid}: CD-ROM ISO ejected",
     "web.banner.action_done": "Action '{action}' executed on VM {vmid}",
     "web.banner.destroyed": "VM {vmid} destroyed.",
     "web.banner.created": "Created VM {vmid}",
@@ -172,35 +195,57 @@
     host: null,
     vms: [],
     isos: [],
-    selectedType: "host", // "host" | "vm" | "storage"
+    tasks: [],
+    treeExpanded: true,
+    selectedType: "host", // "host" | "vm"
     selectedVMID: null,
-    activeTab: "summary", // "summary" | "hardware" | "console"
+    userSelectedNode: false,
+    activeTab: "summary", // "summary" | "hardware" | "logs"
+    selectedHWKey: "cores",
     logsCache: null,
     autoRefreshLogs: true,
+    tasksCollapsed: false,
     busy: false,
     initialized: false,
     apiError: null,
-    vmISOSelection: {}, // { [vmid]: { value: string, dirty: boolean, promise: Promise|null } }
+    vmISOSelection: {},
   };
 
   const els = {
     brandSubtitle: document.getElementById("brand-subtitle"),
-    sidebarDatacenter: document.getElementById("sidebar-datacenter"),
+    sidebarTitle: document.getElementById("sidebar-server-view"),
     langSelect: document.getElementById("lang-select"),
     pills: document.getElementById("topbar-pills"),
     tree: document.getElementById("resource-tree"),
+    selectedIcon: document.getElementById("selected-icon"),
     selectedLabel: document.getElementById("selected-label"),
+    vmToolbarActions: document.getElementById("vm-toolbar-actions"),
     tabsNav: document.getElementById("view-tabs"),
     banner: document.getElementById("status-banner"),
     content: document.getElementById("content-pane"),
     btnRefresh: document.getElementById("btn-refresh"),
+    actCreate: document.getElementById("act-create"),
     actStart: document.getElementById("act-start"),
     actStop: document.getElementById("act-stop"),
-    actReboot: document.getElementById("act-reboot"),
-    actConnect: document.getElementById("act-connect"),
-    actSSH: document.getElementById("act-ssh"),
-    actDestroy: document.getElementById("act-destroy"),
-    actCreate: document.getElementById("act-create"),
+    actStopCaret: document.getElementById("act-stop-caret"),
+    stopMenu: document.getElementById("stop-menu"),
+    menuShutdown: document.getElementById("menu-shutdown"),
+    menuReboot: document.getElementById("menu-reboot"),
+    menuForceStop: document.getElementById("menu-force-stop"),
+    actConsole: document.getElementById("act-console"),
+    actDelete: document.getElementById("act-delete"),
+    taskPanel: document.getElementById("task-panel"),
+    taskToggle: document.getElementById("task-toggle"),
+    taskChevron: document.getElementById("task-chevron"),
+    taskTitle: document.getElementById("task-panel-title"),
+    taskCount: document.getElementById("task-count"),
+    taskLatest: document.getElementById("task-latest"),
+    taskTbody: document.getElementById("task-tbody"),
+    thTaskStart: document.getElementById("th-task-start"),
+    thTaskEnd: document.getElementById("th-task-end"),
+    thTaskNode: document.getElementById("th-task-node"),
+    thTaskDesc: document.getElementById("th-task-desc"),
+    thTaskStatus: document.getElementById("th-task-status"),
     modalBackdrop: document.getElementById("modal-backdrop"),
     modalTitle: document.getElementById("modal-title"),
     modalBody: document.getElementById("modal-body"),
@@ -246,6 +291,36 @@
     }
   }
 
+  function loadTasksCollapsedPref() {
+    try {
+      if (window.localStorage) {
+        state.tasksCollapsed = window.localStorage.getItem(STORAGE_TASKS_COLLAPSED_KEY) === "1";
+      }
+    } catch (_) {
+      // Ignore storage read failures
+    }
+  }
+
+  function setTasksCollapsed(collapsed) {
+    state.tasksCollapsed = Boolean(collapsed);
+    if (els.taskPanel) {
+      els.taskPanel.classList.toggle("collapsed", state.tasksCollapsed);
+    }
+    if (els.taskChevron) {
+      els.taskChevron.textContent = state.tasksCollapsed ? "▸" : "▾";
+    }
+    if (els.taskToggle) {
+      els.taskToggle.setAttribute("aria-expanded", state.tasksCollapsed ? "false" : "true");
+    }
+    try {
+      if (window.localStorage) {
+        window.localStorage.setItem(STORAGE_TASKS_COLLAPSED_KEY, state.tasksCollapsed ? "1" : "0");
+      }
+    } catch (_) {
+      // Ignore storage write failures
+    }
+  }
+
   function applyDocumentDirection(code) {
     document.documentElement.lang = code;
     document.documentElement.dir = code === "fa" ? "rtl" : "ltr";
@@ -261,10 +336,19 @@
     return tmpl;
   }
 
+  function updatePageTitle() {
+    const hostName = state.host && state.host.hostname ? String(state.host.hostname).trim() : "";
+    if (hostName) {
+      document.title = hostName + ": lab";
+    } else if (!document.title || document.title.indexOf(": lab") === -1) {
+      document.title = "lab";
+    }
+  }
+
   function applyStaticTranslations() {
-    document.title = t("web.page_title");
+    updatePageTitle();
     if (els.brandSubtitle) els.brandSubtitle.textContent = t("web.brand.subtitle");
-    if (els.sidebarDatacenter) els.sidebarDatacenter.textContent = t("web.sidebar.datacenter");
+    if (els.sidebarTitle) els.sidebarTitle.textContent = t("web.sidebar.server_view");
     if (els.langSelect) {
       const langLabel = t("web.topbar.language");
       els.langSelect.title = langLabel;
@@ -274,25 +358,33 @@
       }
     }
     if (els.btnRefresh) {
-      els.btnRefresh.textContent = "↻ " + t("web.topbar.refresh");
       els.btnRefresh.title = t("web.topbar.refresh_title");
+      els.btnRefresh.setAttribute("aria-label", t("web.topbar.refresh"));
     }
+    if (els.actCreate) els.actCreate.textContent = t("web.toolbar.create_vm");
     if (els.actStart) els.actStart.textContent = "▶ " + t("web.toolbar.start");
     if (els.actStop) els.actStop.textContent = "■ " + t("web.toolbar.stop");
-    if (els.actReboot) els.actReboot.textContent = "↻ " + t("web.toolbar.reboot");
-    if (els.actConnect) els.actConnect.textContent = "▣ " + t("web.toolbar.connect");
-    if (els.actSSH) els.actSSH.textContent = ">_ " + t("web.toolbar.ssh");
-    if (els.actDestroy) els.actDestroy.textContent = "✕ " + t("web.toolbar.destroy");
-    if (els.actCreate) els.actCreate.textContent = "+ " + t("web.toolbar.create_vm");
+    if (els.menuShutdown) els.menuShutdown.textContent = "■ " + t("web.toolbar.shutdown");
+    if (els.menuReboot) els.menuReboot.textContent = "↻ " + t("web.toolbar.reboot");
+    if (els.menuForceStop) els.menuForceStop.textContent = "⚡ " + t("web.toolbar.force_stop");
+    if (els.actConsole) els.actConsole.textContent = ">_ " + t("web.toolbar.console");
+    if (els.actDelete) els.actDelete.textContent = "✕ " + t("web.toolbar.delete");
 
     if (els.tabsNav) {
       for (const btn of els.tabsNav.querySelectorAll(".tab-btn")) {
         const tab = btn.dataset.tab;
         if (tab === "summary") btn.textContent = t("web.tabs.summary");
         else if (tab === "hardware") btn.textContent = t("web.tabs.hardware");
-        else if (tab === "console") btn.textContent = t("web.tabs.console");
+        else if (tab === "logs") btn.textContent = t("web.tabs.logs");
       }
     }
+
+    if (els.taskTitle) els.taskTitle.textContent = t("web.tasks.title");
+    if (els.thTaskStart) els.thTaskStart.textContent = t("web.tasks.col_start");
+    if (els.thTaskEnd) els.thTaskEnd.textContent = t("web.tasks.col_end");
+    if (els.thTaskNode) els.thTaskNode.textContent = t("web.tasks.col_node");
+    if (els.thTaskDesc) els.thTaskDesc.textContent = t("web.tasks.col_desc");
+    if (els.thTaskStatus) els.thTaskStatus.textContent = t("web.tasks.col_status");
 
     if (!state.host && !state.apiError && els.pills) {
       setHTMLIfChanged(els.pills, '<span class="pill pill-muted">' + esc(t("web.topbar.connecting")) + "</span>");
@@ -327,6 +419,7 @@
       renderTree();
       renderToolbarAndTabs();
       renderContent();
+      renderTasks();
     }
   }
 
@@ -352,6 +445,45 @@
     return (idx === 0 ? v : v.toFixed(1)) + " " + units[idx];
   }
 
+  function formatUptime(sec) {
+    const s = Number(sec || 0);
+    if (!s || s <= 0) return "-";
+    const days = Math.floor(s / 86400);
+    const hrs = Math.floor((s % 86400) / 3600);
+    const mins = Math.floor((s % 3600) / 60);
+    const secs = Math.floor(s % 60);
+    const hhmmss =
+      String(hrs).padStart(2, "0") + ":" +
+      String(mins).padStart(2, "0") + ":" +
+      String(secs).padStart(2, "0");
+    return days > 0 ? (days + "d " + hhmmss) : hhmmss;
+  }
+
+  function formatTimestamp(unixSec) {
+    if (!unixSec) return "-";
+    const d = new Date(Number(unixSec) * 1000);
+    if (Number.isNaN(d.getTime())) return "-";
+    const pad = (n) => String(n).padStart(2, "0");
+    return (
+      d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " +
+      pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds())
+    );
+  }
+
+  function buildGaugeHTML(ratio, labelText) {
+    const clamped = Math.max(0, Math.min(1, Number(ratio || 0)));
+    const pctNum = (clamped * 100).toFixed(1);
+    let fillCls = "gauge-fill";
+    if (clamped >= 0.9) fillCls += " crit";
+    else if (clamped >= 0.75) fillCls += " warn";
+    return (
+      '<div class="gauge-block">' +
+        '<div class="gauge-meta"><span>' + esc(labelText) + "</span></div>" +
+        '<div class="gauge-track"><div class="' + fillCls + '" style="width:' + pctNum + '%"></div></div>' +
+      "</div>"
+    );
+  }
+
   function showBanner(msg, isErr) {
     clearTimeout(showBanner._timer);
     if (!msg) {
@@ -361,7 +493,7 @@
     els.banner.textContent = msg;
     els.banner.className = "status-banner " + (isErr ? "err" : "ok");
     if (!isErr) {
-      showBanner._timer = setTimeout(() => els.banner.classList.add("hidden"), 7000);
+      showBanner._timer = setTimeout(() => els.banner.classList.add("hidden"), 6500);
     }
   }
 
@@ -385,7 +517,9 @@
       }
     }
     if (!res.ok) {
-      throw new Error((data && data.error) || ("HTTP " + res.status + " on " + url));
+      const err = new Error((data && data.error) || ("HTTP " + res.status + " on " + url));
+      if (data && data.task) err.task = data.task;
+      throw err;
     }
     return data;
   }
@@ -408,6 +542,18 @@
       return true;
     }
     return setHTMLIfChanged(els.content, html);
+  }
+
+  function pushLocalTask(task) {
+    if (!task || typeof task !== "object") return;
+    const idx = state.tasks.findIndex((x) => x.id && x.id === task.id);
+    if (idx !== -1) {
+      state.tasks[idx] = task;
+    } else {
+      state.tasks.unshift(task);
+      if (state.tasks.length > 100) state.tasks.length = 100;
+    }
+    renderTasks();
   }
 
   function normalizeISOValue(raw, isos) {
@@ -464,9 +610,7 @@
     if (!vm) return "";
     const serverISO = normalizeISOValue(vm.iso, state.isos);
     const entry = state.vmISOSelection[vm.vmid];
-    if (!entry) {
-      return serverISO;
-    }
+    if (!entry) return serverISO;
     const entryVal = normalizeISOValue(entry.value, state.isos);
     if (entry.promise || entry.dirty) {
       if (!entry.promise && entryVal === serverISO) {
@@ -483,6 +627,13 @@
     return state.vms.find((v) => v.vmid === state.selectedVMID) || null;
   }
 
+  function sortedVMs() {
+    return state.vms.slice().sort((a, b) => {
+      if (a.vmid !== b.vmid) return a.vmid - b.vmid;
+      return String(a.name || "").localeCompare(String(b.name || ""));
+    });
+  }
+
   function renderFatalUIError(prefix, err) {
     const msg = prefix + ": " + (err && err.message ? err.message : String(err));
     showBanner(msg, true);
@@ -491,27 +642,26 @@
     }
     const changed = setContentView("error:" + state.lang,
       '<div class="panel">' +
-        '<div class="panel-header"><span style="color:var(--red);">' + esc(t("web.err.web_ui_error")) + "</span></div>" +
+        '<div class="panel-header"><span style="color:var(--red-text);">' + esc(t("web.err.web_ui_error")) + "</span></div>" +
         '<div class="panel-body">' +
           '<p style="margin-top:0;">' + esc(msg) + "</p>" +
-          '<button type="button" class="btn btn-accent" id="btn-retry-error">↻ ' + esc(t("web.common.retry")) + "</button>" +
+          '<button type="button" class="btn btn-primary" id="btn-retry-error">↻ ' + esc(t("web.common.retry")) + "</button>" +
         "</div>" +
       "</div>"
     );
     if (changed) {
       const retryBtn = document.getElementById("btn-retry-error");
-      if (retryBtn) {
-        retryBtn.addEventListener("click", () => refreshAll(false));
-      }
+      if (retryBtn) retryBtn.addEventListener("click", () => refreshAll(false));
     }
   }
 
   async function refreshAll(silent) {
     try {
-      const [hostRes, vmsRes, isosRes] = await Promise.allSettled([
+      const [hostRes, vmsRes, isosRes, tasksRes] = await Promise.allSettled([
         apiJSON("/api/host"),
         apiJSON("/api/vms"),
         apiJSON("/api/isos"),
+        apiJSON("/api/tasks"),
       ]);
 
       const errs = [];
@@ -534,6 +684,10 @@
         isoErr = isosRes.reason.message || String(isosRes.reason);
       }
 
+      if (tasksRes.status === "fulfilled" && Array.isArray(tasksRes.value)) {
+        state.tasks = tasksRes.value;
+      }
+
       if (errs.length > 0) {
         const hadPrevError = Boolean(state.apiError);
         state.apiError = errs.join(" | ");
@@ -553,12 +707,16 @@
         state.initialized = true;
       }
 
-      if (state.selectedType === "vm" && !currentVM()) {
-        state.selectedType = state.vms.length > 0 ? "vm" : "host";
-        state.selectedVMID = state.vms.length > 0 ? state.vms[0].vmid : null;
+      const list = sortedVMs();
+      if (!state.userSelectedNode && state.selectedType === "host" && list.length > 0) {
+        state.selectedType = "vm";
+        state.selectedVMID = list[0].vmid;
+      } else if (state.selectedType === "vm" && !currentVM()) {
+        state.selectedType = list.length > 0 ? "vm" : "host";
+        state.selectedVMID = list.length > 0 ? list[0].vmid : null;
       }
 
-      if (state.selectedType === "vm" && state.activeTab === "console" && state.autoRefreshLogs) {
+      if (state.selectedType === "vm" && state.activeTab === "logs" && state.autoRefreshLogs) {
         await loadCurrentLogs();
       }
 
@@ -567,6 +725,7 @@
         renderTree();
         renderToolbarAndTabs();
         renderContent();
+        renderTasks();
       } catch (renderErr) {
         renderFatalUIError(t("web.err.web_ui_error"), renderErr);
       }
@@ -580,13 +739,15 @@
     const vm = currentVM();
     if (!vm) return;
     try {
-      state.logsCache = await apiJSON("/api/vms/" + vm.vmid_formatted + "/logs?lines=300");
+      state.logsCache = await apiJSON("/api/vms/" + vm.vmid_formatted + "/logs?lines=350");
     } catch (err) {
       state.logsCache = { exists: false, content: t("web.err.read_logs", { err: err.message }) };
     }
   }
 
+  // 1. Top Bar: penguins-lab / current host on left, Create VM on right
   function renderTopbar() {
+    updatePageTitle();
     if (!state.host) {
       if (state.apiError) {
         setHTMLIfChanged(els.pills, '<span class="pill pill-red">' + esc(t("web.topbar.api_conn_failed")) + "</span>");
@@ -594,129 +755,119 @@
       return;
     }
     const h = state.host;
-    const activeCount = state.vms.filter((v) => v.running).length;
-    const kvmBadge = h.kvm_available
-      ? '<span class="pill pill-green">' + esc(t("web.topbar.kvm_active", { arch: h.host_arch })) + "</span>"
-      : '<span class="pill pill-amber">' + esc(t("web.topbar.tcg_fallback")) + "</span>";
-    const errBadge = state.apiError
-      ? '<span class="pill pill-red">' + esc(t("web.topbar.api_sync_error")) + "</span>"
+    const errChip = state.apiError
+      ? ' <span class="pill pill-red">' + esc(t("web.topbar.api_sync_error")) + "</span>"
       : "";
-
-    setHTMLIfChanged(els.pills,
-      '<span class="pill pill-muted">' + esc(t("web.topbar.node", { hostname: h.hostname })) + "</span>" +
-      '<span class="pill pill-blue">' + esc(h.host_arch) + " • " + h.cpus + " CPU</span>" +
-      kvmBadge +
-      '<span class="pill pill-muted">' + esc(t("web.topbar.vms_count", { active: activeCount, total: state.vms.length })) + "</span>" +
-      errBadge
+    setHTMLIfChanged(
+      els.pills,
+      '<span class="pill pill-muted"><span class="status-dot host-online"></span>' +
+        esc(h.hostname) +
+        "</span>" +
+        errChip
     );
   }
 
+  // 2. Left Sidebar: Single root node (host name, e.g. fabrica) containing VMs sorted by ID/name
   function renderTree() {
     const h = state.host;
-    const hostTitle = h ? h.hostname + " (" + h.host_arch + ")" : "host";
-    let html = '<div class="tree-group">' + esc(t("web.tree.host_node")) + "</div>";
-    html +=
-      '<div class="tree-item' + (state.selectedType === "host" ? " active" : "") + '" data-select="host">' +
+    const hostName = h ? h.hostname : t("web.tree.host_node");
+    const hostArch = h ? h.host_arch : "";
+    const hostActive = state.selectedType === "host" ? " active" : "";
+    const caret = state.treeExpanded ? "▾" : "▸";
+
+    let html =
+      '<div class="tree-root' + hostActive + '" data-select="host">' +
         '<div class="tree-item-left">' +
+          '<span class="tree-caret" data-toggle-tree="1">' + caret + "</span>" +
           '<span class="status-dot host-online"></span>' +
-          '<span class="tree-label"><strong>' + esc(hostTitle) + "</strong></span>" +
+          '<span class="tree-label">' + esc(hostName) + "</span>" +
         "</div>" +
-        '<span class="pill pill-muted">' + esc(t("web.tree.node_badge")) + "</span>" +
+        (hostArch ? '<span class="arch-badge">' + esc(hostArch) + "</span>" : "") +
       "</div>";
 
-    html += '<div class="tree-group">' + esc(t("web.tree.vms_group")) + "</div>";
-    if (state.vms.length === 0) {
-      html += '<div style="padding:6px 10px;color:var(--text-muted);font-size:12px;">' + esc(t("web.tree.no_vms")) + "</div>";
-    } else {
-      for (const v of state.vms) {
-        const active = state.selectedType === "vm" && state.selectedVMID === v.vmid ? " active" : "";
-        const dot = v.running ? "status-dot running" : "status-dot";
-        const accCls = v.accel === "KVM" ? "pill-green" : "pill-blue";
-        html +=
-          '<div class="tree-item' + active + '" data-select="vm" data-vmid="' + v.vmid + '">' +
-            '<div class="tree-item-left">' +
-              '<span class="' + dot + '"></span>' +
-              '<span class="tree-vmid">' + esc(v.vmid_formatted) + "</span>" +
-              '<span class="tree-label">' + esc(v.name) + "</span>" +
-            "</div>" +
-            '<span class="pill ' + accCls + '">' + esc(v.accel) + "</span>" +
-          "</div>";
+    if (state.treeExpanded) {
+      html += '<div class="tree-children">';
+      const vms = sortedVMs();
+      if (vms.length === 0) {
+        html += '<div class="tree-empty">' + esc(t("web.tree.no_vms")) + "</div>";
+      } else {
+        for (const v of vms) {
+          const isSelected = state.selectedType === "vm" && state.selectedVMID === v.vmid;
+          const cls = "tree-item" + (isSelected ? " active" : "") + (v.running ? "" : " stopped-vm");
+          const dotCls = v.running ? "status-dot running" : "status-dot";
+          html +=
+            '<div class="' + cls + '" data-select="vm" data-vmid="' + v.vmid + '">' +
+              '<div class="tree-item-left">' +
+                '<span class="' + dotCls + '"></span>' +
+                '<span class="tree-vmid">' + esc(v.vmid_formatted) + "</span>" +
+                '<span class="tree-label">' + esc(v.name) + "</span>" +
+              "</div>" +
+              '<span class="arch-badge">' + esc(v.arch) + "</span>" +
+            "</div>";
+        }
       }
+      html += "</div>";
     }
-
-    html += '<div class="tree-group">' + esc(t("web.tree.storage_group")) + "</div>";
-    html +=
-      '<div class="tree-item' + (state.selectedType === "storage" ? " active" : "") + '" data-select="storage">' +
-        '<div class="tree-item-left">' +
-          '<span style="color:var(--accent)">◉</span>' +
-          '<span class="tree-label">local-iso</span>' +
-        "</div>" +
-        '<span class="pill pill-muted">' + state.isos.length + "</span>" +
-      "</div>";
 
     setHTMLIfChanged(els.tree, html);
   }
 
+  // 3. Main Panel Header & 3 Sub-Nav Tabs (Summary, Hardware, Logs)
   function renderToolbarAndTabs() {
     const vm = currentVM();
     if (state.selectedType === "vm" && vm) {
+      if (els.selectedIcon) els.selectedIcon.textContent = "▣";
       const stPill = vm.running
-        ? '<span class="pill pill-green">' + esc(t("web.status.running_pid", { pid: vm.pid })) + "</span>"
+        ? '<span class="pill pill-green">' + esc(t("web.status.running")) + "</span>"
         : '<span class="pill pill-muted">' + esc(t("web.status.stopped")) + "</span>";
-      const accPill = vm.accel === "KVM"
-        ? '<span class="pill pill-green">KVM</span>'
-        : '<span class="pill pill-blue">TCG</span>';
-      setHTMLIfChanged(els.selectedLabel,
-        "VM " + esc(vm.vmid_formatted) + " (" + esc(vm.arch + "/" + vm.profile) + ") &nbsp;" + stPill + " " + accPill
+      const archBadge = '<span class="pill pill-blue mono">' + esc(vm.arch) + " · " + esc(vm.accel) + "</span>";
+
+      setHTMLIfChanged(
+        els.selectedLabel,
+        "<span>VM " + esc(vm.vmid_formatted) + " (" + esc(vm.name) + ")</span>" + archBadge + stPill
       );
 
+      if (els.vmToolbarActions) els.vmToolbarActions.classList.remove("hidden");
       els.actStart.disabled = state.busy || vm.running;
       els.actStop.disabled = state.busy || !vm.running;
-      els.actReboot.disabled = state.busy || !vm.running;
-      els.actConnect.disabled = state.busy || !vm.running;
-      els.actConnect.title = vm.running
+      els.actStopCaret.disabled = state.busy || !vm.running;
+      els.actConsole.disabled = state.busy || !vm.running;
+      els.actConsole.title = vm.running
         ? t("web.toolbar.connect_running_title")
         : t("web.toolbar.connect_stopped_title");
-      els.actSSH.disabled = false;
-      els.actDestroy.disabled = state.busy;
-      els.tabsNav.classList.remove("hidden");
+      els.actDelete.disabled = state.busy;
 
+      els.tabsNav.classList.remove("hidden");
       for (const btn of els.tabsNav.querySelectorAll(".tab-btn")) {
         btn.classList.toggle("active", btn.dataset.tab === state.activeTab);
       }
       return;
     }
 
+    if (els.selectedIcon) els.selectedIcon.textContent = "☰";
+    if (els.vmToolbarActions) els.vmToolbarActions.classList.add("hidden");
     els.actStart.disabled = true;
     els.actStop.disabled = true;
-    els.actReboot.disabled = true;
-    els.actConnect.disabled = true;
-    els.actSSH.disabled = true;
-    els.actDestroy.disabled = true;
+    els.actStopCaret.disabled = true;
+    els.actConsole.disabled = true;
+    els.actDelete.disabled = true;
     els.tabsNav.classList.add("hidden");
 
-    if (state.selectedType === "storage") {
-      setHTMLIfChanged(els.selectedLabel, esc(t("web.toolbar.storage_label", { count: state.isos.length })));
-    } else {
-      const h = state.host;
-      setHTMLIfChanged(els.selectedLabel, esc(h
-        ? t("web.toolbar.host_label", { hostname: h.hostname, arch: h.host_arch })
-        : t("web.tree.host_node")));
-    }
+    const h = state.host;
+    setHTMLIfChanged(
+      els.selectedLabel,
+      esc(h ? t("web.toolbar.host_label", { hostname: h.hostname, arch: h.host_arch }) : t("web.tree.host_node"))
+    );
   }
 
   function renderContent() {
-    if (state.selectedType === "storage") {
-      renderStorageView();
-      return;
-    }
     if (state.selectedType === "vm") {
       const vm = currentVM();
       if (!vm) return;
       if (state.activeTab === "hardware") {
         renderVMHardware(vm);
-      } else if (state.activeTab === "console") {
-        renderVMConsole(vm);
+      } else if (state.activeTab === "logs") {
+        renderVMLogs(vm);
       } else {
         renderVMSummary(vm);
       }
@@ -731,18 +882,16 @@
       if (state.apiError) {
         const changed = setContentView("host-error:" + state.lang,
           '<div class="panel">' +
-            '<div class="panel-header"><span style="color:var(--red);">' + esc(t("web.host.backend_unreachable")) + "</span></div>" +
+            '<div class="panel-header"><span style="color:var(--red-text);">' + esc(t("web.host.backend_unreachable")) + "</span></div>" +
             '<div class="panel-body">' +
               '<p style="margin-top:0;">' + esc(state.apiError) + "</p>" +
-              '<button type="button" class="btn btn-accent" id="btn-retry-host">↻ ' + esc(t("web.host.retry_connection")) + "</button>" +
+              '<button type="button" class="btn btn-primary" id="btn-retry-host">↻ ' + esc(t("web.host.retry_connection")) + "</button>" +
             "</div>" +
           "</div>"
         );
         if (changed) {
           const retryBtn = document.getElementById("btn-retry-host");
-          if (retryBtn) {
-            retryBtn.addEventListener("click", () => refreshAll(false));
-          }
+          if (retryBtn) retryBtn.addEventListener("click", () => refreshAll(false));
         }
         return;
       }
@@ -750,51 +899,65 @@
       return;
     }
 
+    const cpuRatio = Number(h.cpu || 0);
+    const cpuLabel = t("web.vm.cpu_of", { pct: (cpuRatio * 100).toFixed(1), cpus: h.cpus || 1 });
+    const maxMem = Number(h.maxmem || 0);
+    const usedMem = Number(h.mem || 0);
+    const memRatio = maxMem > 0 ? usedMem / maxMem : 0;
+    const memLabel = maxMem > 0
+      ? t("web.vm.usage_of", { pct: (memRatio * 100).toFixed(1), used: formatBytes(usedMem), max: formatBytes(maxMem) })
+      : "-";
+
+    const kvmDesc = h.kvm_available
+      ? (t("web.host.kvm_active_val") + " (" + t("web.host.kvm_rw", { device: h.kvm_device }) + ")")
+      : (t("web.topbar.tcg_fallback") + " (" + t("web.host.kvm_not_accessible", { device: h.kvm_device }) + ")");
+    const activeVMs = state.vms.filter((v) => v.running).length;
+
     const archList = Array.isArray(h.archs) ? h.archs : [];
     let rows = "";
     for (const a of archList) {
       const rangeStr = String(a.vmid_min).padStart(2, "0") + "–" + String(a.vmid_max).padStart(2, "0");
-      const machineCpu = (a.machine ? esc(a.machine) + " / " : "") + "-cpu " + esc(a.cpu);
       const accBadge = a.accel === "KVM"
-        ? '<span class="pill pill-green">KVM (' + machineCpu + ")</span>"
-        : '<span class="pill pill-blue">TCG (' + machineCpu + ")</span>";
+        ? '<span class="pill pill-green">KVM</span>'
+        : '<span class="pill pill-blue">TCG</span>';
       const rtBadge = a.runtime_ready
         ? '<span class="pill pill-green">' + esc(a.runtime_source === "local" ? t("web.runtime.isolated") : t("web.runtime.system")) + "</span>"
         : '<span class="pill pill-red">' + esc(t("web.runtime.missing")) + "</span>";
+      const nativeTag = a.native_host ? ' <span class="pill pill-amber">' + esc(t("web.host.host_badge")) + "</span>" : "";
 
       rows +=
-        '<tr title="' + esc(a.description || "") + '">' +
-          '<td class="mono"><strong>' + esc(a.name) + "</strong>" + (a.native_host ? ' <span class="pill pill-amber">' + esc(t("web.host.host_badge")) + "</span>" : "") + "</td>" +
+        "<tr>" +
+          '<td class="mono"><strong>' + esc(a.name) + "</strong>" + nativeTag + "</td>" +
           '<td class="mono">' + rangeStr + "</td>" +
           '<td class="mono">' + esc(a.qemu_bin) + "</td>" +
-          "<td>" + accBadge + "</td>" +
+          "<td>" + accBadge + ' <span class="mono" style="color:var(--text-muted);">' + esc(a.machine) + " / " + esc(a.cpu) + "</span></td>" +
           "<td>" + rtBadge + "</td>" +
-          "<td><button type=\"button\" class=\"btn btn-sm btn-accent\" data-create-arch=\"" + esc(a.name) + "\">+ " + esc(t("web.toolbar.create_vm")) + "</button></td>" +
+          '<td><button type="button" class="btn btn-sm btn-primary" data-create-arch="' + esc(a.name) + '">' + esc(t("web.toolbar.create_vm")) + "</button></td>" +
         "</tr>";
     }
 
-    const kvmSub = h.kvm_available
-      ? t("web.host.kvm_rw", { device: h.kvm_device })
-      : t("web.host.kvm_not_accessible", { device: h.kvm_device });
-
     setContentView("host:" + state.lang,
-      '<div class="grid-cards">' +
-        '<div class="stat-card"><div class="stat-label">' + esc(t("web.host.card_arch")) + "</div>" +
-          '<div class="stat-value">' + esc(h.host_arch) + "</div>" +
-          '<div class="stat-sub">GOARCH=' + esc(h.goarch) + " • " + h.cpus + " CPU</div></div>" +
-        '<div class="stat-card"><div class="stat-label">' + esc(t("web.host.card_kvm")) + "</div>" +
-          '<div class="stat-value">' + esc(h.kvm_available ? t("web.host.kvm_active_val") : t("web.topbar.tcg_fallback")) + "</div>" +
-          '<div class="stat-sub">' + esc(kvmSub) + "</div></div>" +
-        '<div class="stat-card"><div class="stat-label">' + esc(t("web.host.card_vms")) + "</div>" +
-          '<div class="stat-value">' + state.vms.filter((v) => v.running).length + " / " + state.vms.length + "</div>" +
-          '<div class="stat-sub">' + esc(t("web.host.card_vms_sub")) + "</div></div>" +
-        '<div class="stat-card"><div class="stat-label">' + esc(t("web.host.card_workspace")) + "</div>" +
-          '<div class="stat-value mono" style="font-size:13px;word-break:break-all;">' + esc(h.lab_dir) + "</div>" +
-          '<div class="stat-sub">' + esc(t("web.host.default_ssh_user", { user: h.default_ssh_user })) + "</div></div>" +
+      '<div class="summary-grid">' +
+        '<div class="panel">' +
+          '<div class="panel-header"><span>' + esc(h.hostname) + ' — Status</span><span class="panel-header-meta mono">' + esc(h.host_arch) + "</span></div>" +
+          '<div class="status-list">' +
+            '<div class="status-row"><div class="status-key">' + esc(t("web.vm.uptime")) + '</div><div class="status-val mono">' + esc(formatUptime(h.uptime)) + "</div></div>" +
+            '<div class="status-row"><div class="status-key">' + esc(t("web.vm.cpu_usage")) + '</div><div class="status-val">' + buildGaugeHTML(cpuRatio, cpuLabel) + "</div></div>" +
+            '<div class="status-row"><div class="status-key">' + esc(t("web.vm.mem_usage")) + '</div><div class="status-val">' + buildGaugeHTML(memRatio, memLabel) + "</div></div>" +
+          "</div>" +
+        "</div>" +
+        '<div class="panel">' +
+          '<div class="panel-header"><span>' + esc(t("web.host.card_workspace")) + "</span></div>" +
+          '<div class="status-list">' +
+            '<div class="status-row"><div class="status-key">' + esc(t("web.host.card_arch")) + '</div><div class="status-val mono">' + esc(h.host_arch) + " (" + h.cpus + " CPU)</div></div>" +
+            '<div class="status-row"><div class="status-key">' + esc(t("web.host.card_kvm")) + '</div><div class="status-val">' + esc(kvmDesc) + "</div></div>" +
+            '<div class="status-row"><div class="status-key">' + esc(t("web.host.card_vms")) + '</div><div class="status-val mono">' + activeVMs + " / " + state.vms.length + "</div></div>" +
+            '<div class="status-row"><div class="status-key">' + esc(t("web.host.card_workspace")) + '</div><div class="status-val mono">' + esc(h.lab_dir) + "</div></div>" +
+          "</div>" +
+        "</div>" +
       "</div>" +
       '<div class="panel">' +
-        '<div class="panel-header"><span>' + esc(t("web.host.arch_panel_title")) + "</span>" +
-        '<span style="color:var(--text-muted);font-weight:400;">' + esc(t("web.host.arch_panel_sub")) + "</span></div>" +
+        '<div class="panel-header"><span>' + esc(t("web.host.arch_panel_title")) + '</span><span class="panel-header-meta">' + esc(t("web.host.arch_panel_sub")) + "</span></div>" +
         '<table class="pve-table">' +
           "<thead><tr>" +
             "<th>" + esc(t("web.host.col_arch")) + "</th>" +
@@ -810,298 +973,482 @@
     );
   }
 
-  function renderStorageView() {
-    let rows = "";
-    if (state.isos.length === 0) {
-      rows = '<tr><td colspan="5" style="padding:16px;color:var(--text-muted);">' + esc(t("web.storage.empty")) + "</td></tr>";
-    } else {
-      for (const iso of state.isos) {
-        const badge = iso.arch_hint
-          ? '<span class="pill pill-blue">' + esc(iso.arch_hint) + "</span>"
-          : '<span class="pill pill-muted">' + esc(t("web.storage.multi_unknown")) + "</span>";
-        rows +=
-          "<tr>" +
-            '<td class="mono"><strong>' + esc(iso.name) + "</strong></td>" +
-            "<td>" + badge + "</td>" +
-            '<td class="mono">' + esc(iso.size_human) + "</td>" +
-            '<td class="mono">' + esc(String(iso.mod_time || "").replace("T", " ").slice(0, 19)) + "</td>" +
-            "<td><button type=\"button\" class=\"btn btn-sm btn-accent\" data-create-iso=\"" + esc(iso.rel_path) + "\" data-create-arch=\"" + esc(iso.arch_hint || "") + "\">" + esc(t("web.storage.create_with_iso")) + "</button></td>" +
-          "</tr>";
-      }
-    }
+  // Tab 1: Summary (status, architecture, uptime, CPU, RAM, disk size default 16G, SSH port/command, quick stats bars)
+  function updateVMSummaryDynamic(vm) {
+    const statusBox = document.getElementById("vm-summary-status-list");
+    const accessBox = document.getElementById("vm-summary-access-list");
+    const titleLeft = document.getElementById("vm-summary-header-left");
+    if (!statusBox || !accessBox || !titleLeft) return;
 
-    setContentView("storage:" + state.lang,
-      '<div class="panel">' +
-        '<div class="panel-header"><span>' + esc(t("web.storage.panel_title")) + '</span><span class="mono">' + esc(t("web.storage.files_count", { count: state.isos.length })) + "</span></div>" +
-        '<table class="pve-table">' +
-          "<thead><tr>" +
-            "<th>" + esc(t("web.storage.col_iso")) + "</th>" +
-            "<th>" + esc(t("web.storage.col_arch")) + "</th>" +
-            "<th>" + esc(t("web.storage.col_size")) + "</th>" +
-            "<th>" + esc(t("web.storage.col_modified")) + "</th>" +
-            "<th>" + esc(t("web.storage.col_actions")) + "</th>" +
-          "</tr></thead>" +
-          "<tbody>" + rows + "</tbody>" +
-        "</table>" +
-      "</div>"
+    const statusBadge = vm.running
+      ? '<span class="pill pill-green"><span class="status-dot running"></span>' + esc(t("web.status.running_pid", { pid: vm.pid })) + "</span>"
+      : '<span class="pill pill-muted"><span class="status-dot"></span>' + esc(t("web.status.stopped")) + "</span>";
+
+    const cpusCount = vm.cpus || vm.smp || 1;
+    const cpuModel = vm.cpu_model || "";
+    const cpuRatio = vm.running ? Number(vm.cpu || 0) : 0;
+    const cpuText = t("web.vm.cpu_of", { pct: (cpuRatio * 100).toFixed(1), cpus: cpusCount });
+
+    const maxMem = Number(vm.maxmem || 0);
+    const usedMem = vm.running ? Number(vm.mem || 0) : 0;
+    const memRatio = maxMem > 0 ? usedMem / maxMem : 0;
+    const memText = maxMem > 0
+      ? t("web.vm.usage_of", { pct: (memRatio * 100).toFixed(1), used: formatBytes(usedMem), max: formatBytes(maxMem) + " (" + vm.ram + ")" })
+      : vm.ram;
+
+    const maxDisk = Number(vm.maxdisk || 0);
+    const usedDisk = Number(vm.disk !== undefined ? vm.disk : vm.disk_bytes || 0);
+    const diskRatio = maxDisk > 0 ? Math.min(1, usedDisk / maxDisk) : 0;
+    const diskText = maxDisk > 0
+      ? t("web.vm.usage_of", { pct: (diskRatio * 100).toFixed(1), used: vm.has_disk ? formatBytes(usedDisk) : "0 B", max: vm.disk_size || "16G" })
+      : (vm.disk_size || "16G");
+
+    setHTMLIfChanged(titleLeft, esc(t("web.vm.summary_title", { vmid: vm.vmid_formatted, name: vm.name })));
+
+    setHTMLIfChanged(statusBox,
+      '<div class="status-row"><div class="status-key">' + esc(t("web.vm.card_status")) + '</div><div class="status-val">' + statusBadge + "</div></div>" +
+      '<div class="status-row"><div class="status-key">' + esc(t("web.create.arch")) + '</div><div class="status-val mono"><strong>' + esc(vm.arch) + "</strong> (" + esc(vm.accel) + " · " + esc(vm.machine) + (cpuModel ? " / " + esc(cpuModel) : "") + ")</div></div>" +
+      '<div class="status-row"><div class="status-key">' + esc(t("web.vm.uptime")) + '</div><div class="status-val mono">' + esc(vm.running ? formatUptime(vm.uptime) : "-") + "</div></div>" +
+      '<div class="status-row"><div class="status-key">' + esc(t("web.vm.cpu_usage")) + '</div><div class="status-val">' + buildGaugeHTML(cpuRatio, cpuText) + "</div></div>" +
+      '<div class="status-row"><div class="status-key">' + esc(t("web.vm.mem_usage")) + '</div><div class="status-val">' + buildGaugeHTML(memRatio, memText) + "</div></div>" +
+      '<div class="status-row"><div class="status-key">' + esc(t("web.vm.bootdisk_size")) + '</div><div class="status-val">' + buildGaugeHTML(diskRatio, diskText) + "</div></div>"
     );
-  }
 
-  function updateVMSummaryDataOnly(vm) {
-    const statsEl = document.getElementById("vm-summary-stats");
-    const titleEl = document.getElementById("vm-summary-title");
-    const tbodyEl = document.getElementById("vm-summary-tbody");
-    if (!statsEl || !titleEl || !tbodyEl) return;
-
-    const rtDesc = vm.runtime_ready
-      ? (vm.runtime_source === "local" ? t("web.vm.runtime_ready_isolated") : t("web.vm.runtime_ready_system"))
-      : t("web.vm.runtime_missing_hint");
-    const statusLabel = vm.running ? t("web.status.running") : t("web.status.stopped");
+    const nodeName = (state.host && state.host.hostname) || "localhost";
     const sshHost = vm.ssh_bind && vm.ssh_bind !== "0.0.0.0" ? vm.ssh_bind : "127.0.0.1";
     const sshUser = vm.ssh_user || (state.host && state.host.default_ssh_user) || "artisan";
+    const sshCmd = "ssh -p " + vm.ssh_port + " " + sshUser + "@" + sshHost;
     const spiceHost = vm.spice_host && vm.spice_host !== "0.0.0.0" ? vm.spice_host : "127.0.0.1";
     const spiceURL = spiceEndpointURL(vm);
-    const spiceSubHTML = vm.running
-      ? '<a href="' + esc(spiceURL) + '" data-spice-link="1" style="color:var(--accent);text-decoration:none;">' + esc(t("web.vm.download_vv", { vmid: vm.vmid_formatted })) + "</a>"
-      : esc(t("web.vm.spice_stopped_sub", { host: spiceHost, port: vm.spice_port }));
-    const spiceViewerHTML = vm.running
-      ? '<a class="btn btn-sm btn-accent" href="' + esc(spiceURL) + '" data-spice-link="1">' + esc(t("web.vm.open_spice_vv")) + "</a> &nbsp;<code>lab connect " + esc(vm.vmid_formatted) + "</code> (" + esc(spiceHost) + ":" + vm.spice_port + ")"
-      : '<code>lab connect ' + esc(vm.vmid_formatted) + "</code> (" + esc(spiceHost) + ":" + vm.spice_port + " — " + esc(t("web.vm.spice_start_hint")) + ")";
     const effectiveISO = getEffectiveVMISO(vm);
-    const startedRow = vm.started_at
-      ? '<tr><td class="kv-key">' + esc(t("web.vm.field_started_at")) + '</td><td class="mono">' + esc(String(vm.started_at).replace("T", " ")) + "</td></tr>"
-      : "";
-    const allocStr = vm.has_disk ? formatBytes(vm.disk_bytes) : t("web.vm.disk_not_present");
+    const diskPathLabel = vm.disk_file || ("vms/" + vm.vmid + "/disk.qcow2");
+    const spiceHTML = vm.running
+      ? '<a class="btn btn-sm btn-primary" href="' + esc(spiceURL) + '" data-spice-link="1">' + esc(t("web.vm.open_spice_vv")) + '</a> <span class="mono" style="color:var(--text-muted);">' + esc(spiceHost) + ":" + vm.spice_port + "</span>"
+      : '<span class="mono" style="color:var(--text-muted);">' + esc(t("web.vm.spice_stopped_sub", { host: spiceHost, port: vm.spice_port })) + "</span>";
 
-    setHTMLIfChanged(statsEl,
-      '<div class="stat-card"><div class="stat-label">' + esc(t("web.vm.card_status")) + "</div>" +
-        '<div class="stat-value" style="color:' + (vm.running ? "var(--green)" : "var(--text-muted)") + '">' + esc(statusLabel) + "</div>" +
-        '<div class="stat-sub">' + (vm.running ? "PID " + vm.pid + (vm.qmp_status ? " • QMP: " + esc(vm.qmp_status) : "") : esc(t("web.vm.vm_stopped_sub"))) + "</div></div>" +
-      '<div class="stat-card"><div class="stat-label">' + esc(t("web.vm.card_accel_cpu")) + "</div>" +
-        '<div class="stat-value">' + esc(vm.accel) + " • " + vm.smp + " vCPU</div>" +
-        '<div class="stat-sub">' + esc(vm.machine) + " / " + esc(vm.cpu) + "</div></div>" +
-      '<div class="stat-card"><div class="stat-label">' + esc(t("web.vm.card_ram_disk")) + "</div>" +
-        '<div class="stat-value">' + esc(vm.ram) + " • " + esc(vm.disk_size) + "</div>" +
-        '<div class="stat-sub">' + esc(t("web.vm.allocated", { size: allocStr })) + "</div></div>" +
-      '<div class="stat-card"><div class="stat-label">' + esc(t("web.vm.card_ssh_spice")) + "</div>" +
-        '<div class="stat-value mono">:' + vm.ssh_port + " / :" + vm.spice_port + "</div>" +
-        '<div class="stat-sub mono">' + spiceSubHTML + "</div></div>"
+    const changed = setHTMLIfChanged(accessBox,
+      '<div class="status-row"><div class="status-key">' + esc(t("web.vm.node")) + '</div><div class="status-val mono">' + esc(nodeName) + "</div></div>" +
+      '<div class="status-row"><div class="status-key">' + esc(t("web.vm.field_vmid")) + '</div><div class="status-val mono">' + esc(vm.vmid_formatted) + " (" + esc(vm.name) + ")</div></div>" +
+      '<div class="status-row"><div class="status-key">' + esc(t("web.create.disk")) + '</div><div class="status-val mono"><strong>' + esc(vm.disk_size || "16G") + '</strong> <span style="color:var(--text-muted);">(' + esc(diskPathLabel) + ")</span></div></div>" +
+      '<div class="status-row"><div class="status-key">' + esc(t("web.vm.field_iso")) + '</div><div class="status-val mono">' + esc(effectiveISO || t("web.vm.iso_none_uefi")) + "</div></div>" +
+      '<div class="status-row"><div class="status-key">' + esc(t("web.vm.ssh_port")) + '</div><div class="status-val mono">:' + vm.ssh_port + ' <span style="color:var(--text-muted);">(' + esc(sshHost) + ":" + vm.ssh_port + " → :22)</span></div></div>" +
+      '<div class="status-row"><div class="status-key">' + esc(t("web.vm.ssh_command")) + '</div><div class="status-val">' +
+        '<div class="inline-copy-box"><code class="mono">' + esc(sshCmd) + '</code>' +
+        '<button type="button" class="btn btn-sm" data-copy-cmd="' + esc(sshCmd) + '">' + esc(t("web.common.copy")) + "</button></div>" +
+      "</div></div>" +
+      '<div class="status-row"><div class="status-key">' + esc(t("web.vm.field_spice_viewer")) + '</div><div class="status-val">' + spiceHTML + "</div></div>"
     );
 
-    setHTMLIfChanged(titleEl, esc(t("web.vm.summary_title", { vmid: vm.vmid_formatted, name: vm.name })));
-
-    setHTMLIfChanged(tbodyEl,
-      '<tr><td class="kv-key">' + esc(t("web.vm.field_vmid")) + '</td><td class="mono">' + esc(vm.vmid_formatted) + "</td></tr>" +
-      '<tr><td class="kv-key">' + esc(t("web.vm.field_arch_profile")) + '</td><td class="mono">' + esc(vm.arch) + " / " + esc(vm.profile) + "</td></tr>" +
-      '<tr><td class="kv-key">' + esc(t("web.vm.field_qemu_bin")) + '</td><td class="mono">' + esc(vm.qemu_bin) + " — " + esc(rtDesc) + "</td></tr>" +
-      '<tr><td class="kv-key">' + esc(t("web.vm.field_iso")) + '</td><td class="mono">' + esc(effectiveISO || t("web.vm.iso_none_uefi")) + "</td></tr>" +
-      startedRow +
-      '<tr><td class="kv-key">' + esc(t("web.vm.field_spice_viewer")) + '</td><td class="mono">' + spiceViewerHTML + "</td></tr>" +
-      '<tr><td class="kv-key">' + esc(t("web.vm.field_ssh_access")) + '</td><td class="mono"><code>lab connect ssh ' + esc(vm.vmid_formatted) + "</code> (ssh -p " + vm.ssh_port + " " + esc(sshUser) + "@" + esc(sshHost) + ")</td></tr>" +
-      '<tr><td class="kv-key">' + esc(t("web.vm.field_serial_log")) + '</td><td class="mono">' + esc(vm.log_file) + "</td></tr>"
-    );
-  }
-
-  function persistVMISO(vm, rawISO) {
-    const canonical = normalizeISOValue(rawISO, state.isos);
-    const entry = {
-      value: canonical,
-      dirty: true,
-      promise: null,
-    };
-    state.vmISOSelection[vm.vmid] = entry;
-    vm.iso = canonical;
-    if (state.selectedType === "vm" && state.selectedVMID === vm.vmid && state.activeTab === "summary") {
-      updateVMSummaryDataOnly(vm);
-    }
-
-    const reqPromise = apiJSON("/api/vms/" + vm.vmid_formatted, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ iso: canonical }),
-    })
-      .then((res) => {
-        const savedISO = normalizeISOValue((res && res.vm && res.vm.iso) !== undefined ? res.vm.iso : canonical, state.isos);
-        const cur = state.vmISOSelection[vm.vmid];
-        if (cur === entry) {
-          cur.value = savedISO;
-          cur.dirty = false;
-          cur.promise = null;
-        }
-        const targetVM = state.vms.find((x) => x.vmid === vm.vmid);
-        if (targetVM && (!cur || cur === entry)) {
-          targetVM.iso = savedISO;
-          if (state.selectedType === "vm" && state.selectedVMID === vm.vmid && state.activeTab === "summary") {
-            updateVMSummaryDataOnly(targetVM);
-          }
-        }
-        if (savedISO) {
-          showBanner(t("web.banner.iso_set", { vmid: vm.vmid_formatted, iso: savedISO }), false);
-        } else {
-          showBanner(t("web.banner.iso_cleared", { vmid: vm.vmid_formatted }), false);
-        }
-      })
-      .catch((err) => {
-        const cur = state.vmISOSelection[vm.vmid];
-        if (cur === entry) {
-          cur.promise = null;
-        }
-        showBanner(t("web.err.save_iso", { vmid: vm.vmid_formatted, err: err.message }), true);
+    if (changed) {
+      accessBox.querySelectorAll("[data-copy-cmd]").forEach((btn) => {
+        btn.addEventListener("click", () => copyText(btn.getAttribute("data-copy-cmd"), btn));
       });
-
-    entry.promise = reqPromise;
-    return reqPromise;
-  }
-
-  async function startVMWithSelectedISO(vm) {
-    if (!vm) return;
-    let chosenISO = getEffectiveVMISO(vm);
-    const sel = document.getElementById("quick-boot-iso");
-    if (sel && els.content.dataset.viewKey === "vm-summary:" + vm.vmid + ":" + state.lang) {
-      chosenISO = normalizeISOValue(sel.value, state.isos);
     }
-    const pending = state.vmISOSelection[vm.vmid];
-    if (pending && pending.promise) {
-      await pending.promise;
-    }
-    await runVMAction(vm.vmid_formatted, "start", { iso: chosenISO });
   }
 
   function renderVMSummary(vm) {
     const viewKey = "vm-summary:" + vm.vmid + ":" + state.lang;
     if (
       els.content.dataset.viewKey !== viewKey ||
-      !document.getElementById("vm-summary-stats") ||
-      !document.getElementById("vm-quick-boot-wrap") ||
-      !document.getElementById("vm-summary-tbody")
+      !document.getElementById("vm-summary-status-list") ||
+      !document.getElementById("vm-summary-access-list")
     ) {
       els.content.dataset.viewKey = viewKey;
       els.content._lastHTML = null;
       els.content.innerHTML =
-        '<div class="grid-cards" id="vm-summary-stats"></div>' +
-        '<div id="vm-quick-boot-wrap"></div>' +
-        '<div class="panel">' +
-          '<div class="panel-header"><span id="vm-summary-title"></span></div>' +
-          '<table class="pve-table"><tbody id="vm-summary-tbody"></tbody></table>' +
-        "</div>";
-    }
-
-    updateVMSummaryDataOnly(vm);
-
-    const quickWrap = document.getElementById("vm-quick-boot-wrap");
-    if (!quickWrap) return;
-
-    if (vm.running) {
-      quickWrap.classList.add("hidden");
-      return;
-    }
-    quickWrap.classList.remove("hidden");
-
-    const emptyLabel = t("web.vm.quick_boot_empty");
-    const targetISO = getEffectiveVMISO(vm);
-    const sig = computeISOsSignature(state.isos, targetISO);
-    let sel = document.getElementById("quick-boot-iso");
-    let btnQuick = document.getElementById("btn-quick-start");
-
-    if (!sel || !btnQuick) {
-      quickWrap.innerHTML =
-        '<div class="panel">' +
-          '<div class="panel-header"><span>' + esc(t("web.vm.quick_boot_title", { vmid: vm.vmid_formatted })) + "</span></div>" +
-          '<div class="panel-body" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">' +
-            '<select id="quick-boot-iso" class="form-control" style="flex:1;min-width:240px;max-width:520px;">' +
-              buildISOOptionsHTML(state.isos, targetISO, emptyLabel) +
-            "</select>" +
-            '<button type="button" class="btn btn-success" id="btn-quick-start">' + esc(t("web.vm.quick_boot_start", { vmid: vm.vmid_formatted })) + "</button>" +
+        '<div class="summary-grid">' +
+          '<div class="panel">' +
+            '<div class="panel-header"><span id="vm-summary-header-left"></span></div>' +
+            '<div class="status-list" id="vm-summary-status-list"></div>' +
+          "</div>" +
+          '<div class="panel">' +
+            '<div class="panel-header"><span>' + esc(t("web.vm.guest_info_title")) + "</span></div>" +
+            '<div class="status-list" id="vm-summary-access-list"></div>' +
           "</div>" +
         "</div>";
-
-      sel = document.getElementById("quick-boot-iso");
-      btnQuick = document.getElementById("btn-quick-start");
-      sel.dataset.isosSig = sig;
-      sel.value = targetISO;
-      btnQuick.disabled = state.busy;
-
-      sel.addEventListener("mousedown", () => {
-        sel.dataset.interacting = "1";
-      });
-      sel.addEventListener("focus", () => {
-        sel.dataset.interacting = "1";
-      });
-      sel.addEventListener("blur", () => {
-        delete sel.dataset.interacting;
-      });
-      sel.addEventListener("change", () => {
-        delete sel.dataset.interacting;
-        const cur = currentVM();
-        if (cur && cur.vmid === vm.vmid) {
-          persistVMISO(cur, sel.value);
-        }
-      });
-
-      btnQuick.addEventListener("click", () => {
-        const cur = currentVM();
-        if (cur) startVMWithSelectedISO(cur);
-      });
-      return;
     }
-
-    btnQuick.disabled = state.busy;
-    const isInteracting = document.activeElement === sel || sel.dataset.interacting === "1";
-    if (isInteracting) {
-      return;
-    }
-    if (sel.dataset.isosSig !== sig) {
-      sel.innerHTML = buildISOOptionsHTML(state.isos, targetISO, emptyLabel);
-      sel.dataset.isosSig = sig;
-    }
-    if (sel.value !== targetISO) {
-      sel.value = targetISO;
-    }
+    updateVMSummaryDynamic(vm);
   }
 
+  // Tab 2: Hardware (clean key/value table of VM specs with live CD-ROM hot-swap support)
   function renderVMHardware(vm) {
     const effectiveISO = getEffectiveVMISO(vm);
     const diskLabel = vm.disk_file || ("vms/" + vm.vmid + "/disk.qcow2");
     const cfgLabel = vm.config_file || ("qemu-server/" + vm.vmid + ".conf");
     const nvramState = vm.has_nvram ? t("web.hw.nvram_present") : t("web.hw.nvram_auto");
-    setContentView("vm-hardware:" + vm.vmid + ":" + state.lang,
+    const sockets = vm.sockets || 1;
+    const cores = vm.cores || vm.smp || 4;
+    const cpuModel = vm.cpu_model || "default";
+    const maxMemStr = vm.maxmem ? (formatBytes(vm.maxmem) + " (" + vm.ram + ")") : vm.ram;
+    const bootSpec = vm.boot || "order=ide2;scsi0";
+    const sshHost = vm.ssh_bind && vm.ssh_bind !== "0.0.0.0" ? vm.ssh_bind : "127.0.0.1";
+
+    const specs = [
+      {
+        key: "cores",
+        canEdit: true,
+        liveEditable: false,
+        label: t("web.hw.processors"),
+        value: (sockets * cores) + " (" + sockets + " socket, " + cores + " cores) [" + cpuModel + "] · " + vm.accel,
+      },
+      {
+        key: "memory",
+        canEdit: true,
+        liveEditable: false,
+        label: t("web.hw.memory"),
+        value: maxMemStr,
+      },
+      {
+        key: "disk",
+        canEdit: true,
+        liveEditable: false,
+        label: t("web.hw.hard_disk"),
+        value: diskLabel + ", format=qcow2, size=" + (vm.disk_size || "16G") + " (" + t("web.vm.allocated", { size: formatBytes(vm.disk_bytes) }) + ")",
+      },
+      {
+        key: "net0",
+        canEdit: true,
+        liveEditable: false,
+        label: t("web.hw.network"),
+        value: "virtio-net-pci, user/slirp, hostfwd=tcp:" + sshHost + ":" + vm.ssh_port + "-:22",
+      },
+      {
+        key: "iso",
+        canEdit: true,
+        liveEditable: true,
+        label: t("web.hw.cdrom"),
+        value: (effectiveISO ? (effectiveISO + ",media=cdrom") : "none,media=cdrom") + " (bus=" + vm.cdrom_bus + ")",
+      },
+      {
+        key: "bios",
+        canEdit: true,
+        liveEditable: false,
+        label: t("web.hw.bios"),
+        value: "OVMF (UEFI EDK2, nvram.fd " + nvramState + ") · " + bootSpec,
+      },
+      {
+        key: "vga",
+        canEdit: false,
+        liveEditable: false,
+        label: t("web.hw.display"),
+        value: vm.display_device + " (" + vm.display_res + "), SPICE " + vm.spice_host + ":" + vm.spice_port,
+      },
+      {
+        key: "machine",
+        canEdit: false,
+        liveEditable: false,
+        label: t("web.hw.machine"),
+        value: vm.machine,
+      },
+    ];
+
+    const canEditSpecNow = (s) => Boolean(s && s.canEdit && (!vm.running || s.liveEditable));
+
+    if (!specs.some((s) => s.key === state.selectedHWKey && canEditSpecNow(s))) {
+      state.selectedHWKey = vm.running ? "iso" : "cores";
+    }
+
+    let rowsHTML = "";
+    for (const item of specs) {
+      const isSel = item.key === state.selectedHWKey;
+      const itemEditableNow = canEditSpecNow(item);
+      const itemBtnEnabled = itemEditableNow && !state.busy;
+      const rowCls =
+        (itemEditableNow ? "hw-row-editable" : "") +
+        (isSel ? " selected" : "");
+
+      let actionsHTML = "";
+      if (item.key === "iso") {
+        const isoBtnLabel = effectiveISO ? t("web.hw.change_iso") : t("web.hw.insert_iso");
+        const ejectDisabled = state.busy || !effectiveISO;
+        actionsHTML =
+          '<div class="hw-row-actions">' +
+            '<button type="button" class="btn btn-sm" data-hw-edit="iso"' + (state.busy ? " disabled" : "") + ">" + esc(isoBtnLabel) + "</button>" +
+            '<button type="button" class="btn btn-sm" data-hw-eject="iso"' + (ejectDisabled ? " disabled" : "") + ">" + esc(t("web.hw.eject")) + "</button>" +
+          "</div>";
+      } else if (item.canEdit) {
+        actionsHTML =
+          '<button type="button" class="btn btn-sm" data-hw-edit="' + esc(item.key) + '"' + (itemBtnEnabled ? "" : " disabled") + ">" + esc(t("web.hw.edit")) + "</button>";
+      }
+
+      rowsHTML +=
+        '<tr class="' + rowCls.trim() + '" data-hw-row="' + esc(item.key) + '" data-hw-editable="' + (itemEditableNow ? "1" : "0") + '">' +
+          '<td class="kv-key">' + esc(item.label) + "</td>" +
+          '<td class="mono"><div class="hw-val-cell"><span>' + esc(item.value) + "</span>" + actionsHTML + "</div></td>" +
+        "</tr>";
+    }
+
+    const hintText = vm.running ? t("web.hw.live_cdrom_hint") : t("web.hw.edit_hint");
+    const selectedSpec = specs.find((s) => s.key === state.selectedHWKey);
+    const topEditDisabled = state.busy || !canEditSpecNow(selectedSpec);
+    const topEditLabel =
+      selectedSpec && selectedSpec.key === "iso"
+        ? (effectiveISO ? t("web.hw.change_iso") : t("web.hw.insert_iso"))
+        : t("web.hw.edit");
+    const topEjectBtnHTML =
+      selectedSpec && selectedSpec.key === "iso"
+        ? '<button type="button" class="btn btn-sm" id="btn-hw-top-eject"' + (state.busy || !effectiveISO ? " disabled" : "") + ">" + esc(t("web.hw.eject")) + "</button>"
+        : "";
+
+    const changed = setContentView(
+      "vm-hardware:" + vm.vmid + ":" + state.lang,
       '<div class="panel">' +
-        '<div class="panel-header"><span>' + esc(t("web.hw.title", { vmid: vm.vmid_formatted })) + '</span><span class="mono">' + esc(cfgLabel) + " · " + esc(vm.accel) + "</span></div>" +
-        '<table class="pve-table"><tbody>' +
-          '<tr><td class="kv-key">' + esc(t("web.hw.memory")) + '</td><td class="mono">' + esc(vm.ram) + "</td></tr>" +
-          '<tr><td class="kv-key">' + esc(t("web.hw.processors")) + '</td><td class="mono">' + vm.smp + " vCPU (cpu=" + esc(vm.cpu) + ", accel=" + esc(vm.accel) + ")</td></tr>" +
-          '<tr><td class="kv-key">' + esc(t("web.hw.bios")) + '</td><td class="mono">ovmf (UEFI EDK2 + nvram.fd ' + esc(nvramState) + ")</td></tr>" +
-          '<tr><td class="kv-key">' + esc(t("web.hw.machine")) + '</td><td class="mono">' + esc(vm.machine) + "</td></tr>" +
-          '<tr><td class="kv-key">' + esc(t("web.hw.display")) + '</td><td class="mono">' + esc(vm.display_device) + " (" + esc(vm.display_res) + "), SPICE " + esc(vm.spice_host) + ":" + vm.spice_port + ", vdagent=on</td></tr>" +
-          '<tr><td class="kv-key">' + esc(t("web.hw.hard_disk")) + '</td><td class="mono">' + esc(diskLabel) + " (size=" + esc(vm.disk_size) + ", alloc=" + esc(formatBytes(vm.disk_bytes)) + ")</td></tr>" +
-          '<tr><td class="kv-key">' + esc(t("web.hw.cdrom")) + '</td><td class="mono">' + esc(effectiveISO ? (effectiveISO + ",media=cdrom") : "none,media=cdrom") + " (bus=" + esc(vm.cdrom_bus) + ")</td></tr>" +
-          '<tr><td class="kv-key">' + esc(t("web.hw.network")) + '</td><td class="mono">virtio-net-pci, user/slirp hostfwd tcp:' + esc(vm.ssh_bind) + ":" + vm.ssh_port + " → :22</td></tr>" +
-        "</tbody></table>" +
+        '<div class="panel-header">' +
+          '<span>' + esc(t("web.hw.title", { vmid: vm.vmid_formatted })) + "</span>" +
+          '<span class="panel-header-meta mono">' + esc(cfgLabel) + "</span>" +
+        "</div>" +
+        '<div class="hw-toolbar">' +
+          '<div class="hw-row-actions">' +
+            '<button type="button" class="btn btn-sm btn-primary" id="btn-hw-top-edit"' + (topEditDisabled ? " disabled" : "") + ">" + esc(topEditLabel) + "</button>" +
+            topEjectBtnHTML +
+          "</div>" +
+          '<span class="panel-header-meta">' + esc(hintText) + "</span>" +
+        "</div>" +
+        '<table class="pve-table"><tbody id="hw-tbody">' + rowsHTML + "</tbody></table>" +
       "</div>"
     );
+
+    if (changed) {
+      const topEdit = document.getElementById("btn-hw-top-edit");
+      if (topEdit) {
+        topEdit.addEventListener("click", () => {
+          const cur = currentVM();
+          if (cur && (!cur.running || state.selectedHWKey === "iso")) {
+            openHardwareEditModal(cur, state.selectedHWKey);
+          }
+        });
+      }
+      const topEject = document.getElementById("btn-hw-top-eject");
+      if (topEject) {
+        topEject.addEventListener("click", () => {
+          const cur = currentVM();
+          if (cur) ejectVMISO(cur);
+        });
+      }
+      const tbody = document.getElementById("hw-tbody");
+      if (tbody) {
+        tbody.addEventListener("click", (ev) => {
+          const ejectBtn = ev.target.closest("[data-hw-eject]");
+          if (ejectBtn) {
+            state.selectedHWKey = "iso";
+            const cur = currentVM();
+            if (cur) ejectVMISO(cur);
+            return;
+          }
+          const btn = ev.target.closest("[data-hw-edit]");
+          if (btn) {
+            const key = btn.getAttribute("data-hw-edit");
+            state.selectedHWKey = key;
+            const cur = currentVM();
+            if (cur && (!cur.running || key === "iso")) {
+              openHardwareEditModal(cur, key);
+            }
+            return;
+          }
+          const tr = ev.target.closest("[data-hw-row]");
+          if (tr && tr.getAttribute("data-hw-editable") === "1") {
+            state.selectedHWKey = tr.getAttribute("data-hw-row");
+            renderVMHardware(currentVM() || vm);
+          }
+        });
+        tbody.addEventListener("dblclick", (ev) => {
+          const tr = ev.target.closest("[data-hw-row]");
+          if (!tr || tr.getAttribute("data-hw-editable") !== "1") return;
+          const key = tr.getAttribute("data-hw-row");
+          state.selectedHWKey = key;
+          const cur = currentVM();
+          if (cur && (!cur.running || key === "iso")) {
+            openHardwareEditModal(cur, key);
+          }
+        });
+      }
+    }
   }
 
-  function renderVMConsole(vm) {
+  async function ejectVMISO(vm) {
+    if (!vm || state.busy) return;
+    state.busy = true;
+    renderToolbarAndTabs();
+    renderContent();
+    try {
+      const res = await apiJSON("/api/vms/" + vm.vmid_formatted + "/cdrom/eject", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      if (res && res.task) pushLocalTask(res.task);
+      state.vmISOSelection[vm.vmid] = { value: "", dirty: false, promise: null };
+      showBanner(t("web.banner.iso_ejected", { vmid: vm.vmid_formatted }), false);
+      await refreshAll(true);
+    } catch (err) {
+      if (err && err.task) pushLocalTask(err.task);
+      showBanner(t("web.err.eject_iso", { vmid: vm.vmid_formatted, err: err.message }), true);
+    } finally {
+      state.busy = false;
+      renderToolbarAndTabs();
+      renderContent();
+    }
+  }
+
+  function openHardwareEditModal(vm, hwKey) {
+    if (!vm || (vm.running && hwKey !== "iso")) return;
+    let itemTitle = "";
+    let fieldsHTML = "";
+
+    if (hwKey === "cores") {
+      itemTitle = t("web.hw.processors");
+      fieldsHTML =
+        '<div class="form-group">' +
+          "<label>" + esc(t("web.create.smp")) + "</label>" +
+          '<input type="number" class="form-control" name="smp" min="1" max="64" required value="' + esc(vm.smp || 4) + '">' +
+        "</div>";
+    } else if (hwKey === "memory") {
+      itemTitle = t("web.hw.memory");
+      fieldsHTML =
+        '<div class="form-group">' +
+          "<label>" + esc(t("web.create.ram")) + " (e.g. 2G, 4G, 8G, 2048M)</label>" +
+          '<input type="text" class="form-control" name="ram" required value="' + esc(vm.ram || "4G") + '">' +
+        "</div>";
+    } else if (hwKey === "disk") {
+      itemTitle = t("web.hw.hard_disk");
+      fieldsHTML =
+        '<div class="form-group">' +
+          "<label>" + esc(t("web.hw.disk_grow_hint")) + "</label>" +
+          '<input type="text" class="form-control" name="disk_size" required value="' + esc(vm.disk_size || "16G") + '">' +
+        "</div>";
+    } else if (hwKey === "iso") {
+      itemTitle = t("web.hw.cdrom");
+      const currentISO = getEffectiveVMISO(vm);
+      const opts = buildISOOptionsHTML(state.isos, currentISO, t("web.create.no_iso"));
+      fieldsHTML =
+        '<div class="form-group">' +
+          "<label>" + esc(t("web.vm.field_iso")) + "</label>" +
+          '<select class="form-control" name="iso" id="hw-edit-iso">' + opts + "</select>" +
+        "</div>";
+    } else if (hwKey === "net0") {
+      itemTitle = t("web.hw.network");
+      fieldsHTML =
+        '<div class="form-group">' +
+          "<label>" + esc(t("web.vm.ssh_port")) + " (1024–65535)</label>" +
+          '<input type="number" class="form-control" name="ssh_port" min="1024" max="65535" required value="' + esc(vm.ssh_port) + '">' +
+        "</div>";
+    } else if (hwKey === "bios") {
+      itemTitle = t("web.hw.bios");
+      const curBoot = (vm.boot || "order=ide2;scsi0").indexOf("scsi0;ide2") !== -1 ? "order=scsi0;ide2" : "order=ide2;scsi0";
+      fieldsHTML =
+        '<div class="form-group">' +
+          "<label>" + esc(t("web.hw.boot_order")) + "</label>" +
+          '<select class="form-control" name="boot">' +
+            '<option value="order=ide2;scsi0"' + (curBoot === "order=ide2;scsi0" ? " selected" : "") + ">" + esc(t("web.hw.boot_iso_first")) + "</option>" +
+            '<option value="order=scsi0;ide2"' + (curBoot === "order=scsi0;ide2" ? " selected" : "") + ">" + esc(t("web.hw.boot_disk_first")) + "</option>" +
+          "</select>" +
+        "</div>";
+    } else {
+      return;
+    }
+
+    const hasCurrentISO = hwKey === "iso" && Boolean(getEffectiveVMISO(vm));
+    const modalEjectBtn = hasCurrentISO
+      ? '<button type="button" class="btn" id="modal-eject-iso">' + esc(t("web.hw.eject")) + "</button>"
+      : "";
+
+    openModal(
+      t("web.hw.edit_title", { item: itemTitle, vmid: vm.vmid_formatted }),
+      '<form id="form-hw-edit">' +
+        fieldsHTML +
+        '<div class="modal-actions">' +
+          '<button type="button" class="btn" id="modal-cancel">' + esc(t("web.common.cancel")) + "</button>" +
+          modalEjectBtn +
+          '<button type="submit" class="btn btn-primary">' + esc(t("web.hw.save")) + "</button>" +
+        "</div>" +
+      "</form>"
+    );
+
+    const isoSel = document.getElementById("hw-edit-iso");
+    if (isoSel) {
+      isoSel.value = getEffectiveVMISO(vm);
+    }
+
+    document.getElementById("modal-cancel").addEventListener("click", closeModal);
+    const modalEject = document.getElementById("modal-eject-iso");
+    if (modalEject) {
+      modalEject.addEventListener("click", () => {
+        closeModal();
+        ejectVMISO(vm);
+      });
+    }
+    document.getElementById("form-hw-edit").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const payload = {};
+      if (hwKey === "cores") payload.smp = Number(fd.get("smp"));
+      else if (hwKey === "memory") payload.ram = String(fd.get("ram") || "").trim();
+      else if (hwKey === "disk") payload.disk_size = String(fd.get("disk_size") || "").trim();
+      else if (hwKey === "iso") payload.iso = normalizeISOValue(fd.get("iso") || "", state.isos);
+      else if (hwKey === "net0") payload.ssh_port = Number(fd.get("ssh_port"));
+      else if (hwKey === "bios") payload.boot = String(fd.get("boot") || "").trim();
+
+      closeModal();
+      state.busy = true;
+      renderToolbarAndTabs();
+      renderContent();
+      try {
+        const res = await apiJSON("/api/vms/" + vm.vmid_formatted, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (res && res.task) pushLocalTask(res.task);
+        if (hwKey === "iso") {
+          const savedISO = normalizeISOValue((res && res.vm && res.vm.iso) !== undefined ? res.vm.iso : payload.iso, state.isos);
+          state.vmISOSelection[vm.vmid] = { value: savedISO, dirty: false, promise: null };
+          showBanner(
+            savedISO
+              ? t("web.banner.iso_set", { vmid: vm.vmid_formatted, iso: savedISO })
+              : t("web.banner.iso_ejected", { vmid: vm.vmid_formatted }),
+            false
+          );
+        } else {
+          showBanner(t("web.hw.updated", { vmid: vm.vmid_formatted }), false);
+        }
+        await refreshAll(true);
+      } catch (err) {
+        if (err && err.task) pushLocalTask(err.task);
+        showBanner(
+          hwKey === "iso"
+            ? t("web.err.save_iso", { vmid: vm.vmid_formatted, err: err.message })
+            : t("web.err.update_hw", { vmid: vm.vmid_formatted, err: err.message }),
+          true
+        );
+      } finally {
+        state.busy = false;
+        renderToolbarAndTabs();
+        renderContent();
+      }
+    });
+  }
+
+  // Tab 3: Logs (live/recent QEMU & boot logs)
+  function renderVMLogs(vm) {
     const logObj = state.logsCache;
     const content = logObj && logObj.exists
       ? (logObj.content || t("web.console.empty_log"))
       : t("web.console.no_log", { vmid: vm.vmid_formatted, file: vm.log_file });
 
-    const viewKey = "vm-console:" + vm.vmid + ":" + state.lang;
+    const viewKey = "vm-logs:" + vm.vmid + ":" + state.lang;
     let pre = document.getElementById("log-pre");
     if (els.content.dataset.viewKey !== viewKey || !pre) {
       els.content.dataset.viewKey = viewKey;
       els.content._lastHTML = null;
       els.content.innerHTML =
-        '<div class="panel">' +
-          '<div class="panel-header log-toolbar">' +
-            '<span>' + esc(t("web.console.title")) + ' — <code class="mono">' + esc(vm.log_file) + "</code></span>" +
+        '<div class="panel log-panel">' +
+          '<div class="panel-header">' +
+            '<span>' + esc(t("web.console.title")) + ' — <code class="mono" style="color:var(--text);">' + esc(vm.log_file) + "</code></span>" +
             '<div style="display:flex;gap:8px;align-items:center;">' +
-              '<label style="font-size:12px;font-weight:400;color:var(--text-muted);display:flex;align-items:center;gap:4px;">' +
+              '<label style="font-size:12px;font-weight:400;color:var(--text-muted);display:flex;align-items:center;gap:4px;cursor:pointer;">' +
                 '<input type="checkbox" id="chk-log-follow"' + (state.autoRefreshLogs ? " checked" : "") + "> " + esc(t("web.console.auto_refresh")) +
               "</label>" +
               '<button type="button" class="btn btn-sm" id="btn-reload-log">' + esc(t("web.console.reload_log")) + "</button>" +
-              '<button type="button" class="btn btn-sm btn-accent" id="btn-console-spice">' + esc(t("web.vm.open_spice_vv")) + "</button>" +
             "</div>" +
           "</div>" +
           '<pre class="log-pre" id="log-pre"></pre>' +
@@ -1113,19 +1460,9 @@
       });
       document.getElementById("btn-reload-log").addEventListener("click", async () => {
         await loadCurrentLogs();
-        renderVMConsole(vm);
+        const cur = currentVM();
+        if (cur && state.activeTab === "logs") renderVMLogs(cur);
       });
-      document.getElementById("btn-console-spice").addEventListener("click", () => {
-        openSpiceConsole(currentVM() || vm);
-      });
-    }
-
-    const btnSpice = document.getElementById("btn-console-spice");
-    if (btnSpice) {
-      btnSpice.disabled = state.busy || !vm.running;
-      btnSpice.title = vm.running
-        ? t("web.console.download_vv_title", { url: spiceEndpointURL(vm) })
-        : t("web.toolbar.connect_stopped_title");
     }
 
     if (pre && pre.textContent !== content) {
@@ -1134,7 +1471,73 @@
     }
   }
 
+  // 4. Bottom Collapsible Task Panel
+  function renderTasks() {
+    const list = Array.isArray(state.tasks) ? state.tasks : [];
+    if (els.taskCount) {
+      els.taskCount.textContent = String(list.length);
+    }
+
+    if (els.taskLatest) {
+      if (list.length === 0) {
+        setHTMLIfChanged(els.taskLatest, "");
+      } else {
+        const latest = list[0];
+        const stCls = latest.ok ? "task-ok" : "task-err";
+        const stTxt = latest.ok ? "OK" : latest.status;
+        setHTMLIfChanged(
+          els.taskLatest,
+          '<span>' + esc(latest.description) + ': </span><span class="' + stCls + '">' + esc(stTxt) + "</span>"
+        );
+      }
+    }
+
+    if (!els.taskTbody) return;
+    if (list.length === 0) {
+      setHTMLIfChanged(
+        els.taskTbody,
+        '<tr><td colspan="5" style="color:var(--text-muted);font-style:italic;cursor:default;">' +
+          esc(t("web.tasks.empty")) +
+        "</td></tr>"
+      );
+      return;
+    }
+
+    let rows = "";
+    for (let i = 0; i < list.length; i++) {
+      const tk = list[i];
+      const stCls = tk.ok ? "task-ok" : "task-err";
+      rows +=
+        '<tr data-task-idx="' + i + '">' +
+          '<td class="mono">' + esc(formatTimestamp(tk.starttime)) + "</td>" +
+          '<td class="mono">' + esc(formatTimestamp(tk.endtime)) + "</td>" +
+          '<td class="mono">' + esc(tk.node || "-") + "</td>" +
+          "<td>" + esc(tk.description || tk.action) + "</td>" +
+          '<td class="mono ' + stCls + '">' + esc(tk.status || (tk.ok ? "OK" : "ERROR")) + "</td>" +
+        "</tr>";
+    }
+    setHTMLIfChanged(els.taskTbody, rows);
+  }
+
+  function openTaskDetailModal(task) {
+    if (!task) return;
+    const out = task.output ? task.output : task.status;
+    openModal(
+      t("web.tasks.detail_title", { desc: task.description || task.action }),
+      '<div class="status-list" style="border:1px solid var(--border);margin-bottom:10px;">' +
+        '<div class="status-row"><div class="status-key">' + esc(t("web.tasks.col_node")) + '</div><div class="status-val mono">' + esc(task.node || "-") + "</div></div>" +
+        '<div class="status-row"><div class="status-key">' + esc(t("web.tasks.col_start")) + '</div><div class="status-val mono">' + esc(formatTimestamp(task.starttime)) + "</div></div>" +
+        '<div class="status-row"><div class="status-key">' + esc(t("web.tasks.col_end")) + '</div><div class="status-val mono">' + esc(formatTimestamp(task.endtime)) + "</div></div>" +
+        '<div class="status-row"><div class="status-key">' + esc(t("web.tasks.col_status")) + '</div><div class="status-val mono ' + (task.ok ? "task-ok" : "task-err") + '">' + esc(task.status) + "</div></div>" +
+      "</div>" +
+      (out ? '<pre class="log-pre" style="min-height:110px;max-height:240px;border:1px solid var(--border);">' + esc(out) + "</pre>" : "") +
+      '<div class="modal-actions"><button type="button" class="btn" id="modal-cancel">' + esc(t("web.common.close")) + "</button></div>"
+    );
+    document.getElementById("modal-cancel").addEventListener("click", closeModal);
+  }
+
   async function runVMAction(vmidStr, action, bodyObj) {
+    closeStopMenu();
     state.busy = true;
     renderToolbarAndTabs();
     try {
@@ -1143,9 +1546,11 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(bodyObj || {}),
       });
+      if (res && res.task) pushLocalTask(res.task);
       showBanner((state.lang === "en" && res.output) || t("web.banner.action_done", { action: action, vmid: vmidStr }), false);
       await refreshAll(true);
     } catch (err) {
+      if (err && err.task) pushLocalTask(err.task);
       showBanner(t("web.err.action_failed", { action: action, vmid: vmidStr, err: err.message }), true);
     } finally {
       state.busy = false;
@@ -1162,6 +1567,10 @@
   function closeModal() {
     els.modalBackdrop.classList.add("hidden");
     els.modalBody.innerHTML = "";
+  }
+
+  function closeStopMenu() {
+    if (els.stopMenu) els.stopMenu.classList.add("hidden");
   }
 
   function copyText(text, btn) {
@@ -1226,27 +1635,10 @@
     link.remove();
   }
 
-  function openSSHModal(vm) {
-    const sshHost = vm.ssh_bind && vm.ssh_bind !== "0.0.0.0" ? vm.ssh_bind : "127.0.0.1";
-    const sshUser = vm.ssh_user || (state.host && state.host.default_ssh_user) || "artisan";
-    const cliSSH = "lab connect ssh " + vm.vmid_formatted;
-    const rawSSH = "ssh -p " + vm.ssh_port + " " + sshUser + "@" + sshHost;
-
-    openModal(t("web.ssh.title", { vmid: vm.vmid_formatted, name: vm.name }),
-      '<p style="margin-top:0;color:var(--text-muted);">' + esc(t("web.ssh.desc")) + "</p>" +
-      '<div class="cmd-box"><code class="mono">' + esc(cliSSH) + '</code><button type="button" class="btn btn-sm btn-accent" data-copy="' + esc(cliSSH) + '">' + esc(t("web.common.copy")) + "</button></div>" +
-      '<div class="cmd-box"><code class="mono">' + esc(rawSSH) + '</code><button type="button" class="btn btn-sm" data-copy="' + esc(rawSSH) + '">' + esc(t("web.common.copy")) + "</button></div>" +
-      '<div class="modal-actions"><button type="button" class="btn" id="modal-cancel">' + esc(t("web.common.close")) + "</button></div>"
-    );
-
-    els.modalBody.querySelectorAll("[data-copy]").forEach((btn) => {
-      btn.addEventListener("click", () => copyText(btn.getAttribute("data-copy"), btn));
-    });
-    document.getElementById("modal-cancel").addEventListener("click", closeModal);
-  }
-
   function openStopModal(vm) {
-    openModal(t("web.stop.title", { vmid: vm.vmid_formatted, name: vm.name }),
+    closeStopMenu();
+    openModal(
+      t("web.stop.title", { vmid: vm.vmid_formatted, name: vm.name }),
       '<p style="margin-top:0;">' + esc(t("web.stop.prompt", { vmid: vm.vmid_formatted })) + "</p>" +
       '<div class="modal-actions">' +
         '<button type="button" class="btn" id="modal-cancel">' + esc(t("web.common.cancel")) + "</button>" +
@@ -1265,11 +1657,13 @@
     });
   }
 
-  function openDestroyModal(vm) {
+  function openDeleteModal(vm) {
+    closeStopMenu();
     const runningWarn = vm.running
       ? '<p style="color:var(--amber);">' + esc(t("web.destroy.running_warn", { pid: vm.pid })) + "</p>"
       : "";
-    openModal(t("web.destroy.title", { vmid: vm.vmid_formatted, name: vm.name }),
+    openModal(
+      t("web.destroy.title", { vmid: vm.vmid_formatted, name: vm.name }),
       '<p style="margin-top:0;">' + esc(t("web.destroy.prompt", { vmid: vm.vmid_formatted, arch: vm.arch, profile: vm.profile })) + "</p>" +
       runningWarn +
       '<div class="modal-actions">' +
@@ -1285,12 +1679,13 @@
       try {
         const url = "/api/vms/" + vm.vmid_formatted + (vm.running ? "?force=1" : "");
         const res = await apiJSON(url, { method: "DELETE" });
+        if (res && res.task) pushLocalTask(res.task);
         showBanner((state.lang === "en" && res.output) || t("web.banner.destroyed", { vmid: vm.vmid_formatted }), false);
         delete state.vmISOSelection[vm.vmid];
-        state.selectedType = "host";
         state.selectedVMID = null;
         await refreshAll(true);
       } catch (err) {
+        if (err && err.task) pushLocalTask(err.task);
         showBanner(t("web.err.destroy_failed", { vmid: vm.vmid_formatted, err: err.message }), true);
       } finally {
         state.busy = false;
@@ -1300,6 +1695,7 @@
   }
 
   function openCreateModal(prefillArch, prefillISO) {
+    closeStopMenu();
     const archs = (state.host && state.host.archs) || [];
     const defaultArch = prefillArch || (state.host ? state.host.host_arch : "amd64");
 
@@ -1314,7 +1710,8 @@
     const normPrefillISO = normalizeISOValue(prefillISO, state.isos);
     const isoOpts = buildISOOptionsHTML(state.isos, normPrefillISO, t("web.create.no_iso"));
 
-    openModal(t("web.create.title"),
+    openModal(
+      t("web.create.title"),
       '<form id="form-create-vm">' +
         '<div class="form-grid">' +
           '<div class="form-group">' +
@@ -1350,20 +1747,18 @@
           "<label>" + esc(t("web.create.iso")) + "</label>" +
           '<select class="form-control" name="iso" id="create-iso">' + isoOpts + "</select>" +
         "</div>" +
-        '<label style="display:flex;align-items:center;gap:7px;font-size:12px;margin-top:4px;">' +
+        '<label style="display:flex;align-items:center;gap:7px;font-size:12px;margin-top:4px;cursor:pointer;">' +
           '<input type="checkbox" name="start_after_create"' + (normPrefillISO ? " checked" : "") + "> " + esc(t("web.create.start_after")) +
         "</label>" +
         '<div class="modal-actions">' +
           '<button type="button" class="btn" id="modal-cancel">' + esc(t("web.common.cancel")) + "</button>" +
-          '<button type="submit" class="btn btn-accent">' + esc(t("web.create.submit")) + "</button>" +
+          '<button type="submit" class="btn btn-primary">' + esc(t("web.create.submit")) + "</button>" +
         "</div>" +
       "</form>"
     );
 
     const createIsoSel = document.getElementById("create-iso");
-    if (createIsoSel) {
-      createIsoSel.value = normPrefillISO;
-    }
+    if (createIsoSel) createIsoSel.value = normPrefillISO;
 
     const archSel = document.getElementById("create-arch");
     const vmidInput = document.getElementById("create-vmid");
@@ -1401,6 +1796,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
+        if (res && res.task) pushLocalTask(res.task);
         if (res.vmid) {
           const savedISO = normalizeISOValue((res.vm && res.vm.iso) !== undefined ? res.vm.iso : payload.iso, state.isos);
           state.vmISOSelection[res.vmid] = { value: savedISO, dirty: false, promise: null };
@@ -1409,6 +1805,7 @@
         showBanner((state.lang === "en" && res.output) || t("web.banner.created", { vmid: vmidFmt }), false);
         await refreshAll(true);
         if (res.vmid) {
+          state.userSelectedNode = true;
           state.selectedType = "vm";
           state.selectedVMID = res.vmid;
           state.activeTab = "summary";
@@ -1417,6 +1814,7 @@
           renderContent();
         }
       } catch (err) {
+        if (err && err.task) pushLocalTask(err.task);
         showBanner(t("web.err.create_failed", { err: err.message }), true);
       } finally {
         state.busy = false;
@@ -1425,7 +1823,7 @@
     });
   }
 
-  // Event Listeners
+  // Event Bindings
   if (els.langSelect) {
     els.langSelect.addEventListener("change", async () => {
       const chosen = matchSupportedLocale(els.langSelect.value) || "en";
@@ -1441,42 +1839,63 @@
   });
   els.actStart.addEventListener("click", () => {
     const vm = currentVM();
-    if (vm) startVMWithSelectedISO(vm);
+    if (vm) runVMAction(vm.vmid_formatted, "start", {});
   });
   els.actStop.addEventListener("click", () => {
     const vm = currentVM();
     if (vm) openStopModal(vm);
   });
-  els.actReboot.addEventListener("click", () => {
+  els.actStopCaret.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    if (els.stopMenu) els.stopMenu.classList.toggle("hidden");
+  });
+  els.menuShutdown.addEventListener("click", () => {
+    const vm = currentVM();
+    if (vm) runVMAction(vm.vmid_formatted, "stop", { force: false });
+  });
+  els.menuReboot.addEventListener("click", () => {
     const vm = currentVM();
     if (vm) runVMAction(vm.vmid_formatted, "reboot", {});
   });
-  els.actConnect.addEventListener("click", () => {
+  els.menuForceStop.addEventListener("click", () => {
+    const vm = currentVM();
+    if (vm) runVMAction(vm.vmid_formatted, "stop", { force: true });
+  });
+  els.actConsole.addEventListener("click", () => {
     const vm = currentVM();
     if (vm) openSpiceConsole(vm);
   });
-  els.actSSH.addEventListener("click", () => {
+  els.actDelete.addEventListener("click", () => {
     const vm = currentVM();
-    if (vm) openSSHModal(vm);
+    if (vm) openDeleteModal(vm);
   });
-  els.actDestroy.addEventListener("click", () => {
-    const vm = currentVM();
-    if (vm) openDestroyModal(vm);
+
+  document.addEventListener("click", (ev) => {
+    if (els.stopMenu && !els.stopMenu.classList.contains("hidden")) {
+      if (!ev.target.closest("#stop-split-wrap")) {
+        closeStopMenu();
+      }
+    }
   });
 
   els.tree.addEventListener("click", async (ev) => {
-    const item = ev.target.closest(".tree-item");
+    const toggleCaret = ev.target.closest("[data-toggle-tree]");
+    if (toggleCaret) {
+      ev.stopPropagation();
+      state.treeExpanded = !state.treeExpanded;
+      renderTree();
+      return;
+    }
+    const item = ev.target.closest("[data-select]");
     if (!item) return;
+    state.userSelectedNode = true;
     const sel = item.dataset.select;
     if (sel === "vm") {
       state.selectedType = "vm";
       state.selectedVMID = Number(item.dataset.vmid);
-      if (state.activeTab === "console") {
+      if (state.activeTab === "logs") {
         await loadCurrentLogs();
       }
-    } else if (sel === "storage") {
-      state.selectedType = "storage";
-      state.selectedVMID = null;
     } else {
       state.selectedType = "host";
       state.selectedVMID = null;
@@ -1490,7 +1909,7 @@
     const btn = ev.target.closest(".tab-btn");
     if (!btn) return;
     state.activeTab = btn.dataset.tab;
-    if (state.activeTab === "console") {
+    if (state.activeTab === "logs") {
       await loadCurrentLogs();
     }
     renderToolbarAndTabs();
@@ -1507,16 +1926,44 @@
     }
     const btnArch = ev.target.closest("[data-create-arch]");
     if (btnArch) {
-      openCreateModal(btnArch.getAttribute("data-create-arch") || "", btnArch.getAttribute("data-create-iso") || "");
+      openCreateModal(btnArch.getAttribute("data-create-arch") || "", "");
     }
   });
+
+  if (els.taskToggle) {
+    els.taskToggle.addEventListener("click", () => setTasksCollapsed(!state.tasksCollapsed));
+    els.taskToggle.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        setTasksCollapsed(!state.tasksCollapsed);
+      }
+    });
+  }
+
+  if (els.taskTbody) {
+    els.taskTbody.addEventListener("click", (ev) => {
+      const tr = ev.target.closest("[data-task-idx]");
+      if (!tr) return;
+      const idx = Number(tr.getAttribute("data-task-idx"));
+      if (!Number.isNaN(idx) && state.tasks[idx]) {
+        openTaskDetailModal(state.tasks[idx]);
+      }
+    });
+  }
 
   els.modalClose.addEventListener("click", closeModal);
   els.modalBackdrop.addEventListener("click", (ev) => {
     if (ev.target === els.modalBackdrop) closeModal();
   });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && !els.modalBackdrop.classList.contains("hidden")) {
+      closeModal();
+    }
+  });
 
   (async function init() {
+    loadTasksCollapsedPref();
+    setTasksCollapsed(state.tasksCollapsed);
     const initialLang = detectInitialLocale();
     await loadLocale(initialLang, false);
     await refreshAll(false);

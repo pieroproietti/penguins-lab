@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"io/fs"
 	"net"
@@ -58,14 +59,35 @@ type HostArchInfo struct {
 // HostResponse is the JSON payload for GET /api/host.
 type HostResponse struct {
 	Hostname       string         `json:"hostname"`
+	Status         string         `json:"status"`
 	HostArch       string         `json:"host_arch"`
 	GOARCH         string         `json:"goarch"`
 	CPUs           int            `json:"cpus"`
+	CPU            float64        `json:"cpu"`
+	Mem            int64          `json:"mem"`
+	MaxMem         int64          `json:"maxmem"`
+	Uptime         int64          `json:"uptime"`
 	KVMDevice      string         `json:"kvm_device"`
 	KVMAvailable   bool           `json:"kvm_available"`
 	LabDir         string         `json:"lab_dir"`
 	DefaultSSHUser string         `json:"default_ssh_user"`
 	Archs          []HostArchInfo `json:"archs"`
+}
+
+// TaskEntry records a recent VM action for the Proxmox-style bottom task panel (`GET /api/tasks`).
+type TaskEntry struct {
+	ID          string `json:"id"`
+	Type        string `json:"type"`
+	Action      string `json:"action"`
+	VMID        int    `json:"vmid,omitempty"`
+	VMIDText    string `json:"vmid_formatted,omitempty"`
+	Node        string `json:"node"`
+	Description string `json:"description"`
+	StartTime   int64  `json:"starttime"`
+	EndTime     int64  `json:"endtime"`
+	Status      string `json:"status"`
+	OK          bool   `json:"ok"`
+	Output      string `json:"output,omitempty"`
 }
 
 // ActionResponse is the standard JSON response for VM lifecycle actions.
@@ -78,6 +100,7 @@ type ActionResponse struct {
 	Output  string       `json:"output,omitempty"`
 	Error   string       `json:"error,omitempty"`
 	VM      *vm.VMStatus `json:"vm,omitempty"`
+	Task    *TaskEntry   `json:"task,omitempty"`
 }
 
 // LogsResponse holds the serial/console log of a VM.
@@ -108,13 +131,26 @@ type startVMRequest struct {
 }
 
 type updateVMRequest struct {
-	ISO *string `json:"iso"`
+	SMP      *int    `json:"smp,omitempty"`
+	Cores    *int    `json:"cores,omitempty"`
+	RAM      *string `json:"ram,omitempty"`
+	DiskSize *string `json:"disk_size,omitempty"`
+	ISO      *string `json:"iso,omitempty"`
+	SSHPort  *int    `json:"ssh_port,omitempty"`
+	Boot     *string `json:"boot,omitempty"`
 }
 
 type stopVMRequest struct {
 	Force          bool `json:"force"`
 	TimeoutSeconds int  `json:"timeout_seconds"`
 }
+
+type cdromVMRequest struct {
+	ISO   string `json:"iso"`
+	Eject bool   `json:"eject"`
+}
+
+const maxRecordedTasks = 100
 
 // Server exposes the REST API and Proxmox-style Web UI embedded in the `lab` binary.
 type Server struct {
@@ -123,7 +159,11 @@ type Server struct {
 	goArch      string
 	kvmPath     string
 	diskCreator func(diskPath, size string, out io.Writer) error
+	indexHTML   []byte
 	opMu        sync.Mutex
+	tasksMu     sync.Mutex
+	taskSeq     uint64
+	tasks       []TaskEntry
 	handler     http.Handler
 }
 
@@ -142,6 +182,10 @@ func NewServer(paths config.Paths, opts Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("embedded static assets: %w", err)
 	}
+	indexRaw, err := fs.ReadFile(staticSub, "index.html")
+	if err != nil {
+		return nil, fmt.Errorf("embedded index.html: %w", err)
+	}
 
 	s := &Server{
 		paths:       paths,
@@ -149,17 +193,25 @@ func NewServer(paths config.Paths, opts Options) (*Server, error) {
 		goArch:      rawArch,
 		kvmPath:     kvmPath,
 		diskCreator: opts.DiskCreator,
+		indexHTML:   indexRaw,
 	}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", s.handleIndex)
+	mux.HandleFunc("GET /index.html", s.handleIndex)
 	mux.HandleFunc("GET /api/i18n/{lang}", s.handleI18n)
 	mux.HandleFunc("GET /api/i18n", s.handleI18n)
 	mux.HandleFunc("GET /api/host", s.handleHost)
 	mux.HandleFunc("GET /api/vms", s.handleListVMs)
 	mux.HandleFunc("GET /api/isos", s.handleListISOs)
+	mux.HandleFunc("GET /api/tasks", s.handleListTasks)
 	mux.HandleFunc("POST /api/vms", s.handleCreateVM)
 	mux.HandleFunc("PATCH /api/vms/{vmid}", s.handleUpdateVM)
 	mux.HandleFunc("PUT /api/vms/{vmid}", s.handleUpdateVM)
+	mux.HandleFunc("POST /api/vms/{vmid}/cdrom", s.handleVMCDROM)
+	mux.HandleFunc("PUT /api/vms/{vmid}/cdrom", s.handleVMCDROM)
+	mux.HandleFunc("DELETE /api/vms/{vmid}/cdrom", s.handleVMEjectCDROM)
+	mux.HandleFunc("POST /api/vms/{vmid}/cdrom/eject", s.handleVMEjectCDROM)
 	mux.HandleFunc("POST /api/vms/{vmid}/start", s.handleStartVM)
 	mux.HandleFunc("POST /api/vms/{vmid}/stop", s.handleStopVM)
 	mux.HandleFunc("POST /api/vms/{vmid}/reboot", s.handleRebootVM)
@@ -228,6 +280,20 @@ func ListenAndServe(paths config.Paths, opts Options, out io.Writer) error {
 	}
 }
 
+func (s *Server) handleIndex(w http.ResponseWriter, _ *http.Request) {
+	title := html.EscapeString(s.nodeName() + ": lab")
+	page := string(s.indexHTML)
+	if start := strings.Index(page, "<title>"); start >= 0 {
+		if end := strings.Index(page[start:], "</title>"); end >= 0 {
+			page = page[:start] + "<title>" + title + "</title>" + page[start+end+len("</title>"):]
+		}
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, page)
+}
+
 func (s *Server) handleNotFoundAPI(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: "API endpoint not found"})
 }
@@ -237,11 +303,119 @@ func (s *Server) handleI18n(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, i18n.Catalog(lang))
 }
 
-func (s *Server) handleHost(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) nodeName() string {
 	hostname, err := os.Hostname()
-	if err != nil || hostname == "" {
-		hostname = "penguins-host"
+	if err != nil || strings.TrimSpace(hostname) == "" {
+		return "penguins-host"
 	}
+	return hostname
+}
+
+func (s *Server) recordTask(taskType, action string, vmid int, desc string, started time.Time, err error, output string) TaskEntry {
+	now := time.Now()
+	if started.IsZero() {
+		started = now
+	}
+	status := "OK"
+	ok := true
+	if err != nil {
+		ok = false
+		status = "ERROR: " + err.Error()
+	}
+	vmidText := ""
+	if vmid > 0 {
+		vmidText = config.FormatVMID(vmid)
+	}
+	node := s.nodeName()
+
+	s.tasksMu.Lock()
+	s.taskSeq++
+	seq := s.taskSeq
+	entry := TaskEntry{
+		ID:          fmt.Sprintf("UPID:%s:%08X:%s:%s", node, seq, taskType, vmidText),
+		Type:        taskType,
+		Action:      action,
+		VMID:        vmid,
+		VMIDText:    vmidText,
+		Node:        node,
+		Description: desc,
+		StartTime:   started.Unix(),
+		EndTime:     now.Unix(),
+		Status:      status,
+		OK:          ok,
+		Output:      output,
+	}
+	s.tasks = append(s.tasks, entry)
+	if len(s.tasks) > maxRecordedTasks {
+		s.tasks = append([]TaskEntry(nil), s.tasks[len(s.tasks)-maxRecordedTasks:]...)
+	}
+	s.tasksMu.Unlock()
+	return entry
+}
+
+func (s *Server) handleListTasks(w http.ResponseWriter, _ *http.Request) {
+	s.tasksMu.Lock()
+	out := make([]TaskEntry, len(s.tasks))
+	for i := range s.tasks {
+		out[i] = s.tasks[len(s.tasks)-1-i]
+	}
+	s.tasksMu.Unlock()
+	writeJSON(w, http.StatusOK, out)
+}
+
+func inspectHostMetrics(numCPU int) (uptimeSec int64, cpuRatio float64, usedMem, maxMem int64) {
+	if upRaw, err := os.ReadFile("/proc/uptime"); err == nil {
+		fields := strings.Fields(string(upRaw))
+		if len(fields) > 0 {
+			if up, pErr := strconv.ParseFloat(fields[0], 64); pErr == nil && up > 0 {
+				uptimeSec = int64(up)
+			}
+		}
+	}
+	if loadRaw, err := os.ReadFile("/proc/loadavg"); err == nil && numCPU > 0 {
+		fields := strings.Fields(string(loadRaw))
+		if len(fields) > 0 {
+			if l1, pErr := strconv.ParseFloat(fields[0], 64); pErr == nil && l1 >= 0 {
+				cpuRatio = l1 / float64(numCPU)
+				if cpuRatio > 1 {
+					cpuRatio = 1
+				}
+				cpuRatio = float64(int(cpuRatio*1000+0.5)) / 1000
+			}
+		}
+	}
+	if memRaw, err := os.ReadFile("/proc/meminfo"); err == nil {
+		var totalKB, availKB int64
+		var hasAvail bool
+		for _, line := range strings.Split(string(memRaw), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 2 {
+				continue
+			}
+			val, pErr := strconv.ParseInt(fields[1], 10, 64)
+			if pErr != nil {
+				continue
+			}
+			switch fields[0] {
+			case "MemTotal:":
+				totalKB = val
+			case "MemAvailable:":
+				availKB = val
+				hasAvail = true
+			}
+		}
+		if totalKB > 0 {
+			maxMem = totalKB * 1024
+			if hasAvail && availKB <= totalKB {
+				usedMem = (totalKB - availKB) * 1024
+			}
+		}
+	}
+	return uptimeSec, cpuRatio, usedMem, maxMem
+}
+
+func (s *Server) handleHost(w http.ResponseWriter, _ *http.Request) {
+	hostname := s.nodeName()
 
 	archNames, err := config.ListArchs(s.paths)
 	if err != nil {
@@ -291,11 +465,19 @@ func (s *Server) handleHost(w http.ResponseWriter, _ *http.Request) {
 		})
 	}
 
+	numCPU := runtime.NumCPU()
+	uptimeSec, cpuRatio, usedMem, maxMem := inspectHostMetrics(numCPU)
+
 	writeJSON(w, http.StatusOK, HostResponse{
 		Hostname:       hostname,
+		Status:         "online",
 		HostArch:       s.hostArch,
 		GOARCH:         s.goArch,
-		CPUs:           runtime.NumCPU(),
+		CPUs:           numCPU,
+		CPU:            cpuRatio,
+		Mem:            usedMem,
+		MaxMem:         maxMem,
+		Uptime:         uptimeSec,
 		KVMDevice:      s.kvmPath,
 		KVMAvailable:   kvmAvail,
 		LabDir:         s.paths.LabDir,
@@ -335,6 +517,7 @@ func (s *Server) handleCreateVM(w http.ResponseWriter, r *http.Request) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
+	started := time.Now()
 	var outBuf bytes.Buffer
 	inst, err := vm.Create(s.paths, vm.CreateOptions{
 		Arch:        req.Arch,
@@ -348,16 +531,25 @@ func (s *Server) handleCreateVM(w http.ResponseWriter, r *http.Request) {
 		DiskCreator: s.diskCreator,
 	}, &outBuf)
 	if err != nil {
+		outStr := strings.TrimSpace(outBuf.String())
+		desc := fmt.Sprintf("Create VM (%s/%s)", strings.TrimSpace(req.Arch), strings.TrimSpace(req.Profile))
+		task := s.recordTask("qmcreate", "create", req.VMID, desc, started, err, outStr)
 		writeJSON(w, http.StatusBadRequest, ActionResponse{
 			OK:     false,
 			Error:  err.Error(),
-			Output: strings.TrimSpace(outBuf.String()),
+			Output: outStr,
+			Task:   &task,
 		})
 		return
 	}
 
 	action := "create"
+	createOut := strings.TrimSpace(outBuf.String())
+	createDesc := fmt.Sprintf("VM %s (%s-%s) - Create", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+	task := s.recordTask("qmcreate", "create", inst.VMID, createDesc, started, nil, createOut)
+
 	if req.StartAfterCreate {
+		startTime := time.Now()
 		if startErr := vm.Start(s.paths, vm.StartOptions{
 			Instance:  inst,
 			ISOArg:    req.ISO,
@@ -365,6 +557,9 @@ func (s *Server) handleCreateVM(w http.ResponseWriter, r *http.Request) {
 			HostArch:  s.hostArch,
 			KVMPath:   s.kvmPath,
 		}, &outBuf, &outBuf); startErr != nil {
+			outStr := strings.TrimSpace(outBuf.String())
+			startDesc := fmt.Sprintf("VM %s (%s-%s) - Start", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+			startTask := s.recordTask("qmstart", "start", inst.VMID, startDesc, startTime, startErr, outStr)
 			writeJSON(w, http.StatusConflict, ActionResponse{
 				OK:      false,
 				VMID:    inst.VMID,
@@ -372,11 +567,14 @@ func (s *Server) handleCreateVM(w http.ResponseWriter, r *http.Request) {
 				Profile: inst.Profile,
 				Action:  "create+start",
 				Error:   startErr.Error(),
-				Output:  strings.TrimSpace(outBuf.String()),
+				Output:  outStr,
+				Task:    &startTask,
 			})
 			return
 		}
 		action = "create+start"
+		startDesc := fmt.Sprintf("VM %s (%s-%s) - Start", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+		task = s.recordTask("qmstart", "start", inst.VMID, startDesc, startTime, nil, strings.TrimSpace(outBuf.String()))
 	}
 
 	var createdStatus *vm.VMStatus
@@ -397,6 +595,7 @@ func (s *Server) handleCreateVM(w http.ResponseWriter, r *http.Request) {
 		Action:  action,
 		Output:  strings.TrimSpace(outBuf.String()),
 		VM:      createdStatus,
+		Task:    &task,
 	})
 }
 
@@ -413,6 +612,22 @@ func (s *Server) lookupVMStatus(vmid int) *vm.VMStatus {
 	return nil
 }
 
+func updateErrorStatus(err error) int {
+	if errors.Is(err, vm.ErrVMRunning) || errors.Is(err, vm.ErrQMPTrayLocked) || errors.Is(err, vm.ErrQMPUnavailable) {
+		return http.StatusConflict
+	}
+	return http.StatusBadRequest
+}
+
+func (s *Server) isVMRunning(inst config.VMInstance) bool {
+	archCfg, err := config.LoadArch(s.paths, inst.Arch)
+	if err != nil {
+		return false
+	}
+	_, _, running := vm.GetRunningState(s.paths, inst, archCfg)
+	return running
+}
+
 func (s *Server) handleUpdateVM(w http.ResponseWriter, r *http.Request) {
 	id, ok := parsePathVMID(w, r)
 	if !ok {
@@ -427,33 +642,69 @@ func (s *Server) handleUpdateVM(w http.ResponseWriter, r *http.Request) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
+	started := time.Now()
 	inst, err := config.ResolveVMID(s.paths, id)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
 		return
 	}
 
-	if req.ISO != nil {
-		updated, setErr := vm.SetISO(s.paths, inst, *req.ISO, s.paths.LabDir)
-		if setErr != nil {
-			writeJSON(w, http.StatusBadRequest, ActionResponse{
-				OK:    false,
-				VMID:  inst.VMID,
-				Error: setErr.Error(),
-			})
-			return
+	smpPtr := req.SMP
+	if smpPtr == nil && req.Cores != nil {
+		smpPtr = req.Cores
+	}
+	onlyISO := req.ISO != nil && smpPtr == nil && req.RAM == nil && req.DiskSize == nil && req.SSHPort == nil && req.Boot == nil
+	wasRunning := s.isVMRunning(inst)
+
+	isEject := onlyISO && (strings.TrimSpace(*req.ISO) == "" || strings.EqualFold(strings.TrimSpace(*req.ISO), "none"))
+	desc := fmt.Sprintf("VM %s (%s-%s) - Configure Hardware", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+	if onlyISO {
+		if isEject {
+			desc = fmt.Sprintf("VM %s (%s-%s) - CD/DVD: Eject ISO", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+		} else {
+			desc = fmt.Sprintf("VM %s (%s-%s) - CD/DVD: Mount ISO", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
 		}
-		inst = updated
 	}
 
-	msg := fmt.Sprintf("VM %s updated", config.FormatVMID(inst.VMID))
-	if req.ISO != nil {
+	updated, updErr := vm.UpdateHardware(s.paths, inst, vm.UpdateOptions{
+		SMP:      smpPtr,
+		RAM:      req.RAM,
+		DiskSize: req.DiskSize,
+		ISO:      req.ISO,
+		SSHPort:  req.SSHPort,
+		Boot:     req.Boot,
+	}, s.paths.LabDir)
+	if updErr != nil {
+		task := s.recordTask("qmconfig", "config", inst.VMID, desc, started, updErr, "")
+		writeJSON(w, updateErrorStatus(updErr), ActionResponse{
+			OK:    false,
+			VMID:  inst.VMID,
+			Error: updErr.Error(),
+			Task:  &task,
+		})
+		return
+	}
+	inst = updated
+
+	msg := fmt.Sprintf("VM %s hardware updated", config.FormatVMID(inst.VMID))
+	if onlyISO {
 		if inst.ISO == "" {
-			msg = fmt.Sprintf("VM %s: ISO cleared (UEFI disk boot)", config.FormatVMID(inst.VMID))
+			if wasRunning {
+				msg = fmt.Sprintf("VM %s: CD-ROM ISO ejected (live via QMP)", config.FormatVMID(inst.VMID))
+			} else {
+				msg = fmt.Sprintf("VM %s: ISO cleared (UEFI disk boot)", config.FormatVMID(inst.VMID))
+			}
 		} else {
-			msg = fmt.Sprintf("VM %s: ISO set to %s", config.FormatVMID(inst.VMID), inst.ISO)
+			desc = fmt.Sprintf("VM %s (%s-%s) - CD/DVD: Mount %s", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, inst.ISO)
+			if wasRunning {
+				msg = fmt.Sprintf("VM %s: ISO set to %s (live via QMP)", config.FormatVMID(inst.VMID), inst.ISO)
+			} else {
+				msg = fmt.Sprintf("VM %s: ISO set to %s", config.FormatVMID(inst.VMID), inst.ISO)
+			}
 		}
 	}
+
+	task := s.recordTask("qmconfig", "config", inst.VMID, desc, started, nil, msg)
 
 	writeJSON(w, http.StatusOK, ActionResponse{
 		OK:      true,
@@ -463,6 +714,96 @@ func (s *Server) handleUpdateVM(w http.ResponseWriter, r *http.Request) {
 		Action:  "update",
 		Output:  msg,
 		VM:      s.lookupVMStatus(inst.VMID),
+		Task:    &task,
+	})
+}
+
+func (s *Server) handleVMCDROM(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathVMID(w, r)
+	if !ok {
+		return
+	}
+	var req cdromVMRequest
+	if err := decodeJSON(r.Body, &req, false); err != nil {
+		writeJSON(w, http.StatusBadRequest, ActionResponse{OK: false, Error: err.Error()})
+		return
+	}
+	targetISO := req.ISO
+	if req.Eject {
+		targetISO = ""
+	}
+	s.applyCDROMUpdate(w, id, targetISO)
+}
+
+func (s *Server) handleVMEjectCDROM(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePathVMID(w, r)
+	if !ok {
+		return
+	}
+	s.applyCDROMUpdate(w, id, "")
+}
+
+func (s *Server) applyCDROMUpdate(w http.ResponseWriter, id int, rawISO string) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+
+	started := time.Now()
+	inst, err := config.ResolveVMID(s.paths, id)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
+		return
+	}
+
+	wasRunning := s.isVMRunning(inst)
+	trimmed := strings.TrimSpace(rawISO)
+	isEject := trimmed == "" || strings.EqualFold(trimmed, "none")
+
+	action := "cdrom-mount"
+	desc := fmt.Sprintf("VM %s (%s-%s) - CD/DVD: Mount ISO", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+	if isEject {
+		action = "cdrom-eject"
+		desc = fmt.Sprintf("VM %s (%s-%s) - CD/DVD: Eject ISO", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+	}
+
+	updated, updErr := vm.SetISO(s.paths, inst, rawISO, s.paths.LabDir)
+	if updErr != nil {
+		task := s.recordTask("qmconfig", action, inst.VMID, desc, started, updErr, "")
+		writeJSON(w, updateErrorStatus(updErr), ActionResponse{
+			OK:    false,
+			VMID:  inst.VMID,
+			Error: updErr.Error(),
+			Task:  &task,
+		})
+		return
+	}
+	inst = updated
+
+	var msg string
+	if inst.ISO == "" {
+		if wasRunning {
+			msg = fmt.Sprintf("VM %s: CD-ROM ISO ejected (live via QMP)", config.FormatVMID(inst.VMID))
+		} else {
+			msg = fmt.Sprintf("VM %s: ISO cleared (UEFI disk boot)", config.FormatVMID(inst.VMID))
+		}
+	} else {
+		desc = fmt.Sprintf("VM %s (%s-%s) - CD/DVD: Mount %s", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, inst.ISO)
+		if wasRunning {
+			msg = fmt.Sprintf("VM %s: ISO set to %s (live via QMP)", config.FormatVMID(inst.VMID), inst.ISO)
+		} else {
+			msg = fmt.Sprintf("VM %s: ISO set to %s", config.FormatVMID(inst.VMID), inst.ISO)
+		}
+	}
+
+	task := s.recordTask("qmconfig", action, inst.VMID, desc, started, nil, msg)
+	writeJSON(w, http.StatusOK, ActionResponse{
+		OK:      true,
+		VMID:    inst.VMID,
+		Arch:    inst.Arch,
+		Profile: inst.Profile,
+		Action:  action,
+		Output:  msg,
+		VM:      s.lookupVMStatus(inst.VMID),
+		Task:    &task,
 	})
 }
 
@@ -480,20 +821,28 @@ func (s *Server) handleStartVM(w http.ResponseWriter, r *http.Request) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
+	started := time.Now()
 	inst, err := config.ResolveVMID(s.paths, id)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
 		return
 	}
 
+	desc := fmt.Sprintf("VM %s (%s-%s) - Start", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
 	isoArg := ""
 	if req.ISO != nil {
 		updated, setErr := vm.SetISO(s.paths, inst, *req.ISO, s.paths.LabDir)
 		if setErr != nil {
-			writeJSON(w, http.StatusBadRequest, ActionResponse{
+			status := http.StatusBadRequest
+			if errors.Is(setErr, vm.ErrVMRunning) {
+				status = http.StatusConflict
+			}
+			task := s.recordTask("qmstart", "start", inst.VMID, desc, started, setErr, "")
+			writeJSON(w, status, ActionResponse{
 				OK:    false,
 				VMID:  inst.VMID,
 				Error: setErr.Error(),
+				Task:  &task,
 			})
 			return
 		}
@@ -511,23 +860,29 @@ func (s *Server) handleStartVM(w http.ResponseWriter, r *http.Request) {
 		HostArch:    s.hostArch,
 		KVMPath:     s.kvmPath,
 	}, &outBuf, &outBuf); err != nil {
+		outStr := strings.TrimSpace(outBuf.String())
+		task := s.recordTask("qmstart", "start", inst.VMID, desc, started, err, outStr)
 		writeJSON(w, http.StatusConflict, ActionResponse{
 			OK:     false,
 			VMID:   inst.VMID,
 			Error:  err.Error(),
-			Output: strings.TrimSpace(outBuf.String()),
+			Output: outStr,
+			Task:   &task,
 		})
 		return
 	}
 
+	outStr := strings.TrimSpace(outBuf.String())
+	task := s.recordTask("qmstart", "start", inst.VMID, desc, started, nil, outStr)
 	writeJSON(w, http.StatusOK, ActionResponse{
 		OK:      true,
 		VMID:    inst.VMID,
 		Arch:    inst.Arch,
 		Profile: inst.Profile,
 		Action:  "start",
-		Output:  strings.TrimSpace(outBuf.String()),
+		Output:  outStr,
 		VM:      s.lookupVMStatus(inst.VMID),
+		Task:    &task,
 	})
 }
 
@@ -545,33 +900,48 @@ func (s *Server) handleStopVM(w http.ResponseWriter, r *http.Request) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
+	started := time.Now()
 	inst, err := config.ResolveVMID(s.paths, id)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
 		return
 	}
 
+	taskType := "qmshutdown"
+	actionLabel := "Shutdown"
+	if req.Force {
+		taskType = "qmstop"
+		actionLabel = "Stop"
+	}
+	desc := fmt.Sprintf("VM %s (%s-%s) - %s", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, actionLabel)
+
 	var outBuf bytes.Buffer
 	if err := vm.Stop(s.paths, inst, vm.StopOptions{
 		Force:   req.Force,
 		Timeout: time.Duration(req.TimeoutSeconds) * time.Second,
 	}, &outBuf); err != nil {
+		outStr := strings.TrimSpace(outBuf.String())
+		task := s.recordTask(taskType, "stop", inst.VMID, desc, started, err, outStr)
 		writeJSON(w, http.StatusConflict, ActionResponse{
 			OK:     false,
 			VMID:   inst.VMID,
 			Error:  err.Error(),
-			Output: strings.TrimSpace(outBuf.String()),
+			Output: outStr,
+			Task:   &task,
 		})
 		return
 	}
 
+	outStr := strings.TrimSpace(outBuf.String())
+	task := s.recordTask(taskType, "stop", inst.VMID, desc, started, nil, outStr)
 	writeJSON(w, http.StatusOK, ActionResponse{
 		OK:      true,
 		VMID:    inst.VMID,
 		Arch:    inst.Arch,
 		Profile: inst.Profile,
 		Action:  "stop",
-		Output:  strings.TrimSpace(outBuf.String()),
+		Output:  outStr,
+		Task:    &task,
 	})
 }
 
@@ -584,30 +954,38 @@ func (s *Server) handleRebootVM(w http.ResponseWriter, r *http.Request) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
+	started := time.Now()
 	inst, err := config.ResolveVMID(s.paths, id)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
 		return
 	}
 
+	desc := fmt.Sprintf("VM %s (%s-%s) - Reboot", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
 	var outBuf bytes.Buffer
 	if err := vm.Reboot(s.paths, inst, &outBuf); err != nil {
+		outStr := strings.TrimSpace(outBuf.String())
+		task := s.recordTask("qmreboot", "reboot", inst.VMID, desc, started, err, outStr)
 		writeJSON(w, http.StatusConflict, ActionResponse{
 			OK:     false,
 			VMID:   inst.VMID,
 			Error:  err.Error(),
-			Output: strings.TrimSpace(outBuf.String()),
+			Output: outStr,
+			Task:   &task,
 		})
 		return
 	}
 
+	outStr := strings.TrimSpace(outBuf.String())
+	task := s.recordTask("qmreboot", "reboot", inst.VMID, desc, started, nil, outStr)
 	writeJSON(w, http.StatusOK, ActionResponse{
 		OK:      true,
 		VMID:    inst.VMID,
 		Arch:    inst.Arch,
 		Profile: inst.Profile,
 		Action:  "reboot",
-		Output:  strings.TrimSpace(outBuf.String()),
+		Output:  outStr,
+		Task:    &task,
 	})
 }
 
@@ -621,34 +999,42 @@ func (s *Server) handleDestroyVM(w http.ResponseWriter, r *http.Request) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
+	started := time.Now()
 	inst, err := config.ResolveVMID(s.paths, id)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, ActionResponse{OK: false, Error: err.Error()})
 		return
 	}
 
+	desc := fmt.Sprintf("VM %s (%s-%s) - Destroy", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
 	var outBuf bytes.Buffer
 	if forceStop {
 		_ = vm.Stop(s.paths, inst, vm.StopOptions{Force: true, Timeout: 3 * time.Second}, &outBuf)
 	}
 
 	if err := vm.Destroy(s.paths, inst, &outBuf); err != nil {
+		outStr := strings.TrimSpace(outBuf.String())
+		task := s.recordTask("qmdestroy", "destroy", inst.VMID, desc, started, err, outStr)
 		writeJSON(w, http.StatusConflict, ActionResponse{
 			OK:     false,
 			VMID:   inst.VMID,
 			Error:  err.Error(),
-			Output: strings.TrimSpace(outBuf.String()),
+			Output: outStr,
+			Task:   &task,
 		})
 		return
 	}
 
+	outStr := strings.TrimSpace(outBuf.String())
+	task := s.recordTask("qmdestroy", "destroy", inst.VMID, desc, started, nil, outStr)
 	writeJSON(w, http.StatusOK, ActionResponse{
 		OK:      true,
 		VMID:    inst.VMID,
 		Arch:    inst.Arch,
 		Profile: inst.Profile,
 		Action:  "destroy",
-		Output:  strings.TrimSpace(outBuf.String()),
+		Output:  outStr,
+		Task:    &task,
 	})
 }
 

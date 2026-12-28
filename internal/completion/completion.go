@@ -442,7 +442,7 @@ _lab_completions() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-    local top_cmds="completion connect create destroy help list reboot setup ssh start status stop uninstall version web"
+    local top_cmds="cdrom completion connect create destroy eject help iso list reboot setup ssh start status stop uninstall version web"
     local archs="amd64 arm64 loong64 riscv64"
 
     # Identify primary subcommand and its positional arguments (skipping global/command flags with values)
@@ -575,7 +575,7 @@ _lab_completions() {
             return 0
             ;;
 
-        reboot)
+        reboot|eject)
             if [[ "${cur}" == -* ]]; then
                 COMPREPLY=( $(compgen -W "--help -h" -- "${cur}") )
             elif [[ ${#pos_args[@]} -eq 0 ]]; then
@@ -584,6 +584,21 @@ _lab_completions() {
             elif [[ ${#pos_args[@]} -eq 1 ]] && _lab_is_arch_token "${pos_args[0]}"; then
                 local profs="$(_lab_list_profiles_for_arch "${pos_args[0]}")"
                 COMPREPLY=( $(compgen -W "${profs}" -- "${cur}") )
+            fi
+            return 0
+            ;;
+
+        cdrom|iso)
+            if [[ "${cur}" == -* ]]; then
+                COMPREPLY=( $(compgen -W "--iso --eject --help -h" -- "${cur}") )
+            elif [[ ${#pos_args[@]} -eq 0 ]]; then
+                local vmids="$(_lab_list_vmids)"
+                COMPREPLY=( $(compgen -W "${vmids} ${archs}" -- "${cur}") )
+            elif [[ ${#pos_args[@]} -eq 1 ]] && _lab_is_arch_token "${pos_args[0]}"; then
+                local profs="$(_lab_list_profiles_for_arch "${pos_args[0]}")"
+                COMPREPLY=( $(compgen -W "${profs}" -- "${cur}") )
+            else
+                _lab_complete_isos "${cur}"
             fi
             return 0
             ;;
@@ -723,11 +738,14 @@ _lab_targets() {
 _lab() {
     local -a commands
     commands=(
+        'cdrom:Insert, swap, or eject CD-ROM ISO (live or offline)'
         'completion:Generate or install shell autocompletion scripts (bash, zsh, fish)'
         'connect:Open the SPICE graphical viewer or an SSH session to a VM'
         'create:Create a new multi-architecture VM'
         'destroy:Permanently delete a VM and its <vmid>.conf'
+        'eject:Eject CD-ROM ISO from a VM (live or offline)'
         'help:Show command help'
+        'iso:Alias for cdrom'
         'list:List all configured VMs and their status'
         'reboot:Warm-reboot a running VM via QMP'
         'setup:Check or prepare QEMU/UEFI packages and isolated runtime'
@@ -815,11 +833,20 @@ _lab() {
                 '-h[Show help]' \
                 '1:target:_lab_targets'
             ;;
-        reboot)
+        reboot|eject)
             _arguments \
                 '--help[Show help]' \
                 '-h[Show help]' \
                 '1:target:_lab_targets'
+            ;;
+        cdrom|iso)
+            _arguments \
+                '--iso[ISO image to mount]:iso:_files -g "*.iso"' \
+                '--eject[Eject CD-ROM ISO]' \
+                '--help[Show help]' \
+                '-h[Show help]' \
+                '1:target:_lab_targets' \
+                '2:iso:_files -g "*.iso"'
             ;;
         destroy)
             _arguments \
@@ -920,6 +947,9 @@ complete -c lab -n "__fish_use_subcommand" -a "create" -d "Create a new VM"
 complete -c lab -n "__fish_use_subcommand" -a "start" -d "Start a VM or the Web UI daemon"
 complete -c lab -n "__fish_use_subcommand" -a "stop" -d "Stop a VM or the Web UI daemon"
 complete -c lab -n "__fish_use_subcommand" -a "reboot" -d "Warm-reboot a VM via QMP"
+complete -c lab -n "__fish_use_subcommand" -a "cdrom" -d "Insert, swap, or eject CD-ROM ISO"
+complete -c lab -n "__fish_use_subcommand" -a "iso" -d "Insert, swap, or eject CD-ROM ISO"
+complete -c lab -n "__fish_use_subcommand" -a "eject" -d "Eject CD-ROM ISO"
 complete -c lab -n "__fish_use_subcommand" -a "connect" -d "Open SPICE viewer or SSH session"
 complete -c lab -n "__fish_use_subcommand" -a "ssh" -d "Open SSH session to a VM"
 complete -c lab -n "__fish_use_subcommand" -a "destroy" -d "Permanently delete a VM"
@@ -944,7 +974,9 @@ complete -c lab -n "__fish_seen_subcommand_from create init" -l smp -xa "1 2 4 8
 complete -c lab -n "__fish_seen_subcommand_from create init" -l iso -r -F -d "ISO image"
 
 # Dynamic <vmid> targets for start / stop / reboot / destroy / connect / ssh
-complete -c lab -n "__fish_seen_subcommand_from start up stop reboot destroy connect ssh" -a "(__lab_vmids)"
+complete -c lab -n "__fish_seen_subcommand_from start up stop reboot cdrom iso eject destroy connect ssh" -a "(__lab_vmids)"
+complete -c lab -n "__fish_seen_subcommand_from cdrom iso" -l eject -d "Eject CD-ROM ISO"
+complete -c lab -n "__fish_seen_subcommand_from cdrom iso" -l iso -r -F -d "ISO image"
 complete -c lab -n "__fish_seen_subcommand_from start up" -l addr -xa "127.0.0.1:7006 0.0.0.0:7006" -d "Web UI daemon address"
 complete -c lab -n "__fish_seen_subcommand_from start up" -l foreground -d "Run QEMU in the foreground"
 complete -c lab -n "__fish_seen_subcommand_from start up" -s d -l daemon -d "Run QEMU in the background"

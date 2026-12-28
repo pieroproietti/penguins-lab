@@ -1,13 +1,17 @@
 package vm
 
 import (
+	"bufio"
 	"bytes"
+	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -357,4 +361,358 @@ func TestResolveExtractedDebRuntimeEnvAndArgs(t *testing.T) {
 			t.Errorf("expected '-L %s' in BuildQemuArgs, got: %v", wantShare, args)
 		}
 	}
+}
+
+
+func TestBuildQemuArgsAlwaysExposesQMPSocketAndRemovableCDROM(t *testing.T) {
+	paths := setupTestLab(t)
+	rt := ResolvedRuntime{
+		Source:       "system",
+		QemuBinPath:  "/usr/bin/qemu-system-x86_64",
+		UEFICodePath: "/usr/share/OVMF/OVMF_CODE_4M.fd",
+		UEFIVarsPath: "/usr/share/OVMF/OVMF_VARS_4M.fd",
+	}
+
+	for _, arch := range []string{"amd64", "arm64", "loong64", "riscv64"} {
+		archCfg, err := config.LoadArch(paths, arch)
+		if err != nil {
+			t.Fatalf("LoadArch(%s): %v", arch, err)
+		}
+		inst := config.VMInstance{
+			VMConfig: config.VMConfig{VMID: 10, Arch: arch, Profile: "hotswap"},
+			DiskPath: "/vms/10/disk.qcow2",
+			VarsPath: "/vms/10/nvram.fd",
+		}
+		config.ApplyVMDefaults(&inst.VMConfig)
+
+		qmpSock := QMPUnixSocketPath(paths, 10)
+		if filepath.Base(qmpSock) != "10.qmp" {
+			t.Fatalf("QMPUnixSocketPath base = %q, want \"10.qmp\"", filepath.Base(qmpSock))
+		}
+
+		// 1. Without initial ISO: still attaches -qmp unix:<run>/10.qmp,server,nowait and empty removable cdrom0
+		emptyArgs := BuildQemuArgs(rt, false, archCfg, inst, "", "/run/10.pid", qmpSock, "/run/10.log", true)
+		joinedEmpty := strings.Join(emptyArgs, " ")
+		wantQMP := "-qmp unix:" + qmpSock + ",server,nowait"
+		if !strings.Contains(joinedEmpty, wantQMP) {
+			t.Errorf("[%s] missing %q in %s", arch, wantQMP, joinedEmpty)
+		}
+		if !strings.Contains(joinedEmpty, "-drive if=none,id=cdrom0,media=cdrom,readonly=on") {
+			t.Errorf("[%s] missing empty removable cdrom0 drive in %s", arch, joinedEmpty)
+		}
+		if !strings.Contains(joinedEmpty, "scsi-cd,id=cdrom0,bus=scsi0.0,drive=cdrom0") {
+			t.Errorf("[%s] missing scsi-cd,id=cdrom0 device in %s", arch, joinedEmpty)
+		}
+
+		// 2. With initial ISO: attaches file=...,format=raw,if=none,id=cdrom0,media=cdrom,readonly=on
+		isoArgs := BuildQemuArgs(rt, false, archCfg, inst, "/iso/live.iso", "/run/10.pid", qmpSock, "/run/10.log", true)
+		joinedISO := strings.Join(isoArgs, " ")
+		if !strings.Contains(joinedISO, "-drive file=/iso/live.iso,format=raw,if=none,id=cdrom0,media=cdrom,readonly=on") {
+			t.Errorf("[%s] missing mounted cdrom0 drive in %s", arch, joinedISO)
+		}
+	}
+}
+
+func TestQMPCDROMHotSwapMockAndErrorHandling(t *testing.T) {
+	tmp := t.TempDir()
+	isoA := filepath.Join(tmp, "alpha.iso")
+	isoB := filepath.Join(tmp, "beta.iso")
+	_ = os.WriteFile(isoA, []byte("iso-a"), 0o644)
+	_ = os.WriteFile(isoB, []byte("iso-b"), 0o644)
+
+	// 1. Stopped VM / missing socket -> ErrQMPUnavailable
+	missingSock := filepath.Join(tmp, "stopped.qmp")
+	if err := QMPEjectCDROM(missingSock, CDROMDeviceID, true, 500*time.Millisecond); !errors.Is(err, ErrQMPUnavailable) {
+		t.Fatalf("expected ErrQMPUnavailable on missing socket, got: %v", err)
+	}
+
+	// 2. Missing ISO file -> clear error before touching QMP
+	if err := QMPChangeCDROM(missingSock, CDROMDeviceID, filepath.Join(tmp, "nonexistent.iso"), 500*time.Millisecond); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("expected clear ISO not found error, got: %v", err)
+	}
+
+	// 3. Stateful mock QMP server simulating greeting, qmp_capabilities, DEVICE_TRAY_MOVED events,
+	//    blockdev-change-medium, eject, query-block, and guest-locked tray errors.
+	sockPath := filepath.Join(tmp, "10.qmp")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("listen unix: %v", err)
+	}
+	defer ln.Close()
+
+	var (
+		mu          sync.Mutex
+		currentISO  string
+		trayLocked  bool
+		legacyOnly  bool
+		seenCmds    []string
+	)
+
+	go func() {
+		for {
+			conn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_, _ = c.Write([]byte(`{"QMP":{"version":{"qemu":{"major":11}}}}` + "\n"))
+				sc := bufio.NewScanner(c)
+				for sc.Scan() {
+					var req struct {
+						Execute   string         `json:"execute"`
+						Arguments map[string]any `json:"arguments"`
+					}
+					if json.Unmarshal(sc.Bytes(), &req) != nil {
+						continue
+					}
+					mu.Lock()
+					seenCmds = append(seenCmds, req.Execute)
+					locked := trayLocked
+					legacy := legacyOnly
+					cur := currentISO
+					mu.Unlock()
+
+					switch req.Execute {
+					case "qmp_capabilities":
+						_, _ = c.Write([]byte(`{"return":{}}` + "\n"))
+					case "blockdev-change-medium":
+						if legacy {
+							_, _ = c.Write([]byte(`{"error":{"class":"CommandNotFound","desc":"The command blockdev-change-medium has not been found"}}` + "\n"))
+							continue
+						}
+						if locked {
+							_, _ = c.Write([]byte(`{"error":{"class":"GenericError","desc":"Device 'cdrom0' is locked and force was not specified"}}` + "\n"))
+							continue
+						}
+						fn, _ := req.Arguments["filename"].(string)
+						mu.Lock()
+						currentISO = fn
+						mu.Unlock()
+						_, _ = c.Write([]byte(`{"event":"DEVICE_TRAY_MOVED","data":{"device":"cdrom0","id":"cdrom0","tray-open":false}}` + "\n"))
+						_, _ = c.Write([]byte(`{"return":{}}` + "\n"))
+					case "change":
+						target, _ := req.Arguments["target"].(string)
+						mu.Lock()
+						currentISO = target
+						mu.Unlock()
+						_, _ = c.Write([]byte(`{"return":{}}` + "\n"))
+					case "eject":
+						force, _ := req.Arguments["force"].(bool)
+						if locked && !force {
+							_, _ = c.Write([]byte(`{"error":{"class":"GenericError","desc":"Device 'cdrom0' is locked"}}` + "\n"))
+							continue
+						}
+						mu.Lock()
+						currentISO = ""
+						mu.Unlock()
+						_, _ = c.Write([]byte(`{"event":"DEVICE_TRAY_MOVED","data":{"device":"cdrom0","id":"cdrom0","tray-open":true}}` + "\n"))
+						_, _ = c.Write([]byte(`{"return":{}}` + "\n"))
+					case "query-block":
+						if cur == "" {
+							_, _ = c.Write([]byte(`{"return":[{"device":"cdrom0","qdev":"cdrom0","removable":true,"tray_open":true}]}` + "\n"))
+						} else {
+							resp, _ := json.Marshal(map[string]any{
+								"return": []map[string]any{{
+									"device":    "cdrom0",
+									"qdev":      "cdrom0",
+									"removable": true,
+									"tray_open": false,
+									"inserted":  map[string]any{"file": cur, "ro": true},
+								}},
+							})
+							_, _ = c.Write(append(resp, '\n'))
+						}
+					default:
+						_, _ = c.Write([]byte(`{"return":{}}` + "\n"))
+					}
+				}
+			}(conn)
+		}
+	}()
+
+	// Insert isoA
+	if err := QMPChangeCDROM(sockPath, CDROMDeviceID, isoA, time.Second); err != nil {
+		t.Fatalf("QMPChangeCDROM(isoA) failed: %v", err)
+	}
+	gotISO, hasDev, err := QMPQueryCDROM(sockPath, CDROMDeviceID, time.Second)
+	if err != nil || !hasDev || gotISO != isoA {
+		t.Fatalf("QMPQueryCDROM after insert = (%q, %v, %v), want (%q, true, nil)", gotISO, hasDev, err, isoA)
+	}
+
+	// Swap to isoB via legacy 'change' fallback when blockdev-change-medium returns CommandNotFound
+	mu.Lock()
+	legacyOnly = true
+	mu.Unlock()
+	if err := QMPChangeCDROM(sockPath, CDROMDeviceID, isoB, time.Second); err != nil {
+		t.Fatalf("QMPChangeCDROM fallback to change failed: %v", err)
+	}
+	mu.Lock()
+	legacyOnly = false
+	mu.Unlock()
+	gotISO, _, err = QMPQueryCDROM(sockPath, CDROMDeviceID, time.Second)
+	if err != nil || gotISO != isoB {
+		t.Fatalf("QMPQueryCDROM after legacy swap = (%q, %v), want %q", gotISO, err, isoB)
+	}
+
+	// Guest locked tray -> ErrQMPTrayLocked on non-forced change
+	mu.Lock()
+	trayLocked = true
+	mu.Unlock()
+	if err := QMPChangeCDROM(sockPath, CDROMDeviceID, isoA, time.Second); !errors.Is(err, ErrQMPTrayLocked) {
+		t.Fatalf("expected ErrQMPTrayLocked when guest locked tray, got: %v", err)
+	}
+
+	// Force eject succeeds even when guest locked tray
+	if err := QMPEjectCDROM(sockPath, CDROMDeviceID, true, time.Second); err != nil {
+		t.Fatalf("QMPEjectCDROM(force=true) failed: %v", err)
+	}
+	gotISO, hasDev, err = QMPQueryCDROM(sockPath, CDROMDeviceID, time.Second)
+	if err != nil || !hasDev || gotISO != "" {
+		t.Fatalf("QMPQueryCDROM after eject = (%q, %v, %v), want (\"\", true, nil)", gotISO, hasDev, err)
+	}
+}
+
+func TestLiveQEMUCDROMHotSwapInsertSwapEject(t *testing.T) {
+	paths := setupTestLab(t)
+	shortRunDir, err := os.MkdirTemp("/tmp", "plab-live-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortRunDir) })
+	paths.RunDir = shortRunDir
+
+	amdCfg, err := config.LoadArch(paths, "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ok := ResolveRuntime(paths, amdCfg)
+	if !ok {
+		sysRT := filepath.Join(config.DefaultSystemStaticDir, "runtime")
+		if st, stErr := os.Stat(sysRT); stErr == nil && st.IsDir() {
+			paths.RuntimeDir = sysRT
+			_, ok = ResolveRuntime(paths, amdCfg)
+		}
+	}
+	if !ok {
+		t.Skip("QEMU amd64 runtime/OVMF not installed on test host; skipping live QEMU hot-swap test")
+	}
+	if imgBin, _ := resolveQemuImg(paths); imgBin == "" {
+		t.Skip("qemu-img not available; skipping live QEMU hot-swap test")
+	}
+
+	_ = os.MkdirAll(paths.ISODir, 0o755)
+	isoA := filepath.Join(paths.ISODir, "live-a.iso")
+	isoB := filepath.Join(paths.ISODir, "live-b.iso")
+	if err := os.WriteFile(isoA, make([]byte, 65536), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(isoB, make([]byte, 65536), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	// Pick VMID 19 (ports 2219 / 5919) and disable graphic display so it runs headlessly anywhere.
+	inst, err := Create(paths, CreateOptions{
+		Arch:     "amd64",
+		Profile:  "livecd",
+		VMID:     19,
+		RAM:      "128M",
+		SMP:      1,
+		DiskSize: "64M",
+	}, &out)
+	if err != nil {
+		t.Fatalf("Create VM 19 failed: %v", err)
+	}
+	inst.VGA = "none"
+	inst.DisplayDevice = "none"
+	// Pick ephemeral free ports for SSH and SPICE so test never collides with host ports.
+	inst.SSHPort = freeLocalTCPPort(t)
+	inst.SpicePort = freeLocalTCPPort(t)
+	if err := config.SaveVMConfig(inst.ConfigPath, inst.VMConfig); err != nil {
+		t.Fatalf("SaveVMConfig: %v", err)
+	}
+
+	// Start VM with NO ISO initially mounted.
+	if err := Start(paths, StartOptions{
+		Instance: inst,
+		HostArch: "amd64",
+		KVMPath:  "/nonexistent-tcg",
+	}, &out, &out); err != nil {
+		t.Fatalf("Start VM 19 failed: %v\n%s", err, out.String())
+	}
+	t.Cleanup(func() {
+		_ = Stop(paths, inst, StopOptions{Force: true, Timeout: 2 * time.Second}, io.Discard)
+	})
+
+	qmpSock := QMPUnixSocketPath(paths, 19)
+	if _, stErr := os.Stat(qmpSock); stErr != nil {
+		t.Fatalf("expected QMP socket at %s: %v", qmpSock, stErr)
+	}
+
+	// 0. Initially running with empty cdrom0
+	vms, err := List(paths, ListOptions{HostArch: "amd64", KVMPath: "/nonexistent-tcg"})
+	if err != nil || len(vms) != 1 || !vms[0].Running || vms[0].ISO != "" {
+		t.Fatalf("initial running VM list unexpected: %+v err=%v", vms, err)
+	}
+
+	// 1. Live Insert ISO A while VM is running
+	inst, err = SetISO(paths, inst, "live-a.iso", paths.LabDir)
+	if err != nil {
+		t.Fatalf("live SetISO(live-a.iso) failed: %v", err)
+	}
+	if inst.ISO != "iso/live-a.iso" {
+		t.Fatalf("inst.ISO = %q, want \"iso/live-a.iso\"", inst.ISO)
+	}
+	liveFile, hasDev, err := QMPQueryCDROM(qmpSock, CDROMDeviceID, 2*time.Second)
+	if err != nil || !hasDev || filepath.Base(liveFile) != "live-a.iso" {
+		t.Fatalf("QMPQueryCDROM after live insert = (%q, %v, %v)", liveFile, hasDev, err)
+	}
+	vms, _ = List(paths, ListOptions{HostArch: "amd64", KVMPath: "/nonexistent-tcg"})
+	if vms[0].ISO != "iso/live-a.iso" {
+		t.Fatalf("List() ISO after live insert = %q, want \"iso/live-a.iso\"", vms[0].ISO)
+	}
+
+	// 2. Live Swap to ISO B while VM is running
+	inst, err = SetISO(paths, inst, "iso/live-b.iso", paths.LabDir)
+	if err != nil {
+		t.Fatalf("live swap SetISO(live-b.iso) failed: %v", err)
+	}
+	liveFile, _, err = QMPQueryCDROM(qmpSock, CDROMDeviceID, 2*time.Second)
+	if err != nil || filepath.Base(liveFile) != "live-b.iso" {
+		t.Fatalf("QMPQueryCDROM after live swap = (%q, %v)", liveFile, err)
+	}
+	confBytes, _ := os.ReadFile(inst.ConfigPath)
+	if !strings.Contains(string(confBytes), "ide2: iso/live-b.iso,media=cdrom\n") {
+		t.Fatalf("expected persisted ide2: iso/live-b.iso,media=cdrom in 19.conf:\n%s", string(confBytes))
+	}
+
+	// 3. Live Eject while VM is running
+	inst, err = EjectISO(paths, inst)
+	if err != nil {
+		t.Fatalf("live EjectISO failed: %v", err)
+	}
+	liveFile, hasDev, err = QMPQueryCDROM(qmpSock, CDROMDeviceID, 2*time.Second)
+	if err != nil || !hasDev || liveFile != "" {
+		t.Fatalf("QMPQueryCDROM after live eject = (%q, %v, %v), want empty", liveFile, hasDev, err)
+	}
+	vms, _ = List(paths, ListOptions{HostArch: "amd64", KVMPath: "/nonexistent-tcg"})
+	if vms[0].ISO != "" {
+		t.Fatalf("List() ISO after live eject = %q, want empty", vms[0].ISO)
+	}
+	confBytes, _ = os.ReadFile(inst.ConfigPath)
+	if !strings.Contains(string(confBytes), "ide2: none,media=cdrom\n") {
+		t.Fatalf("expected persisted ide2: none,media=cdrom in 19.conf:\n%s", string(confBytes))
+	}
+}
+
+func freeLocalTCPPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("allocate free port: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port
 }

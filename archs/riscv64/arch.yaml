@@ -4,7 +4,7 @@ machine: "virt,acpi=off"
 cpu: "rv64"
 host_arch: "riscv64"
 kvm_cpu: "host"
-cdrom_bus: "virtio-blk"
+cdrom_bus: "virtio-scsi"
 
 deb_packages:
   - qemu-system-riscv

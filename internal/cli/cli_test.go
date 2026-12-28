@@ -107,6 +107,41 @@ func TestCLIListAndDestroyFlow(t *testing.T) {
 	if err := app.Run([]string{"start", "10", "--addr", "127.0.0.1:7006"}); err == nil {
 		t.Fatalf("expected error for 'lab start <vmid> --addr ...'")
 	}
+
+	// Offline CLI CD-ROM insert, swap, and eject via 'lab cdrom' and 'lab eject'
+	_ = os.MkdirAll(paths.ISODir, 0o755)
+	isoOne := filepath.Join(paths.ISODir, "one.iso")
+	isoTwo := filepath.Join(paths.ISODir, "two.iso")
+	_ = os.WriteFile(isoOne, []byte("iso1"), 0o644)
+	_ = os.WriteFile(isoTwo, []byte("iso2"), 0o644)
+
+	if err := app.Run([]string{"create", "amd64", "cdtest"}); err != nil {
+		t.Fatalf("cli create amd64 cdtest: %v", err)
+	}
+	if err := app.Run([]string{"cdrom", "10", "one.iso"}); err != nil {
+		t.Fatalf("cli cdrom 10 one.iso: %v", err)
+	}
+	rawConf, _ := os.ReadFile(filepath.Join(paths.QemuServerDir, "10.conf"))
+	if !strings.Contains(string(rawConf), "ide2: iso/one.iso,media=cdrom\n") {
+		t.Fatalf("expected iso/one.iso in 10.conf, got:\n%s", string(rawConf))
+	}
+
+	if err := app.Run([]string{"iso", "10", "--iso", isoTwo}); err != nil {
+		t.Fatalf("cli iso 10 --iso two.iso: %v", err)
+	}
+	rawConf, _ = os.ReadFile(filepath.Join(paths.QemuServerDir, "10.conf"))
+	if !strings.Contains(string(rawConf), "ide2: iso/two.iso,media=cdrom\n") {
+		t.Fatalf("expected iso/two.iso in 10.conf, got:\n%s", string(rawConf))
+	}
+
+	if err := app.Run([]string{"eject", "10"}); err != nil {
+		t.Fatalf("cli eject 10: %v", err)
+	}
+	rawConf, _ = os.ReadFile(filepath.Join(paths.QemuServerDir, "10.conf"))
+	if !strings.Contains(string(rawConf), "ide2: none,media=cdrom\n") {
+		t.Fatalf("expected ide2: none,media=cdrom after eject, got:\n%s", string(rawConf))
+	}
+	_ = app.Run([]string{"destroy", "10", "--yes"})
 }
 
 func TestCLIGlobalHomeFlag(t *testing.T) {

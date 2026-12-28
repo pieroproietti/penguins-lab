@@ -3,83 +3,120 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Penguins Lab — Virtual Environment</title>
+  <meta name="application-name" content="Penguins Lab">
+  <title>lab</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header class="pve-topbar">
-    <div class="pve-brand">
-      <span class="pve-logo">PL</span>
-      <div class="pve-brand-text">
-        <strong>Penguins Lab</strong>
-        <span class="pve-sub" id="brand-subtitle">Multi-Arch Virtual Environment</span>
+  <div class="pve-shell">
+    <!-- 1. Top Bar -->
+    <header class="pve-topbar">
+      <div class="pve-brand">
+        <span class="pve-logo" aria-hidden="true">PL</span>
+        <div class="pve-brand-title">
+          <strong>penguins-lab</strong>
+          <span class="pve-brand-sep">/</span>
+          <span class="pve-host-status" id="topbar-pills">
+            <span class="pill pill-muted">Connecting...</span>
+          </span>
+        </div>
+        <span class="pve-sub" id="brand-subtitle">Virtual Environment</span>
       </div>
+
+      <div class="pve-top-actions">
+        <select class="lang-select" id="lang-select" title="Language" aria-label="Language">
+          <option value="de">Deutsch</option>
+          <option value="en" selected>English</option>
+          <option value="es">Español</option>
+          <option value="fr">Français</option>
+          <option value="it">Italiano</option>
+          <option value="pl">Polski</option>
+          <option value="pt">Português</option>
+          <option value="bg">Български</option>
+          <option value="ru">Русский</option>
+          <option value="uk">Українська</option>
+          <option value="ja">日本語</option>
+          <option value="zh">中文</option>
+          <option value="fa">فارسی</option>
+        </select>
+        <button type="button" class="btn btn-ghost btn-icon" id="btn-refresh" title="Refresh status">↻</button>
+        <button type="button" class="btn btn-primary" id="act-create">Create VM</button>
+      </div>
+    </header>
+
+    <!-- 2 & 3. Center Workspace: Left Resource Tree + Main VM/Node Panel -->
+    <div class="pve-workspace">
+      <aside class="pve-sidebar">
+        <div class="sidebar-header" id="sidebar-server-view">Server View</div>
+        <div class="tree-container" id="resource-tree"></div>
+      </aside>
+
+      <main class="pve-main">
+        <!-- Main Header with VM identity & contextual actions -->
+        <section class="pve-toolbar">
+          <div class="toolbar-title">
+            <span class="obj-icon" id="selected-icon">▣</span>
+            <div class="toolbar-identity" id="selected-label">Host Node</div>
+          </div>
+
+          <div class="toolbar-actions" id="vm-toolbar-actions">
+            <button type="button" class="btn btn-tool" id="act-start" disabled>▶ Start</button>
+
+            <div class="split-btn" id="stop-split-wrap">
+              <button type="button" class="btn btn-tool split-main" id="act-stop" disabled>■ Stop</button>
+              <button type="button" class="btn btn-tool split-caret" id="act-stop-caret" aria-label="Stop options" disabled>▾</button>
+              <div class="dropdown-menu hidden" id="stop-menu">
+                <button type="button" class="dropdown-item" id="menu-shutdown">■ Shutdown</button>
+                <button type="button" class="dropdown-item" id="menu-reboot">↻ Reboot</button>
+                <div class="dropdown-divider"></div>
+                <button type="button" class="dropdown-item danger" id="menu-force-stop">⚡ Force Stop</button>
+              </div>
+            </div>
+
+            <button type="button" class="btn btn-tool" id="act-console" disabled>&gt;_ Console</button>
+            <button type="button" class="btn btn-tool btn-danger-subtle" id="act-delete" disabled>✕ Delete</button>
+          </div>
+        </section>
+
+        <!-- Secondary Sub-Nav: strictly 3 tabs (Summary, Hardware, Logs) -->
+        <nav class="pve-tabs hidden" id="view-tabs">
+          <button type="button" class="tab-btn active" data-tab="summary">Summary</button>
+          <button type="button" class="tab-btn" data-tab="hardware">Hardware</button>
+          <button type="button" class="tab-btn" data-tab="logs">Logs</button>
+        </nav>
+
+        <div class="status-banner hidden" id="status-banner"></div>
+
+        <!-- Main Content Pane -->
+        <section class="pve-content" id="content-pane"></section>
+      </main>
     </div>
 
-    <div class="pve-host-pills" id="topbar-pills">
-      <span class="pill pill-muted">Connecting...</span>
-    </div>
-
-    <div class="pve-top-actions">
-      <select class="lang-select" id="lang-select" title="Language" aria-label="Language">
-        <option value="de">Deutsch</option>
-        <option value="en" selected>English</option>
-        <option value="es">Español</option>
-        <option value="fr">Français</option>
-        <option value="it">Italiano</option>
-        <option value="pl">Polski</option>
-        <option value="pt">Português</option>
-        <option value="bg">Български</option>
-        <option value="ru">Русский</option>
-        <option value="uk">Українська</option>
-        <option value="ja">日本語</option>
-        <option value="zh">中文</option>
-        <option value="fa">فارسی</option>
-      </select>
-      <button type="button" class="btn btn-ghost" id="btn-refresh" title="Refresh status">↻ Refresh</button>
-    </div>
-  </header>
-
-  <div class="pve-workspace">
-    <!-- Zone 1: Resource tree sidebar -->
-    <aside class="pve-sidebar">
-      <div class="sidebar-header" id="sidebar-datacenter">Datacenter</div>
-      <div class="tree-container" id="resource-tree"></div>
-    </aside>
-
-    <!-- Right pane: Zone 2 (Contextual toolbar) + Zone 3 (Center tabs) -->
-    <main class="pve-main">
-      <!-- Zone 2: Contextual action toolbar -->
-      <section class="pve-toolbar">
-        <div class="toolbar-title">
-          <span class="obj-icon">▣</span>
-          <span id="selected-label">Host Node</span>
+    <!-- 4. Bottom Collapsible Task Panel -->
+    <footer class="pve-tasks" id="task-panel">
+      <div class="task-bar" id="task-toggle" role="button" tabindex="0" aria-expanded="true">
+        <div class="task-bar-left">
+          <span class="task-chevron" id="task-chevron">▾</span>
+          <span class="task-bar-title" id="task-panel-title">Tasks</span>
+          <span class="task-count-badge" id="task-count">0</span>
         </div>
-        <div class="toolbar-actions">
-          <button type="button" class="btn btn-tool btn-success" id="act-start" disabled>▶ Start</button>
-          <button type="button" class="btn btn-tool btn-danger" id="act-stop" disabled>■ Stop</button>
-          <button type="button" class="btn btn-tool btn-warning" id="act-reboot" disabled>↻ Reboot</button>
-          <span class="toolbar-sep"></span>
-          <button type="button" class="btn btn-tool" id="act-connect" disabled>▣ Connect</button>
-          <button type="button" class="btn btn-tool" id="act-ssh" disabled>&gt;_ SSH</button>
-          <button type="button" class="btn btn-tool btn-danger-outline" id="act-destroy" disabled>✕ Destroy</button>
-          <span class="toolbar-sep"></span>
-          <button type="button" class="btn btn-tool btn-accent" id="act-create">+ Create VM</button>
-        </div>
-      </section>
-
-      <!-- Tab Navigation -->
-      <nav class="pve-tabs hidden" id="view-tabs">
-        <button type="button" class="tab-btn active" data-tab="summary">Summary</button>
-        <button type="button" class="tab-btn" data-tab="hardware">Hardware</button>
-        <button type="button" class="tab-btn" data-tab="console">Console/Log</button>
-      </nav>
-
-      <div class="status-banner hidden" id="status-banner"></div>
-
-      <!-- Zone 3: Main content pane -->
-      <section class="pve-content" id="content-pane"></section>
-    </main>
+        <div class="task-bar-right" id="task-latest"></div>
+      </div>
+      <div class="task-drawer" id="task-drawer">
+        <table class="pve-table task-table">
+          <thead>
+            <tr>
+              <th id="th-task-start">Start Time</th>
+              <th id="th-task-end">End Time</th>
+              <th id="th-task-node">Node</th>
+              <th id="th-task-desc">Description</th>
+              <th id="th-task-status">Status</th>
+            </tr>
+          </thead>
+          <tbody id="task-tbody"></tbody>
+        </table>
+      </div>
+    </footer>
   </div>
 
   <!-- Modal Dialog -->
@@ -87,7 +124,7 @@
     <div class="modal-dialog" role="dialog" aria-modal="true">
       <div class="modal-header">
         <h3 id="modal-title">Action</h3>
-        <button type="button" class="modal-close" id="modal-close">✕</button>
+        <button type="button" class="modal-close" id="modal-close" aria-label="Close">✕</button>
       </div>
       <div class="modal-body" id="modal-body"></div>
     </div>
@@ -120,7 +157,7 @@
               '<div class="panel-header"><span style="color:var(--red);">Failed to load Web UI</span></div>' +
               '<div class="panel-body">' +
                 '<p style="margin-top:0;">' + escHTML(text) + "</p>" +
-                '<button type="button" class="btn btn-accent" onclick="window.location.reload()">↻ Reload Page</button>' +
+                '<button type="button" class="btn btn-primary" onclick="window.location.reload()">↻ Reload Page</button>' +
               "</div>" +
             "</div>";
         }

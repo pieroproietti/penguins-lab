@@ -100,6 +100,47 @@ func FormatMemoryHuman(mb int) string {
 	return fmt.Sprintf("%dM", mb)
 }
 
+// ParseDiskSizeBytes converts a QEMU/Proxmox disk size string ("16G", "48G", "512M", "1T") to bytes.
+func ParseDiskSizeBytes(raw string) (int64, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, fmt.Errorf("empty disk size")
+	}
+	upper := strings.ToUpper(s)
+	for _, suffix := range []struct {
+		tok string
+		mul int64
+	}{
+		{"TIB", 1024 * 1024 * 1024 * 1024},
+		{"TB", 1024 * 1024 * 1024 * 1024},
+		{"T", 1024 * 1024 * 1024 * 1024},
+		{"GIB", 1024 * 1024 * 1024},
+		{"GB", 1024 * 1024 * 1024},
+		{"G", 1024 * 1024 * 1024},
+		{"MIB", 1024 * 1024},
+		{"MB", 1024 * 1024},
+		{"M", 1024 * 1024},
+		{"KIB", 1024},
+		{"KB", 1024},
+		{"K", 1024},
+		{"B", 1},
+	} {
+		if strings.HasSuffix(upper, suffix.tok) {
+			numPart := strings.TrimSpace(upper[:len(upper)-len(suffix.tok)])
+			n, err := strconv.ParseInt(numPart, 10, 64)
+			if err != nil || n <= 0 {
+				return 0, fmt.Errorf("invalid disk size %q", raw)
+			}
+			return n * suffix.mul, nil
+		}
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("invalid disk size %q", raw)
+	}
+	return n, nil
+}
+
 // FormatPVEConf serializes VMConfig into Proxmox VE `<vmid>.conf` (`key: value`) format,
 // sorting keys alphabetically for clean, deterministic diffs.
 func FormatPVEConf(cfg VMConfig) (string, error) {

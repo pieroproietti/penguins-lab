@@ -62,41 +62,55 @@ type ResolvedRuntime struct {
 }
 
 // VMStatus exposes the full status of a VM for both `lab list` and `GET /api/vms`.
+// Resource fields (`status`, `uptime`, `cpu`, `cpus`, `mem`, `maxmem`, `disk`, `maxdisk`, `pid`)
+// align with Proxmox VE guest status JSON semantics.
 type VMStatus struct {
-	VMID          int    `json:"vmid"`
-	VMIDFormatted string `json:"vmid_formatted"`
-	Name          string `json:"name"`
-	Arch          string `json:"arch"`
-	Profile       string `json:"profile"`
-	Status        string `json:"status"`
-	Running       bool   `json:"running"`
-	QMPStatus     string `json:"qmp_status,omitempty"`
-	PID           int    `json:"pid,omitempty"`
-	Accel         string `json:"accel"`
-	QemuBin       string `json:"qemu_bin"`
-	Machine       string `json:"machine"`
-	CPU           string `json:"cpu"`
-	SMP           int    `json:"smp"`
-	RAM           string `json:"ram"`
-	DiskSize      string `json:"disk_size"`
-	HasDisk       bool   `json:"has_disk"`
-	DiskBytes     int64  `json:"disk_bytes"`
-	HasNVRAM      bool   `json:"has_nvram"`
-	CDROMBus      string `json:"cdrom_bus"`
-	DisplayDevice string `json:"display_device"`
-	DisplayRes    string `json:"display_res"`
-	SSHBind       string `json:"ssh_bind"`
-	SSHPort       int    `json:"ssh_port"`
-	SSHUser       string `json:"ssh_user"`
-	SpiceHost     string `json:"spice_host"`
-	SpicePort     int    `json:"spice_port"`
-	ISO           string `json:"iso,omitempty"`
-	StartedAt     string `json:"started_at,omitempty"`
-	RuntimeReady  bool   `json:"runtime_ready"`
-	RuntimeSource string `json:"runtime_source,omitempty"`
-	ConfigFile    string `json:"config_file,omitempty"`
-	DiskFile      string `json:"disk_file,omitempty"`
-	LogFile       string `json:"log_file"`
+	VMID          int     `json:"vmid"`
+	VMIDFormatted string  `json:"vmid_formatted"`
+	Name          string  `json:"name"`
+	Arch          string  `json:"arch"`
+	Profile       string  `json:"profile"`
+	Status        string  `json:"status"`
+	Running       bool    `json:"running"`
+	Uptime        int64   `json:"uptime"`
+	CPU           float64 `json:"cpu"`
+	CPUs          int     `json:"cpus"`
+	CPUModel      string  `json:"cpu_model"`
+	Mem           int64   `json:"mem"`
+	MaxMem        int64   `json:"maxmem"`
+	Disk          int64   `json:"disk"`
+	MaxDisk       int64   `json:"maxdisk"`
+	QMPStatus     string  `json:"qmp_status,omitempty"`
+	PID           int     `json:"pid,omitempty"`
+	Accel         string  `json:"accel"`
+	QemuBin       string  `json:"qemu_bin"`
+	Machine       string  `json:"machine"`
+	Cores         int     `json:"cores"`
+	Sockets       int     `json:"sockets"`
+	SMP           int     `json:"smp"`
+	RAM           string  `json:"ram"`
+	Bios          string  `json:"bios"`
+	Boot          string  `json:"boot"`
+	Net0          string  `json:"net0"`
+	DiskSize      string  `json:"disk_size"`
+	HasDisk       bool    `json:"has_disk"`
+	DiskBytes     int64   `json:"disk_bytes"`
+	HasNVRAM      bool    `json:"has_nvram"`
+	CDROMBus      string  `json:"cdrom_bus"`
+	DisplayDevice string  `json:"display_device"`
+	DisplayRes    string  `json:"display_res"`
+	SSHBind       string  `json:"ssh_bind"`
+	SSHPort       int     `json:"ssh_port"`
+	SSHUser       string  `json:"ssh_user"`
+	SpiceHost     string  `json:"spice_host"`
+	SpicePort     int     `json:"spice_port"`
+	ISO           string  `json:"iso"`
+	StartedAt     string  `json:"started_at,omitempty"`
+	RuntimeReady  bool    `json:"runtime_ready"`
+	RuntimeSource string  `json:"runtime_source,omitempty"`
+	ConfigFile    string  `json:"config_file,omitempty"`
+	DiskFile      string  `json:"disk_file,omitempty"`
+	LogFile       string  `json:"log_file"`
 }
 
 // ISOInfo describes an .iso file available in the configured ISO storage.
@@ -517,7 +531,36 @@ func stateFilePath(paths config.Paths, vmid int) string {
 }
 
 func qmpSocketPath(paths config.Paths, vmid int) string {
+	return filepath.Join(paths.RunDir, vmRunTag(vmid)+".qmp")
+}
+
+func legacyQMPSocketPath(paths config.Paths, vmid int) string {
 	return filepath.Join(paths.RunDir, vmRunTag(vmid)+".qmp.sock")
+}
+
+func resolveQMPSocket(paths config.Paths, vmid int, st State) string {
+	if s := strings.TrimSpace(st.QMPSocket); s != "" {
+		if _, err := os.Stat(s); err == nil {
+			return s
+		}
+	}
+	primary := qmpSocketPath(paths, vmid)
+	if _, err := os.Stat(primary); err == nil {
+		return primary
+	}
+	legacy := legacyQMPSocketPath(paths, vmid)
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy
+	}
+	if s := strings.TrimSpace(st.QMPSocket); s != "" {
+		return s
+	}
+	return primary
+}
+
+// QMPUnixSocketPath returns the canonical QMP Unix socket path (<run_dir>/<vm>.qmp) for a VMID.
+func QMPUnixSocketPath(paths config.Paths, vmid int) string {
+	return qmpSocketPath(paths, vmid)
 }
 
 // LogFilePath returns the VM serial log path (run/<vmid>.log).
@@ -529,6 +572,7 @@ func cleanupRunFiles(paths config.Paths, vmid int) {
 	_ = os.Remove(pidFilePath(paths, vmid))
 	_ = os.Remove(stateFilePath(paths, vmid))
 	_ = os.Remove(qmpSocketPath(paths, vmid))
+	_ = os.Remove(legacyQMPSocketPath(paths, vmid))
 }
 
 func saveState(paths config.Paths, st State) error {
@@ -715,18 +759,132 @@ func canonicalizeResolvedISO(paths config.Paths, rawArg, resolvedAbs string) str
 	return CanonicalISOPath(paths, resolvedAbs)
 }
 
-// SetISO updates or clears (when isoArg is empty) the default ISO image in <vmid>.conf (ide2).
+// SetISO updates or clears (when isoArg is empty) the CD-ROM ISO image in <vmid>.conf (ide2),
+// and applies the change live via QMP when the VM is currently running.
 func SetISO(paths config.Paths, inst config.VMInstance, isoArg, callerPWD string) (config.VMInstance, error) {
-	trimmed := strings.TrimSpace(isoArg)
-	if trimmed == "" {
-		inst.ISO = ""
-	} else {
-		resolved, err := ResolveISOPath(paths, trimmed, callerPWD)
-		if err != nil {
-			return config.VMInstance{}, err
-		}
-		inst.ISO = canonicalizeResolvedISO(paths, trimmed, resolved)
+	return UpdateHardware(paths, inst, UpdateOptions{ISO: &isoArg}, callerPWD)
+}
+
+// EjectISO ejects the CD-ROM ISO image (live via QMP if running, and clears ide2 in <vmid>.conf).
+func EjectISO(paths config.Paths, inst config.VMInstance) (config.VMInstance, error) {
+	empty := ""
+	return UpdateHardware(paths, inst, UpdateOptions{ISO: &empty}, paths.LabDir)
+}
+
+// ErrVMRunning indicates a non-hotpluggable hardware configuration edit was attempted while the VM is running.
+var ErrVMRunning = errors.New("VM is currently running")
+
+// UpdateOptions specifies hardware settings to modify on a VM.
+// Note: ISO supports live hot-swap via QMP while the VM is running; other fields require the VM to be stopped.
+type UpdateOptions struct {
+	SMP      *int
+	RAM      *string
+	DiskSize *string
+	ISO      *string
+	SSHPort  *int
+	Boot     *string
+}
+
+// UpdateHardware updates hardware settings in <vmid>.conf.
+// CD-ROM ISO changes (opts.ISO) work both offline and live on a running VM via QMP;
+// non-hotpluggable settings (CPU, RAM, disk, network, boot order) require the VM to be stopped.
+func UpdateHardware(paths config.Paths, inst config.VMInstance, opts UpdateOptions, callerPWD string) (config.VMInstance, error) {
+	archCfg, err := config.LoadArch(paths, inst.Arch)
+	if err != nil {
+		return config.VMInstance{}, err
 	}
+	hasNonISO := opts.SMP != nil || opts.RAM != nil || opts.DiskSize != nil || opts.SSHPort != nil || opts.Boot != nil
+	pid, st, running := GetRunningState(paths, inst, archCfg)
+	if running && hasNonISO {
+		return config.VMInstance{}, fmt.Errorf("%w: VM %s is running (PID %d); stop it before editing hardware",
+			ErrVMRunning, config.FormatVMID(inst.VMID), pid)
+	}
+
+	config.ApplyVMDefaults(&inst.VMConfig)
+
+	if opts.SMP != nil {
+		smp := *opts.SMP
+		if smp < 1 || smp > 64 {
+			return config.VMInstance{}, fmt.Errorf("invalid CPU cores %d (expected 1–64)", smp)
+		}
+		inst.Sockets = 1
+		inst.Cores = smp
+		inst.SMP = smp
+	}
+
+	if opts.RAM != nil {
+		mb, pErr := config.ParseMemoryMB(*opts.RAM)
+		if pErr != nil || mb < 64 {
+			return config.VMInstance{}, fmt.Errorf("invalid memory %q (expected e.g. 512M, 4G, 8G)", *opts.RAM)
+		}
+		inst.MemoryMB = mb
+		inst.RAM = config.FormatMemoryHuman(mb)
+	}
+
+	if opts.DiskSize != nil {
+		rawDisk := strings.ToUpper(strings.TrimSpace(*opts.DiskSize))
+		newBytes, dErr := config.ParseDiskSizeBytes(rawDisk)
+		if dErr != nil || newBytes < 64*1024*1024 {
+			return config.VMInstance{}, fmt.Errorf("invalid disk size %q (expected e.g. 16G, 32G, 64G)", *opts.DiskSize)
+		}
+		oldBytes, _ := config.ParseDiskSizeBytes(inst.DiskSize)
+		if oldBytes > 0 && newBytes < oldBytes {
+			return config.VMInstance{}, fmt.Errorf("cannot shrink qcow2 disk from %s to %s", inst.DiskSize, rawDisk)
+		}
+		if newBytes > oldBytes && inst.DiskPath != "" {
+			if rErr := resizeQcow2IfPresent(paths, inst.DiskPath, rawDisk); rErr != nil {
+				return config.VMInstance{}, rErr
+			}
+		}
+		inst.DiskSize = rawDisk
+	}
+
+	var qmpSock string
+	if opts.ISO != nil {
+		trimmed := strings.TrimSpace(*opts.ISO)
+		if trimmed == "" || strings.EqualFold(trimmed, "none") {
+			if running {
+				qmpSock = resolveQMPSocket(paths, inst.VMID, st)
+				if qErr := QMPEjectCDROM(qmpSock, CDROMDeviceID, true, 3*time.Second); qErr != nil {
+					return config.VMInstance{}, fmt.Errorf("live CD-ROM eject failed for VM %s: %w", config.FormatVMID(inst.VMID), qErr)
+				}
+			}
+			inst.ISO = ""
+		} else {
+			resolved, rErr := ResolveISOPath(paths, trimmed, callerPWD)
+			if rErr != nil {
+				return config.VMInstance{}, rErr
+			}
+			if running {
+				qmpSock = resolveQMPSocket(paths, inst.VMID, st)
+				if qErr := QMPChangeCDROM(qmpSock, CDROMDeviceID, resolved, 3*time.Second); qErr != nil {
+					return config.VMInstance{}, fmt.Errorf("live CD-ROM mount failed for VM %s: %w", config.FormatVMID(inst.VMID), qErr)
+				}
+			}
+			inst.ISO = canonicalizeResolvedISO(paths, trimmed, resolved)
+		}
+	}
+
+	if opts.SSHPort != nil {
+		port := *opts.SSHPort
+		if port < 1024 || port > 65535 {
+			return config.VMInstance{}, fmt.Errorf("invalid SSH port %d (expected 1024–65535)", port)
+		}
+		inst.SSHPort = port
+	}
+
+	if opts.Boot != nil {
+		b := strings.ToLower(strings.TrimSpace(*opts.Boot))
+		switch b {
+		case "order=ide2;scsi0", "ide2;scsi0":
+			inst.Boot = "order=ide2;scsi0"
+		case "order=scsi0;ide2", "scsi0;ide2", "order=scsi0":
+			inst.Boot = "order=scsi0;ide2"
+		default:
+			return config.VMInstance{}, fmt.Errorf("invalid boot order %q (expected order=ide2;scsi0 or order=scsi0;ide2)", *opts.Boot)
+		}
+	}
+
 	config.ApplyVMDefaults(&inst.VMConfig)
 	cfgPath := inst.ConfigPath
 	if cfgPath == "" {
@@ -735,6 +893,21 @@ func SetISO(paths config.Paths, inst config.VMInstance, isoArg, callerPWD string
 	}
 	if err := config.SaveVMConfig(cfgPath, inst.VMConfig); err != nil {
 		return config.VMInstance{}, err
+	}
+
+	if running && opts.ISO != nil {
+		if st.VMID == 0 {
+			st.VMID = inst.VMID
+			st.Arch = archCfg.Name
+			st.Profile = inst.Profile
+			st.PID = pid
+			st.SSHPort = inst.SSHPort
+			st.SpicePort = inst.SpicePort
+			st.QMPSocket = qmpSock
+			st.LogFile = LogFilePath(paths, inst.VMID)
+		}
+		st.ISO = inst.ISO
+		_ = saveState(paths, st)
 	}
 	return inst, nil
 }
@@ -881,7 +1054,7 @@ func BuildQemuArgs(
 	args := []string{
 		"-name", fmt.Sprintf("vm-%s-%s-%s", config.FormatVMID(inst.VMID), archCfg.Name, inst.Profile),
 		"-pidfile", pidFile,
-		"-qmp", fmt.Sprintf("unix:%s,server=on,wait=off", qmpSock),
+		"-qmp", fmt.Sprintf("unix:%s,server,nowait", qmpSock),
 	}
 	seenShare := make(map[string]bool)
 	if rt.ShareDir != "" {
@@ -932,20 +1105,28 @@ func BuildQemuArgs(
 		"-device", fmt.Sprintf("virtio-blk-pci,drive=hd0,bootindex=%d", diskBootIdx),
 	)
 
+	cdDriveSpec := fmt.Sprintf("if=none,id=%s,media=cdrom,readonly=on", CDROMDeviceID)
 	if isoPath != "" {
-		switch archCfg.CDROMBus {
-		case "virtio-blk":
-			args = append(args,
-				"-drive", fmt.Sprintf("file=%s,if=none,id=cd0,media=cdrom,readonly=on", isoPath),
-				"-device", fmt.Sprintf("virtio-blk-pci,drive=cd0,bootindex=%d", cdBootIdx),
-			)
-		default:
-			args = append(args,
-				"-device", "virtio-scsi-pci,id=scsi0",
-				"-drive", fmt.Sprintf("file=%s,if=none,id=cd0,media=cdrom,readonly=on", isoPath),
-				"-device", fmt.Sprintf("scsi-cd,bus=scsi0.0,drive=cd0,bootindex=%d", cdBootIdx),
-			)
-		}
+		escapedISO := strings.ReplaceAll(isoPath, ",", ",,")
+		cdDriveSpec = fmt.Sprintf("file=%s,format=raw,if=none,id=%s,media=cdrom,readonly=on", escapedISO, CDROMDeviceID)
+	}
+	switch archCfg.CDROMBus {
+	case "ide", "sata", "ahci":
+		args = append(args,
+			"-drive", cdDriveSpec,
+			"-device", fmt.Sprintf("ide-cd,id=%s,drive=%s,bootindex=%d", CDROMDeviceID, CDROMDeviceID, cdBootIdx),
+		)
+	case "usb", "usb-storage":
+		args = append(args,
+			"-drive", cdDriveSpec,
+			"-device", fmt.Sprintf("usb-storage,id=%s,drive=%s,removable=on,bootindex=%d", CDROMDeviceID, CDROMDeviceID, cdBootIdx),
+		)
+	default:
+		args = append(args,
+			"-device", "virtio-scsi-pci,id=scsi0",
+			"-drive", cdDriveSpec,
+			"-device", fmt.Sprintf("scsi-cd,id=%s,bus=scsi0.0,drive=%s,bootindex=%d", CDROMDeviceID, CDROMDeviceID, cdBootIdx),
+		)
 	}
 
 	args = append(args,
@@ -1138,10 +1319,7 @@ func Stop(paths config.Paths, inst config.VMInstance, opts StopOptions, out io.W
 		timeout = 5 * time.Second
 	}
 
-	qmpSock := st.QMPSocket
-	if qmpSock == "" {
-		qmpSock = qmpSocketPath(paths, inst.VMID)
-	}
+	qmpSock := resolveQMPSocket(paths, inst.VMID, st)
 
 	if !opts.Force {
 		if _, err := os.Stat(qmpSock); err == nil {
@@ -1182,10 +1360,7 @@ func Reboot(paths config.Paths, inst config.VMInstance, out io.Writer) error {
 	if !running {
 		return fmt.Errorf("VM %s (%s/%s) is not running", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
 	}
-	qmpSock := st.QMPSocket
-	if qmpSock == "" {
-		qmpSock = qmpSocketPath(paths, inst.VMID)
-	}
+	qmpSock := resolveQMPSocket(paths, inst.VMID, st)
 	if err := QMPReset(qmpSock, 2*time.Second); err != nil {
 		return fmt.Errorf("QMP reboot failed for VM %s (PID %d): %w", config.FormatVMID(inst.VMID), pid, err)
 	}
@@ -1291,17 +1466,21 @@ func List(paths config.Paths, opts ListOptions) ([]VMStatus, error) {
 		startedAt := ""
 		sshPort := inst.SSHPort
 		spicePort := inst.SpicePort
+		var uptimeSec int64
+		var cpuRatio float64
+		var rssBytes int64
 
 		if running {
 			status = "running"
-			sock := st.QMPSocket
-			if sock == "" {
-				sock = qmpSocketPath(paths, inst.VMID)
-			}
-			if qs, qErr := QMPQueryStatus(sock, 300*time.Millisecond); qErr == nil {
+			sock := resolveQMPSocket(paths, inst.VMID, st)
+			if qs, liveISO, hasCDROM, qErr := qmpInspectRuntime(sock, CDROMDeviceID, 300*time.Millisecond); qErr == nil {
 				qmpSt = qs
-			}
-			if st.ISO != "" {
+				if hasCDROM {
+					iso = liveISO
+				} else if st.VMID > 0 {
+					iso = st.ISO
+				}
+			} else if st.VMID > 0 {
 				iso = st.ISO
 			}
 			if !st.StartedAt.IsZero() {
@@ -1313,6 +1492,7 @@ func List(paths config.Paths, opts ListOptions) ([]VMStatus, error) {
 			if st.SpicePort > 0 {
 				spicePort = st.SpicePort
 			}
+			uptimeSec, cpuRatio, rssBytes = inspectProcessMetrics(pid, st.StartedAt, inst.SMP)
 		}
 
 		var diskBytes int64
@@ -1321,6 +1501,20 @@ func List(paths config.Paths, opts ListOptions) ([]VMStatus, error) {
 			hasDisk = true
 			diskBytes = fi.Size()
 		}
+		maxMemBytes := int64(inst.MemoryMB) * 1024 * 1024
+		if maxMemBytes <= 0 {
+			if mb, mErr := config.ParseMemoryMB(inst.RAM); mErr == nil && mb > 0 {
+				maxMemBytes = int64(mb) * 1024 * 1024
+			}
+		}
+		if rssBytes > maxMemBytes && maxMemBytes > 0 {
+			rssBytes = maxMemBytes
+		}
+		maxDiskBytes, _ := config.ParseDiskSizeBytes(inst.DiskSize)
+		if maxDiskBytes <= 0 {
+			maxDiskBytes, _ = config.ParseDiskSizeBytes(config.DefaultDiskSize)
+		}
+
 		hasNVRAM := false
 		if fi, err := os.Stat(inst.VarsPath); err == nil && !fi.IsDir() {
 			hasNVRAM = true
@@ -1348,14 +1542,26 @@ func List(paths config.Paths, opts ListOptions) ([]VMStatus, error) {
 			Profile:       inst.Profile,
 			Status:        status,
 			Running:       running,
+			Uptime:        uptimeSec,
+			CPU:           cpuRatio,
+			CPUs:          inst.SMP,
+			CPUModel:      effCPU,
+			Mem:           rssBytes,
+			MaxMem:        maxMemBytes,
+			Disk:          diskBytes,
+			MaxDisk:       maxDiskBytes,
 			QMPStatus:     qmpSt,
 			PID:           pid,
 			Accel:         accel,
 			QemuBin:       ai.cfg.QemuBin,
 			Machine:       effMachine,
-			CPU:           effCPU,
+			Cores:         inst.Cores,
+			Sockets:       inst.Sockets,
 			SMP:           inst.SMP,
 			RAM:           inst.RAM,
+			Bios:          inst.Bios,
+			Boot:          inst.Boot,
+			Net0:          inst.Net0,
 			DiskSize:      inst.DiskSize,
 			HasDisk:       hasDisk,
 			DiskBytes:     diskBytes,
@@ -1653,15 +1859,7 @@ func splitResolution(res string) (string, string) {
 }
 
 func createQcow2(paths config.Paths, diskPath, size string, out io.Writer) error {
-	qemuImg := ""
-	useRuntimeEnv := false
-	rtImg := filepath.Join(paths.RuntimeDir, "usr", "bin", "qemu-img")
-	if st, err := os.Stat(rtImg); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
-		qemuImg = rtImg
-		useRuntimeEnv = true
-	} else if sysImg, err := exec.LookPath("qemu-img"); err == nil {
-		qemuImg = sysImg
-	}
+	qemuImg, useRuntimeEnv := resolveQemuImg(paths)
 	if qemuImg == "" {
 		return fmt.Errorf("'qemu-img' not found (install 'qemu-utils' with 'sudo lab setup')")
 	}
@@ -1676,6 +1874,124 @@ func createQcow2(paths config.Paths, diskPath, size string, out io.Writer) error
 		return fmt.Errorf("qemu-img create failed: %w", err)
 	}
 	return nil
+}
+
+func resolveQemuImg(paths config.Paths) (bin string, useRuntimeEnv bool) {
+	rtImg := filepath.Join(paths.RuntimeDir, "usr", "bin", "qemu-img")
+	if st, err := os.Stat(rtImg); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
+		return rtImg, true
+	}
+	if sysImg, err := exec.LookPath("qemu-img"); err == nil {
+		return sysImg, false
+	}
+	return "", false
+}
+
+func resizeQcow2IfPresent(paths config.Paths, diskPath, size string) error {
+	f, err := os.Open(diskPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var magic [4]byte
+	n, _ := io.ReadFull(f, magic[:])
+	_ = f.Close()
+	// Only invoke qemu-img resize on genuine qcow2 headers ("QFI\xfb"); mock files in unit tests update config directly.
+	if n < 4 || string(magic[:]) != "QFI\xfb" {
+		return nil
+	}
+	qemuImg, useRuntimeEnv := resolveQemuImg(paths)
+	if qemuImg == "" {
+		return fmt.Errorf("'qemu-img' not found to resize %s", diskPath)
+	}
+	var out bytes.Buffer
+	cmd := exec.Command(qemuImg, "resize", diskPath, size)
+	if useRuntimeEnv {
+		cmd.Env = BuildRuntimeEnv(os.Environ(), RuntimeLibraryPath(paths.RuntimeDir), "")
+	}
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("qemu-img resize failed: %w (%s)", err, strings.TrimSpace(out.String()))
+	}
+	return nil
+}
+
+func inspectProcessMetrics(pid int, startedAt time.Time, smp int) (uptimeSec int64, cpuRatio float64, rssBytes int64) {
+	if pid <= 0 {
+		return 0, 0, 0
+	}
+	if !startedAt.IsZero() {
+		if d := time.Since(startedAt); d > 0 {
+			uptimeSec = int64(d.Seconds())
+			if uptimeSec == 0 {
+				uptimeSec = 1
+			}
+		}
+	}
+
+	if statm, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "statm")); err == nil {
+		fields := strings.Fields(string(statm))
+		if len(fields) >= 2 {
+			if rssPages, pErr := strconv.ParseInt(fields[1], 10, 64); pErr == nil && rssPages > 0 {
+				rssBytes = rssPages * int64(os.Getpagesize())
+			}
+		}
+	}
+
+	statRaw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return uptimeSec, 0, rssBytes
+	}
+	rparen := bytes.LastIndexByte(statRaw, ')')
+	if rparen < 0 || rparen+2 >= len(statRaw) {
+		return uptimeSec, 0, rssBytes
+	}
+	rest := strings.Fields(string(statRaw[rparen+2:]))
+	// Fields after ')': 0=state, ..., 11=utime, 12=stime, ..., 19=starttime (in clock ticks, usually 100 Hz on Linux).
+	if len(rest) <= 19 {
+		return uptimeSec, 0, rssBytes
+	}
+	const clkTck = 100.0
+	utime, _ := strconv.ParseFloat(rest[11], 64)
+	stime, _ := strconv.ParseFloat(rest[12], 64)
+	startTicks, _ := strconv.ParseFloat(rest[19], 64)
+
+	var procElapsedSec float64
+	if upRaw, uErr := os.ReadFile("/proc/uptime"); uErr == nil {
+		upFields := strings.Fields(string(upRaw))
+		if len(upFields) > 0 {
+			if hostUp, pErr := strconv.ParseFloat(upFields[0], 64); pErr == nil && hostUp > 0 {
+				procElapsedSec = hostUp - (startTicks / clkTck)
+				if uptimeSec <= 0 && procElapsedSec > 0 {
+					uptimeSec = int64(procElapsedSec)
+					if uptimeSec == 0 {
+						uptimeSec = 1
+					}
+				}
+			}
+		}
+	}
+	if procElapsedSec <= 0 && uptimeSec > 0 {
+		procElapsedSec = float64(uptimeSec)
+	}
+	if procElapsedSec > 0 {
+		cores := float64(smp)
+		if cores < 1 {
+			cores = 1
+		}
+		cpuSec := (utime + stime) / clkTck
+		cpuRatio = cpuSec / (procElapsedSec * cores)
+		if cpuRatio < 0 {
+			cpuRatio = 0
+		} else if cpuRatio > 1 {
+			cpuRatio = 1
+		}
+		cpuRatio = float64(int(cpuRatio*1000+0.5)) / 1000
+	}
+	return uptimeSec, cpuRatio, rssBytes
 }
 
 func copyFile(src, dst string, mode os.FileMode) error {

@@ -20,14 +20,16 @@
 
 ## Build, `lab-setup-<arch>` Installer, FHS Uninstall & Tests
 
-Following the `penguins-eggs` distribution workflow, `penguins-lab` produces a self-contained static installer per architecture (`lab-setup-<arch>`) embedding the `lab` binary, `archs/` profiles, and optional `runtime/`:
+Following the `penguins-eggs` distribution workflow, `penguins-lab` uses UTC CalVer timestamp tags (`vYYYY-MM-DD-HHMM`, e.g. `v2026-12-28-0745`) injected into `lab` via Go `-ldflags`, producing per-architecture tarballs, self-contained static installers (`lab-setup-<version>-<arch>`), and `SHA256SUMS`:
 
 ```bash
-make build              # build ./lab for the current host (-ldflags="-s -w")
+make build              # build ./lab for the current host (-ldflags="-s -w" + CalVer version)
 make build-all          # cross-compile lab-amd64, lab-arm64, lab-riscv64, lab-loong64
 make setup              # build static installer ./lab-setup-<host_arch> (or TARGET_ARCH=arm64)
 make setup-all          # build lab-setup-amd64, lab-setup-arm64, lab-setup-riscv64, lab-setup-loong64
-make release            # package all per-architecture binaries and installers in dist/
+make release            # package tarballs, lab-setup-<version>-<arch> installers, and SHA256SUMS in dist/
+make release-dry-run    # run vet + tests + multi-arch release build + version & SHA256SUMS verification
+make tag                # create local annotated CalVer tag (vYYYY-MM-DD-HHMM) ready to push
 make test               # run all unit tests (go test -count=1 ./...)
 
 # FHS installation via self-contained installer

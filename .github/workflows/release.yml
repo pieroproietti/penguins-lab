@@ -1,0 +1,230 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v20*'
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing CalVer tag to build and publish (e.g. v2026-12-28-0745)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark release as a pre-release'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Resolve CalVer tag and version metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          case "$TAG" in
+            v*) ;;
+            *)
+              echo "Unsupported release tag format: ${TAG} (expected CalVer vYYYY-MM-DD-HHMM)" >&2
+              exit 1
+              ;;
+          esac
+
+          PKG_VERSION="${TAG#v}"
+          APP_VERSION="v${PKG_VERSION}"
+          DEB_VERSION="${PKG_VERSION//-/.}"
+
+          PREV_TAG="$(git describe --tags --abbrev=0 --match 'v*' "${TAG}^" 2>/dev/null || true)"
+
+          IS_PRERELEASE="false"
+          if [ "${INPUT_PRERELEASE:-false}" = "true" ] || printf '%s' "$TAG" | grep -Eq -- '-(alpha|beta|rc)([.-]|[0-9]|$)'; then
+            IS_PRERELEASE="true"
+          fi
+
+          {
+            echo "tag=${TAG}"
+            echo "pkg_version=${PKG_VERSION}"
+            echo "app_version=${APP_VERSION}"
+            echo "deb_version=${DEB_VERSION}"
+            echo "prev_tag=${PREV_TAG}"
+            echo "prerelease=${IS_PRERELEASE}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run checks and build multi-arch release assets
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.app_version }}
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go vet ./...
+          CGO_ENABLED=0 go test -count=1 ./...
+          make release VERSION="${APP_VERSION}"
+
+          VER_OUT="$(./dist/linux-amd64/lab --version)"
+          echo "Built binary version: ${VER_OUT}"
+          test "${VER_OUT}" = "penguins-lab (lab) ${APP_VERSION}"
+
+          for arch in amd64 arm64 riscv64 loong64; do
+            test -x "dist/linux-${arch}/lab"
+            test -f "dist/penguins-lab-${APP_VERSION}-linux-${arch}.tar.gz"
+            test -x "dist/lab-setup-${APP_VERSION}-${arch}"
+          done
+          test -f "dist/SHA256SUMS"
+          (cd dist && sha256sum -c SHA256SUMS)
+
+      - name: Render release notes from template
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          APP_VERSION: ${{ steps.meta.outputs.app_version }}
+          PREV_TAG: ${{ steps.meta.outputs.prev_tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          import subprocess
+
+          tag = os.environ["TAG"]
+          app_version = os.environ["APP_VERSION"]
+          prev_tag = os.environ.get("PREV_TAG", "").strip()
+          repo = os.environ.get("REPO", "pieroproietti/penguins-lab").strip()
+
+          template = pathlib.Path(".github/RELEASE_TEMPLATE.md").read_text(encoding="utf-8")
+
+          notes = ""
+          changelog_path = pathlib.Path("CHANGELOG.md")
+          if changelog_path.is_file():
+              lines = changelog_path.read_text(encoding="utf-8").splitlines()
+              header_re = re.compile(
+                  r"^##\s+.*(?<![0-9A-Za-z._-])(?:"
+                  + re.escape(tag)
+                  + r"|"
+                  + re.escape(app_version)
+                  + r")(?![0-9A-Za-z._-])"
+              )
+              capturing = False
+              collected = []
+              first_section = []
+              in_first = False
+              for line in lines:
+                  if line.startswith("## "):
+                      if capturing:
+                          break
+                      if header_re.match(line):
+                          capturing = True
+                          continue
+                      if not first_section and not in_first:
+                          in_first = True
+                          continue
+                      elif in_first:
+                          in_first = False
+                  else:
+                      if capturing:
+                          collected.append(line)
+                      if in_first:
+                          first_section.append(line)
+              notes = "\n".join(collected).strip()
+              if not notes and not prev_tag and first_section:
+                  notes = "\n".join(first_section).strip()
+
+          if not notes:
+              cmd = ["git", "log", "--no-merges", "--pretty=format:- %s (`%h`)"]
+              cmd.extend([f"{prev_tag}..{tag}"] if prev_tag else ["-n", "20", tag])
+              res = subprocess.run(cmd, check=False, capture_output=True, text=True)
+              notes = res.stdout.strip() or f"- Release `{tag}`."
+
+          if prev_tag:
+              highlights_heading = f"## Highlights Since `{prev_tag}`"
+              full_changelog = f"**Full Changelog**: https://github.com/{repo}/compare/{prev_tag}...{tag}"
+          else:
+              highlights_heading = "## Highlights"
+              full_changelog = f"**Full Changelog**: https://github.com/{repo}/commits/{tag}"
+
+          rendered = (
+              template.replace("{{TAG}}", tag)
+              .replace("{{APP_VERSION}}", app_version)
+              .replace("{{HIGHLIGHTS_HEADING}}", highlights_heading)
+              .replace("{{RELEASE_NOTES}}", notes)
+              .replace("{{FULL_CHANGELOG}}", full_changelog)
+          )
+
+          out_path = pathlib.Path("dist") / f"RELEASE-{tag}.md"
+          out_path.write_text(rendered, encoding="utf-8")
+          print(f"Rendered release notes to {out_path} ({len(rendered)} bytes)")
+          PY
+
+      - name: Create or update GitHub Release and upload assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          APP_VERSION: ${{ steps.meta.outputs.app_version }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="dist/RELEASE-${TAG}.md"
+          ASSETS=(
+            "dist/penguins-lab-${APP_VERSION}-linux-amd64.tar.gz"
+            "dist/penguins-lab-${APP_VERSION}-linux-arm64.tar.gz"
+            "dist/penguins-lab-${APP_VERSION}-linux-riscv64.tar.gz"
+            "dist/penguins-lab-${APP_VERSION}-linux-loong64.tar.gz"
+            "dist/lab-setup-${APP_VERSION}-amd64"
+            "dist/lab-setup-${APP_VERSION}-arm64"
+            "dist/lab-setup-${APP_VERSION}-riscv64"
+            "dist/lab-setup-${APP_VERSION}-loong64"
+            "dist/SHA256SUMS"
+          )
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${ASSETS[@]}"
+            EDIT_ARGS=(
+              --repo "$GITHUB_REPOSITORY"
+              --title "Penguins Lab ${TAG}"
+              --notes-file "$NOTES_FILE"
+            )
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              EDIT_ARGS+=(--prerelease)
+            else
+              EDIT_ARGS+=(--prerelease=false)
+            fi
+            gh release edit "$TAG" "${EDIT_ARGS[@]}"
+          else
+            CREATE_ARGS=(
+              --repo "$GITHUB_REPOSITORY"
+              --verify-tag
+              --title "Penguins Lab ${TAG}"
+              --notes-file "$NOTES_FILE"
+            )
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              CREATE_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" "${ASSETS[@]}" "${CREATE_ARGS[@]}"
+          fi

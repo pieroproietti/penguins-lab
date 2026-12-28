@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Vet, Race Tests & Multi-Arch Static Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run go vet
+        run: CGO_ENABLED=0 go vet ./...
+
+      - name: Run unit tests with race detector
+        run: go test -race -count=1 ./...
+
+      - name: Build multi-arch release assets & verify checksums
+        run: |
+          set -euo pipefail
+          TEST_TAG="v2026-12-28-0000"
+          make release VERSION="${TEST_TAG}"
+          test "$(./dist/linux-amd64/lab --version)" = "penguins-lab (lab) ${TEST_TAG}"
+          for arch in amd64 arm64 riscv64 loong64; do
+            test -x "dist/linux-${arch}/lab"
+            test -f "dist/penguins-lab-${TEST_TAG}-linux-${arch}.tar.gz"
+            test -x "dist/lab-setup-${TEST_TAG}-${arch}"
+          done
+          (cd dist && sha256sum -c SHA256SUMS)

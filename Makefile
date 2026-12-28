@@ -3,10 +3,15 @@ SETUP_BIN   := lab-setup
 GO          ?= go
 GOFLAGS     := -trimpath
 
-BUILD_TIME  := $(shell date +%y.%m.%d-%H%M)
+# CalVer UTC timestamp tag format: vYYYY-MM-DD-HHMM (e.g. v2026-12-28-0745)
+BUILD_TIME  := $(shell date -u +v%Y-%m-%d-%H%M)
 VERSION     ?= $(BUILD_TIME)
-PKG_VERSION := $(patsubst v%,%,$(patsubst setup-%,%,$(VERSION)))
-APP_VERSION := $(if $(filter devel,$(PKG_VERSION)),devel,v$(PKG_VERSION))
+RAW_VERSION := $(patsubst setup-%,%,$(strip $(VERSION)))
+PKG_VERSION := $(patsubst v%,%,$(RAW_VERSION))
+APP_VERSION := $(if $(filter devel ci,$(PKG_VERSION)),$(PKG_VERSION),v$(PKG_VERSION))
+# Sanitized Debian/RPM package Version field (strips leading 'v' and replaces '-' with '.')
+DEB_VERSION := $(subst -,.,$(PKG_VERSION))
+TAG         ?= $(APP_VERSION)
 
 LDFLAGS     := -s -w \
 	-X main.AppVersion=$(APP_VERSION) \
@@ -26,7 +31,7 @@ BINDIR      ?= $(PREFIX)/bin
 
 .NOTPARALLEL:
 
-.PHONY: all build build-all setup setup-all release test vet check clean install uninstall \
+.PHONY: all build build-all setup setup-all release release-dry-run tag print-version test vet check clean install uninstall \
 	$(BINS) $(SETUP_BINS)
 
 all: build
@@ -63,12 +68,61 @@ $(SETUP_BINS): $(SETUP_BIN)-%:
 release: build-all setup-all
 	@set -e; \
 	rm -rf $(DIST_DIR); \
+	mkdir -p $(DIST_DIR); \
 	for arch in $(ARCHS); do \
-		mkdir -p $(DIST_DIR)/linux-$$arch; \
-		cp -f $(BINARY)-$$arch $(DIST_DIR)/linux-$$arch/$(BINARY); \
-		cp -f $(SETUP_BIN)-$$arch $(DIST_DIR)/$(SETUP_BIN)-$$arch; \
+		pkg_dir="penguins-lab-$(APP_VERSION)-linux-$$arch"; \
+		stage_dir="$(DIST_DIR)/_stage/$$pkg_dir"; \
+		mkdir -p "$(DIST_DIR)/linux-$$arch" "$$stage_dir/archs"; \
+		install -m 0755 "$(BINARY)-$$arch" "$(DIST_DIR)/linux-$$arch/$(BINARY)"; \
+		install -m 0755 "$(BINARY)-$$arch" "$$stage_dir/$(BINARY)"; \
+		cp -R archs/. "$$stage_dir/archs/"; \
+		cp -f README.md "$$stage_dir/README.md"; \
+		if [ -f CHANGELOG.md ]; then cp -f CHANGELOG.md "$$stage_dir/CHANGELOG.md"; fi; \
+		if [ -f LICENSE ]; then cp -f LICENSE "$$stage_dir/LICENSE"; fi; \
+		tar -C "$(DIST_DIR)/_stage" -czf "$(DIST_DIR)/$$pkg_dir.tar.gz" "$$pkg_dir"; \
+		install -m 0755 "$(SETUP_BIN)-$$arch" "$(DIST_DIR)/$(SETUP_BIN)-$(APP_VERSION)-$$arch"; \
 	done; \
-	echo "==> Release assets ready in $(DIST_DIR)/$(SETUP_BIN)-{amd64,arm64,riscv64,loong64} ($(APP_VERSION))"
+	rm -rf "$(DIST_DIR)/_stage"; \
+	( cd "$(DIST_DIR)" && sha256sum \
+		penguins-lab-$(APP_VERSION)-linux-*.tar.gz \
+		$(SETUP_BIN)-$(APP_VERSION)-* \
+		> SHA256SUMS ); \
+	echo "==> Release assets ready in $(DIST_DIR)/ ($(APP_VERSION), deb/rpm version: $(DEB_VERSION)):" ; \
+	ls -1 "$(DIST_DIR)"/penguins-lab-$(APP_VERSION)-linux-*.tar.gz "$(DIST_DIR)"/$(SETUP_BIN)-$(APP_VERSION)-* "$(DIST_DIR)/SHA256SUMS"
+
+release-dry-run: check
+	@$(MAKE) --no-print-directory release VERSION="$(APP_VERSION)"
+	@set -e; \
+	ver_out="$$("./$(DIST_DIR)/linux-$(HOST_ARCH)/$(BINARY)" --version)"; \
+	echo "==> Verifying injected version: $$ver_out"; \
+	case "$$ver_out" in \
+		*" $(APP_VERSION)") ;; \
+		*) echo "ERROR: expected '$(APP_VERSION)' in '$$ver_out'" >&2; exit 1 ;; \
+	esac; \
+	echo "==> Verifying SHA256SUMS..."; \
+	( cd "$(DIST_DIR)" && sha256sum -c SHA256SUMS ); \
+	echo "==> Dry-run succeeded. To tag and publish $(APP_VERSION):"; \
+	echo "    git tag -a $(APP_VERSION) -m \"Release $(APP_VERSION)\""; \
+	echo "    git push origin $(APP_VERSION)"
+
+tag:
+	@set -e; \
+	case "$(TAG)" in \
+		v20[0-9][0-9]-[0-1][0-9]-[0-3][0-9]-[0-2][0-9][0-5][0-9]) ;; \
+		*) echo "ERROR: TAG '$(TAG)' must match CalVer format vYYYY-MM-DD-HHMM (e.g. v2026-12-28-0745)" >&2; exit 1 ;; \
+	esac; \
+	if ! git diff --quiet || ! git diff --cached --quiet; then \
+		echo "ERROR: working tree has uncommitted changes; commit or stash before tagging." >&2; \
+		exit 1; \
+	fi; \
+	git tag -a "$(TAG)" -m "Release $(TAG)"; \
+	echo "==> Created local annotated tag $(TAG). Push to trigger GitHub Release:"; \
+	echo "    git push origin $(TAG)"
+
+print-version:
+	@echo "APP_VERSION=$(APP_VERSION)"
+	@echo "PKG_VERSION=$(PKG_VERSION)"
+	@echo "DEB_VERSION=$(DEB_VERSION)"
 
 test:
 	CGO_ENABLED=0 $(GO) test -count=1 ./...

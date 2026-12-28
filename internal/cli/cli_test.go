@@ -510,3 +510,28 @@ func TestCLILangFlagAndEnvLocaleSupport(t *testing.T) {
 		t.Fatalf("expected error for --lang without value")
 	}
 }
+
+func TestCLIVersionPrintsCalVerTagVerbatim(t *testing.T) {
+	prev := AppVersion
+	AppVersion = "v2026-12-28-0745"
+	t.Cleanup(func() { AppVersion = prev })
+
+	var out, errBuf bytes.Buffer
+	app := App{
+		Geteuid: func() int { return 1000 },
+		Getenv:  func(string) string { return "" },
+		In:      strings.NewReader(""),
+		Out:     &out,
+		Err:     &errBuf,
+	}
+
+	for _, flag := range []string{"--version", "-v", "version"} {
+		out.Reset()
+		if err := app.Run([]string{flag}); err != nil {
+			t.Fatalf("lab %s failed: %v", flag, err)
+		}
+		if got, want := strings.TrimSpace(out.String()), "penguins-lab (lab) v2026-12-28-0745"; got != want {
+			t.Errorf("lab %s = %q, want %q", flag, got, want)
+		}
+	}
+}

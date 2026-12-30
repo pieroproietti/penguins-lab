@@ -341,13 +341,17 @@ func LoadAllVMs(paths Paths) ([]VMInstance, error) {
 }
 
 // AllocateVMID validates an explicit VMID or auto-assigns the first free VMID in the architecture's range.
+// When profile is empty, the caller may default the VM name to DefaultVMName(vmid) ("vm-<vmid>").
 func AllocateVMID(paths Paths, arch, profile string, explicitVMID int) (int, error) {
 	archCfg, err := LoadArch(paths, arch)
 	if err != nil {
 		return 0, err
 	}
-	if err := ValidateProfile(profile); err != nil {
-		return 0, err
+	cleanProfile := strings.TrimSpace(profile)
+	if cleanProfile != "" {
+		if err := ValidateProfile(cleanProfile); err != nil {
+			return 0, err
+		}
 	}
 	if explicitVMID != 0 {
 		if err := ValidateVMID(explicitVMID); err != nil {
@@ -363,19 +367,33 @@ func AllocateVMID(paths Paths, arch, profile string, explicitVMID int) (int, err
 	byID := make(map[int]VMInstance, len(instances))
 	for _, inst := range instances {
 		byID[inst.VMID] = inst
-		if inst.Arch == archCfg.Name && inst.Profile == profile {
+		if cleanProfile != "" && inst.Arch == archCfg.Name && inst.Profile == cleanProfile {
 			return 0, fmt.Errorf("VM '%s/%s' already exists with vmid %s", inst.Arch, inst.Profile, FormatVMID(inst.VMID))
 		}
 	}
 
+	var chosenID int
 	if explicitVMID != 0 {
 		if prev, used := byID[explicitVMID]; used {
 			return 0, fmt.Errorf("vmid %s is already used by '%s/%s'", FormatVMID(explicitVMID), prev.Arch, prev.Profile)
 		}
-		return explicitVMID, nil
+		chosenID = explicitVMID
+	} else {
+		chosenID, err = nextFreeVMIDInRange(archCfg.Name, byID)
+		if err != nil {
+			return 0, err
+		}
 	}
 
-	return nextFreeVMIDInRange(archCfg.Name, byID)
+	if cleanProfile == "" {
+		defName := DefaultVMName(chosenID)
+		for _, inst := range instances {
+			if inst.Arch == archCfg.Name && inst.Profile == defName {
+				return 0, fmt.Errorf("default VM name %q is already used by vmid %s; specify an explicit name", defName, FormatVMID(inst.VMID))
+			}
+		}
+	}
+	return chosenID, nil
 }
 
 // ResolveVMID locates an existing VM by its numeric VMID (01–99).

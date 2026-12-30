@@ -68,11 +68,58 @@ func TestCLIListAndDestroyFlow(t *testing.T) {
 		t.Fatalf("cli list: %v", err)
 	}
 	table := out.String()
-	for _, want := range []string{"VMID", "ARCH", "PROFILE", "STATUS", "ACCEL", "SSH", "SPICE", "10", "amd64", "eggs", "35", "loong64", "test"} {
+	for _, want := range []string{"VMID", "ARCH", "NAME", "STATUS", "ACCEL", "SSH", "SPICE", "10", "amd64", "eggs", "35", "loong64", "test"} {
 		if !strings.Contains(table, want) {
 			t.Errorf("'lab list' table missing %q:\n%s", want, table)
 		}
 	}
+
+	// Proxmox 'qm set' / 'qm config' style VM name and option editing
+	if err := app.Run([]string{"set", "10", "--name", "penguins-dev"}); err != nil {
+		t.Fatalf("cli set 10 --name penguins-dev: %v", err)
+	}
+	out.Reset()
+	if err := app.Run([]string{"config", "10"}); err != nil {
+		t.Fatalf("cli config 10: %v", err)
+	}
+	if !strings.Contains(out.String(), "name: penguins-dev\n") {
+		t.Fatalf("expected 'name: penguins-dev' in 'lab config 10', got:\n%s", out.String())
+	}
+
+	// Single-dash '-name' (qm style) and '--delete name' reset to vm-<vmid>
+	if err := app.Run([]string{"set", "10", "-name", "trixie-x64"}); err != nil {
+		t.Fatalf("cli set 10 -name trixie-x64: %v", err)
+	}
+	if err := app.Run([]string{"set", "10", "--delete", "name"}); err != nil {
+		t.Fatalf("cli set 10 --delete name: %v", err)
+	}
+	conf10AfterReset, _ := os.ReadFile(filepath.Join(paths.QemuServerDir, "10.conf"))
+	if !strings.Contains(string(conf10AfterReset), "name: vm-10\n") {
+		t.Fatalf("expected 'name: vm-10' after '--delete name', got:\n%s", string(conf10AfterReset))
+	}
+
+	// 'rename' alias and restoring 'eggs'
+	if err := app.Run([]string{"rename", "10", "eggs"}); err != nil {
+		t.Fatalf("cli rename 10 eggs: %v", err)
+	}
+
+	// Create without explicit name -> defaults to vm-<vmid>, and qm-style 'create <vmid> --name <name>'
+	if err := app.Run([]string{"create", "amd64"}); err != nil {
+		t.Fatalf("cli create amd64 (auto-name): %v", err)
+	}
+	conf11, err := os.ReadFile(filepath.Join(paths.QemuServerDir, "11.conf"))
+	if err != nil || !strings.Contains(string(conf11), "name: vm-11\n") {
+		t.Fatalf("expected 'name: vm-11' in 11.conf, got err=%v:\n%s", err, string(conf11))
+	}
+	if err := app.Run([]string{"create", "12", "--name", "qm-style"}); err != nil {
+		t.Fatalf("cli create 12 --name qm-style: %v", err)
+	}
+	conf12, err := os.ReadFile(filepath.Join(paths.QemuServerDir, "12.conf"))
+	if err != nil || !strings.Contains(string(conf12), "arch: amd64\n") || !strings.Contains(string(conf12), "name: qm-style\n") {
+		t.Fatalf("expected amd64 + name: qm-style in 12.conf, got err=%v:\n%s", err, string(conf12))
+	}
+	_ = app.Run([]string{"destroy", "11", "--yes"})
+	_ = app.Run([]string{"destroy", "12", "--yes"})
 
 	// Verify declined interactive confirmation on destroy without --yes
 	app.In = strings.NewReader("n\n")
@@ -326,6 +373,8 @@ func TestCLIRequireRootAndAnnotatedHelp(t *testing.T) {
 		{[]string{"setup", "riscv64"}, "'setup' requires root privileges. Run: sudo lab setup riscv64"},
 		{[]string{"uninstall"}, "'uninstall' requires root privileges. Run: sudo lab uninstall"},
 		{[]string{"create", "amd64", "test"}, "'create' requires root privileges. Run: sudo lab create amd64 test"},
+		{[]string{"set", "10", "--name", "foo"}, "'set' requires root privileges. Run: sudo lab set 10 --name foo"},
+		{[]string{"rename", "10", "foo"}, "'rename' requires root privileges. Run: sudo lab rename 10 foo"},
 		{[]string{"start", "10"}, "'start' requires root privileges. Run: sudo lab start 10"},
 		{[]string{"start"}, "'start' requires root privileges. Run: sudo lab start"},
 		{[]string{"stop", "10"}, "'stop' requires root privileges. Run: sudo lab stop 10"},
@@ -351,6 +400,9 @@ func TestCLIRequireRootAndAnnotatedHelp(t *testing.T) {
 		{"completion", "bash"},
 		{"setup", "--check", "riscv64"},
 		{"create", "--help"},
+		{"set", "--help"},
+		{"rename", "--help"},
+		{"config", "--help"},
 		{"setup", "--help"},
 		{"uninstall", "--help"},
 	}
@@ -440,7 +492,9 @@ func TestCLILangFlagAndEnvLocaleSupport(t *testing.T) {
 	}
 
 	englishInvariants := []string{
-		"create <arch> <profile> [--vmid N]",
+		"create <arch> [name] [--vmid N]",
+		"set <vmid> --name <name> [options]",
+		"config <vmid>",
 		"start <vmid> [--iso FILE]",
 		"stop <vmid> [--force]",
 		"uninstall [--purge] [--yes]",

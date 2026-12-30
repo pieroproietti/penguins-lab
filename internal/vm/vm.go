@@ -801,6 +801,12 @@ func canonicalizeResolvedISO(paths config.Paths, rawArg, resolvedAbs string) str
 	return CanonicalISOPath(paths, resolvedAbs)
 }
 
+// SetName updates the VM name (`name:` in <vmid>.conf), resetting to "vm-<vmid>" when newName is empty.
+// Like Proxmox VE's fast_plug_option `name`, it works both offline and live while the VM is running.
+func SetName(paths config.Paths, inst config.VMInstance, newName string) (config.VMInstance, error) {
+	return UpdateHardware(paths, inst, UpdateOptions{Name: &newName}, paths.LabDir)
+}
+
 // SetISO updates or clears (when isoArg is empty) the CD-ROM ISO image in <vmid>.conf (ide2),
 // and applies the change live via QMP when the VM is currently running.
 func SetISO(paths config.Paths, inst config.VMInstance, isoArg, callerPWD string) (config.VMInstance, error) {
@@ -816,9 +822,11 @@ func EjectISO(paths config.Paths, inst config.VMInstance) (config.VMInstance, er
 // ErrVMRunning indicates a non-hotpluggable hardware configuration edit was attempted while the VM is running.
 var ErrVMRunning = errors.New("VM is currently running")
 
-// UpdateOptions specifies hardware settings to modify on a VM.
-// Note: ISO supports live hot-swap via QMP while the VM is running; other fields require the VM to be stopped.
+// UpdateOptions specifies VM configuration and hardware settings to modify on a VM.
+// Note: Name (fast-plug, like Proxmox VE) and ISO (via QMP) can be edited while the VM is running;
+// other hardware fields require the VM to be stopped.
 type UpdateOptions struct {
+	Name     *string
 	SMP      *int
 	RAM      *string
 	DiskSize *string
@@ -827,22 +835,45 @@ type UpdateOptions struct {
 	Boot     *string
 }
 
-// UpdateHardware updates hardware settings in <vmid>.conf.
-// CD-ROM ISO changes (opts.ISO) work both offline and live on a running VM via QMP;
-// non-hotpluggable settings (CPU, RAM, disk, network, boot order) require the VM to be stopped.
+// UpdateHardware updates VM configuration and hardware settings in <vmid>.conf.
+// Name changes (opts.Name) and CD-ROM ISO changes (opts.ISO) work both offline and live on a running VM;
+// non-hotpluggable hardware settings (CPU, RAM, disk, network, boot order) require the VM to be stopped.
 func UpdateHardware(paths config.Paths, inst config.VMInstance, opts UpdateOptions, callerPWD string) (config.VMInstance, error) {
 	archCfg, err := config.LoadArch(paths, inst.Arch)
 	if err != nil {
 		return config.VMInstance{}, err
 	}
-	hasNonISO := opts.SMP != nil || opts.RAM != nil || opts.DiskSize != nil || opts.SSHPort != nil || opts.Boot != nil
+	hasNonLive := opts.SMP != nil || opts.RAM != nil || opts.DiskSize != nil || opts.SSHPort != nil || opts.Boot != nil
 	pid, st, running := GetRunningState(paths, inst, archCfg)
-	if running && hasNonISO {
+	if running && hasNonLive {
 		return config.VMInstance{}, fmt.Errorf("%w: VM %s is running (PID %d); stop it before editing hardware",
 			ErrVMRunning, config.FormatVMID(inst.VMID), pid)
 	}
 
 	config.ApplyVMDefaults(&inst.VMConfig)
+
+	if opts.Name != nil {
+		newName := strings.TrimSpace(*opts.Name)
+		if newName == "" {
+			newName = config.DefaultVMName(inst.VMID)
+		}
+		if err := config.ValidateProfile(newName); err != nil {
+			return config.VMInstance{}, err
+		}
+		if newName != inst.Profile {
+			allVMs, lErr := config.LoadAllVMs(paths)
+			if lErr != nil {
+				return config.VMInstance{}, lErr
+			}
+			for _, other := range allVMs {
+				if other.VMID != inst.VMID && other.Arch == archCfg.Name && other.Profile == newName {
+					return config.VMInstance{}, fmt.Errorf("VM '%s/%s' already exists with vmid %s",
+						archCfg.Name, newName, config.FormatVMID(other.VMID))
+				}
+			}
+			inst.Profile = newName
+		}
+	}
 
 	if opts.SMP != nil {
 		smp := *opts.SMP
@@ -937,18 +968,20 @@ func UpdateHardware(paths config.Paths, inst config.VMInstance, opts UpdateOptio
 		return config.VMInstance{}, err
 	}
 
-	if running && opts.ISO != nil {
+	if running && (opts.ISO != nil || opts.Name != nil) {
 		if st.VMID == 0 {
 			st.VMID = inst.VMID
 			st.Arch = archCfg.Name
-			st.Profile = inst.Profile
 			st.PID = pid
 			st.SSHPort = inst.SSHPort
 			st.SpicePort = inst.SpicePort
-			st.QMPSocket = qmpSock
+			st.QMPSocket = resolveQMPSocket(paths, inst.VMID, st)
 			st.LogFile = LogFilePath(paths, inst.VMID)
 		}
-		st.ISO = inst.ISO
+		st.Profile = inst.Profile
+		if opts.ISO != nil {
+			st.ISO = inst.ISO
+		}
 		_ = saveState(paths, st)
 	}
 	return inst, nil
@@ -957,18 +990,27 @@ func UpdateHardware(paths config.Paths, inst config.VMInstance, opts UpdateOptio
 // Create creates a new VM with a dedicated VMID (explicit or auto-assigned),
 // qcow2 disk and nvram.fd in <data_dir>/vms/<vmid>/, and config in <data_dir>/qemu-server/<vmid>.conf.
 func Create(paths config.Paths, opts CreateOptions, out io.Writer) (config.VMInstance, error) {
-	archCfg, err := config.LoadArch(paths, opts.Arch)
+	archName := strings.TrimSpace(opts.Arch)
+	if archName == "" && opts.VMID > 0 {
+		archName = config.InferArchFromVMID(opts.VMID)
+	}
+	archCfg, err := config.LoadArch(paths, archName)
 	if err != nil {
 		return config.VMInstance{}, err
 	}
 	profile := strings.TrimSpace(opts.Profile)
-	if err := config.ValidateProfile(profile); err != nil {
-		return config.VMInstance{}, err
+	if profile != "" {
+		if err := config.ValidateProfile(profile); err != nil {
+			return config.VMInstance{}, err
+		}
 	}
 
 	vmid, err := config.AllocateVMID(paths, archCfg.Name, profile, opts.VMID)
 	if err != nil {
 		return config.VMInstance{}, err
+	}
+	if profile == "" {
+		profile = config.DefaultVMName(vmid)
 	}
 
 	var isoStored string
@@ -1595,7 +1637,7 @@ func List(paths config.Paths, opts ListOptions) ([]VMStatus, error) {
 		rows = append(rows, VMStatus{
 			VMID:          inst.VMID,
 			VMIDFormatted: config.FormatVMID(inst.VMID),
-			Name:          fmt.Sprintf("%s-%s", inst.Arch, inst.Profile),
+			Name:          inst.Profile,
 			Arch:          inst.Arch,
 			Profile:       inst.Profile,
 			Status:        status,
@@ -1681,16 +1723,19 @@ func ListISOs(paths config.Paths) ([]ISOInfo, error) {
 	return isos, nil
 }
 
-// FormatVirtViewerVV builds the INI .vv payload for remote-viewer (used by both GET /api/vms/{vmid}/spice and lab connect).
+// FormatVirtViewerVV builds the INI .vv payload for remote-viewer (used by both GET /api/vms/{vmid}/spice and lab connect),
+// matching Proxmox VE's SPICE remote-viewer title format ("VM <vmid> - <name>").
 func FormatVirtViewerVV(inst config.VMInstance, spiceHost string, spicePort int) string {
 	vmidFormatted := config.FormatVMID(inst.VMID)
-	name := fmt.Sprintf("%s-%s", inst.Arch, inst.Profile)
+	title := "VM " + vmidFormatted
+	if name := strings.TrimSpace(inst.Profile); name != "" {
+		title += " - " + name
+	}
 	return fmt.Sprintf(
-		"[virt-viewer]\ntype=spice\nhost=%s\nport=%d\ntitle=%s (VM %s)\ndelete-this-file=1\n",
+		"[virt-viewer]\ntype=spice\nhost=%s\nport=%d\ntitle=%s\ndelete-this-file=1\n",
 		spiceHost,
 		spicePort,
-		name,
-		vmidFormatted,
+		title,
 	)
 }
 

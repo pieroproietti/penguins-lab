@@ -82,6 +82,9 @@
     "web.vm.summary_title": "VM {vmid} Summary ({name})",
     "web.vm.guest_info_title": "Access & Configuration",
     "web.vm.field_vmid": "VMID",
+    "web.vm.field_name": "Name",
+    "web.vm.edit_name_title": "Rename VM",
+    "web.vm.name_hint": "Leave empty to reset to default (vm-{vmid})",
     "web.vm.field_arch_profile": "Architecture / Profile",
     "web.vm.field_qemu_bin": "QEMU Binary",
     "web.vm.field_iso": "ISO Image",
@@ -109,7 +112,7 @@
     "web.hw.save": "Save",
     "web.hw.edit_title": "Edit {item} — VM {vmid}",
     "web.hw.stop_to_edit": "Stop the VM to edit hardware settings",
-    "web.hw.live_cdrom_hint": "CD/DVD (ISO) supports live hot-swap; stop the VM to edit other hardware",
+    "web.hw.live_cdrom_hint": "Name and CD/DVD (ISO) can be edited live; stop the VM to edit other hardware",
     "web.hw.edit_hint": "Select or double-click a hardware item to edit",
     "web.hw.disk_grow_hint": "Disk size (e.g. 16G, 32G, 64G — can only be increased)",
     "web.hw.boot_order": "Boot Order",
@@ -184,6 +187,7 @@
     "web.banner.iso_set": "VM {vmid}: ISO set to {iso}",
     "web.banner.iso_cleared": "VM {vmid}: ISO cleared (UEFI disk boot)",
     "web.banner.iso_ejected": "VM {vmid}: CD-ROM ISO ejected",
+    "web.banner.renamed": "VM {vmid}: name set to {name}",
     "web.banner.action_done": "Action '{action}' executed on VM {vmid}",
     "web.banner.destroyed": "VM {vmid} destroyed.",
     "web.banner.created": "Created VM {vmid}",
@@ -201,7 +205,7 @@
     selectedVMID: null,
     userSelectedNode: false,
     activeTab: "summary", // "summary" | "hardware" | "logs"
-    selectedHWKey: "cores",
+    selectedHWKey: "name",
     logsCache: null,
     autoRefreshLogs: true,
     tasksCollapsed: false,
@@ -821,10 +825,27 @@
         ? '<span class="pill pill-green">' + esc(t("web.status.running")) + "</span>"
         : '<span class="pill pill-muted">' + esc(t("web.status.stopped")) + "</span>";
       const archBadge = '<span class="pill pill-blue mono">' + esc(vm.arch) + " · " + esc(vm.accel) + "</span>";
+      const editNameBtn =
+        '<button type="button" class="btn-inline-edit" data-edit-vm-name="1" title="' +
+        esc(t("web.vm.edit_name_title")) +
+        '" aria-label="' +
+        esc(t("web.vm.edit_name_title")) +
+        '"' +
+        (state.busy ? " disabled" : "") +
+        ">✎</button>";
 
       setHTMLIfChanged(
         els.selectedLabel,
-        "<span>VM " + esc(vm.vmid_formatted) + " (" + esc(vm.name) + ")</span>" + archBadge + stPill
+        '<span class="toolbar-vm-name" data-edit-vm-name="1" title="' +
+          esc(t("web.vm.edit_name_title")) +
+          '">VM ' +
+          esc(vm.vmid_formatted) +
+          " (" +
+          esc(vm.name) +
+          ")</span>" +
+          editNameBtn +
+          archBadge +
+          stPill
       );
 
       if (els.vmToolbarActions) els.vmToolbarActions.classList.remove("hidden");
@@ -1028,7 +1049,11 @@
 
     const changed = setHTMLIfChanged(accessBox,
       '<div class="status-row"><div class="status-key">' + esc(t("web.vm.node")) + '</div><div class="status-val mono">' + esc(nodeName) + "</div></div>" +
-      '<div class="status-row"><div class="status-key">' + esc(t("web.vm.field_vmid")) + '</div><div class="status-val mono">' + esc(vm.vmid_formatted) + " (" + esc(vm.name) + ")</div></div>" +
+      '<div class="status-row"><div class="status-key">' + esc(t("web.vm.field_vmid")) + '</div><div class="status-val mono">' + esc(vm.vmid_formatted) + "</div></div>" +
+      '<div class="status-row"><div class="status-key">' + esc(t("web.vm.field_name")) + '</div><div class="status-val">' +
+        '<div class="hw-val-cell"><strong class="mono">' + esc(vm.name) + '</strong>' +
+        '<button type="button" class="btn btn-sm" data-edit-vm-name="1"' + (state.busy ? " disabled" : "") + ">" + esc(t("web.hw.edit")) + "</button></div>" +
+      "</div></div>" +
       '<div class="status-row"><div class="status-key">' + esc(t("web.create.disk")) + '</div><div class="status-val mono"><strong>' + esc(vm.disk_size || "16G") + '</strong> <span style="color:var(--text-muted);">(' + esc(diskPathLabel) + ")</span></div></div>" +
       '<div class="status-row"><div class="status-key">' + esc(t("web.vm.field_iso")) + '</div><div class="status-val mono">' + esc(effectiveISO || t("web.vm.iso_none_uefi")) + "</div></div>" +
       '<div class="status-row"><div class="status-key">' + esc(t("web.vm.ssh_port")) + '</div><div class="status-val mono">:' + vm.ssh_port + ' <span style="color:var(--text-muted);">(' + esc(sshHost) + ":" + vm.ssh_port + " → :22)</span></div></div>" +
@@ -1084,6 +1109,13 @@
     const sshHost = vm.ssh_bind && vm.ssh_bind !== "0.0.0.0" ? vm.ssh_bind : "127.0.0.1";
 
     const specs = [
+      {
+        key: "name",
+        canEdit: true,
+        liveEditable: true,
+        label: t("web.vm.field_name"),
+        value: vm.name,
+      },
       {
         key: "cores",
         canEdit: true,
@@ -1145,7 +1177,7 @@
     const canEditSpecNow = (s) => Boolean(s && s.canEdit && (!vm.running || s.liveEditable));
 
     if (!specs.some((s) => s.key === state.selectedHWKey && canEditSpecNow(s))) {
-      state.selectedHWKey = vm.running ? "iso" : "cores";
+      state.selectedHWKey = "name";
     }
 
     let rowsHTML = "";
@@ -1213,7 +1245,7 @@
       if (topEdit) {
         topEdit.addEventListener("click", () => {
           const cur = currentVM();
-          if (cur && (!cur.running || state.selectedHWKey === "iso")) {
+          if (cur && (!cur.running || state.selectedHWKey === "iso" || state.selectedHWKey === "name")) {
             openHardwareEditModal(cur, state.selectedHWKey);
           }
         });
@@ -1240,7 +1272,7 @@
             const key = btn.getAttribute("data-hw-edit");
             state.selectedHWKey = key;
             const cur = currentVM();
-            if (cur && (!cur.running || key === "iso")) {
+            if (cur && (!cur.running || key === "iso" || key === "name")) {
               openHardwareEditModal(cur, key);
             }
             return;
@@ -1257,7 +1289,7 @@
           const key = tr.getAttribute("data-hw-row");
           state.selectedHWKey = key;
           const cur = currentVM();
-          if (cur && (!cur.running || key === "iso")) {
+          if (cur && (!cur.running || key === "iso" || key === "name")) {
             openHardwareEditModal(cur, key);
           }
         });
@@ -1291,11 +1323,24 @@
   }
 
   function openHardwareEditModal(vm, hwKey) {
-    if (!vm || (vm.running && hwKey !== "iso")) return;
+    if (!vm || (vm.running && hwKey !== "iso" && hwKey !== "name")) return;
     let itemTitle = "";
     let fieldsHTML = "";
 
-    if (hwKey === "cores") {
+    if (hwKey === "name") {
+      itemTitle = t("web.vm.field_name");
+      const defaultName = "vm-" + vm.vmid_formatted;
+      fieldsHTML =
+        '<div class="form-group">' +
+          "<label>" + esc(t("web.vm.field_name")) + "</label>" +
+          '<input type="text" class="form-control" name="name" id="hw-edit-name" value="' +
+            esc(vm.name || "") +
+            '" placeholder="' +
+            esc(defaultName) +
+            '" pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}">' +
+          '<div class="field-hint">' + esc(t("web.vm.name_hint", { vmid: vm.vmid_formatted })) + "</div>" +
+        "</div>";
+    } else if (hwKey === "cores") {
       itemTitle = t("web.hw.processors");
       fieldsHTML =
         '<div class="form-group">' +
@@ -1368,6 +1413,11 @@
     if (isoSel) {
       isoSel.value = getEffectiveVMISO(vm);
     }
+    const nameInput = document.getElementById("hw-edit-name");
+    if (nameInput) {
+      nameInput.focus();
+      nameInput.select();
+    }
 
     document.getElementById("modal-cancel").addEventListener("click", closeModal);
     const modalEject = document.getElementById("modal-eject-iso");
@@ -1381,7 +1431,8 @@
       ev.preventDefault();
       const fd = new FormData(ev.target);
       const payload = {};
-      if (hwKey === "cores") payload.smp = Number(fd.get("smp"));
+      if (hwKey === "name") payload.name = String(fd.get("name") || "").trim();
+      else if (hwKey === "cores") payload.smp = Number(fd.get("smp"));
       else if (hwKey === "memory") payload.ram = String(fd.get("ram") || "").trim();
       else if (hwKey === "disk") payload.disk_size = String(fd.get("disk_size") || "").trim();
       else if (hwKey === "iso") payload.iso = normalizeISOValue(fd.get("iso") || "", state.isos);
@@ -1399,7 +1450,10 @@
           body: JSON.stringify(payload),
         });
         if (res && res.task) pushLocalTask(res.task);
-        if (hwKey === "iso") {
+        if (hwKey === "name") {
+          const savedName = (res && res.vm && res.vm.name) || payload.name || ("vm-" + vm.vmid_formatted);
+          showBanner(t("web.banner.renamed", { vmid: vm.vmid_formatted, name: savedName }), false);
+        } else if (hwKey === "iso") {
           const savedISO = normalizeISOValue((res && res.vm && res.vm.iso) !== undefined ? res.vm.iso : payload.iso, state.isos);
           state.vmISOSelection[vm.vmid] = { value: savedISO, dirty: false, promise: null };
           showBanner(
@@ -1719,8 +1773,8 @@
             '<select class="form-control" name="arch" id="create-arch">' + archOpts + "</select>" +
           "</div>" +
           '<div class="form-group">' +
-            "<label>" + esc(t("web.create.profile")) + "</label>" +
-            '<input type="text" class="form-control" name="profile" value="test" required pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}">' +
+            "<label>" + esc(t("web.vm.field_name")) + "</label>" +
+            '<input type="text" class="form-control" name="name" id="create-name" placeholder="vm-10" pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}">' +
           "</div>" +
         "</div>" +
         '<div class="form-grid">' +
@@ -1762,24 +1816,34 @@
 
     const archSel = document.getElementById("create-arch");
     const vmidInput = document.getElementById("create-vmid");
+    const nameInput = document.getElementById("create-name");
     const updatePlaceholder = () => {
       const info = archs.find((x) => x.name === archSel.value);
-      if (info && info.next_free_vmid) {
-        vmidInput.placeholder = t("web.create.auto_next", { vmid: String(info.next_free_vmid).padStart(2, "0") });
+      const explicitID = Number(vmidInput.value);
+      if (explicitID >= 1 && explicitID <= 99) {
+        if (nameInput) nameInput.placeholder = "vm-" + String(explicitID).padStart(2, "0");
+      } else if (info && info.next_free_vmid) {
+        const nextFmt = String(info.next_free_vmid).padStart(2, "0");
+        vmidInput.placeholder = t("web.create.auto_next", { vmid: nextFmt });
+        if (nameInput) nameInput.placeholder = "vm-" + nextFmt;
       } else {
         vmidInput.placeholder = t("web.create.auto");
+        if (nameInput) nameInput.placeholder = "vm-10";
       }
     };
     updatePlaceholder();
     archSel.addEventListener("change", updatePlaceholder);
+    vmidInput.addEventListener("input", updatePlaceholder);
 
     document.getElementById("modal-cancel").addEventListener("click", closeModal);
     document.getElementById("form-create-vm").addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const fd = new FormData(ev.target);
+      const vmName = (fd.get("name") || "").trim();
       const payload = {
         arch: fd.get("arch"),
-        profile: (fd.get("profile") || "").trim(),
+        name: vmName,
+        profile: vmName,
         vmid: fd.get("vmid") ? Number(fd.get("vmid")) : 0,
         disk_size: (fd.get("disk_size") || "16G").trim(),
         smp: Number(fd.get("smp")) || 4,
@@ -1916,7 +1980,24 @@
     renderContent();
   });
 
+  if (els.selectedLabel) {
+    els.selectedLabel.addEventListener("click", (ev) => {
+      const trigger = ev.target.closest("[data-edit-vm-name]");
+      if (!trigger || state.busy) return;
+      const vm = currentVM();
+      if (vm) openHardwareEditModal(vm, "name");
+    });
+  }
+
   els.content.addEventListener("click", (ev) => {
+    const editNameBtn = ev.target.closest("[data-edit-vm-name]");
+    if (editNameBtn) {
+      if (!state.busy) {
+        const vm = currentVM();
+        if (vm) openHardwareEditModal(vm, "name");
+      }
+      return;
+    }
     const spiceLink = ev.target.closest("[data-spice-link]");
     if (spiceLink && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.button) {
       ev.preventDefault();

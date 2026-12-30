@@ -141,6 +141,11 @@ func ParseDiskSizeBytes(raw string) (int64, error) {
 	return n, nil
 }
 
+// DefaultVMName returns the default Proxmox-style VM name ("vm-<vmid>") when none is specified.
+func DefaultVMName(vmid int) string {
+	return fmt.Sprintf("vm-%s", FormatVMID(vmid))
+}
+
 // FormatPVEConf serializes VMConfig into Proxmox VE `<vmid>.conf` (`key: value`) format,
 // sorting keys alphabetically for clean, deterministic diffs.
 func FormatPVEConf(cfg VMConfig) (string, error) {
@@ -148,6 +153,9 @@ func FormatPVEConf(cfg VMConfig) (string, error) {
 		return "", err
 	}
 	profile := strings.TrimSpace(cfg.Profile)
+	if profile == "" {
+		profile = DefaultVMName(cfg.VMID)
+	}
 	if err := ValidateProfile(profile); err != nil {
 		return "", err
 	}
@@ -415,13 +423,13 @@ func ParsePVEConf(vmid int, data []byte) (VMConfig, error) {
 	}
 
 	if cfg.Arch == "" {
-		cfg.Arch = inferArchFromVMID(vmid)
+		cfg.Arch = InferArchFromVMID(vmid)
 	}
 	if cfg.Arch == "" {
 		return VMConfig{}, fmt.Errorf("missing 'arch' key in %d.conf", vmid)
 	}
 	if strings.TrimSpace(cfg.Profile) == "" {
-		cfg.Profile = fmt.Sprintf("vm-%s", FormatVMID(vmid))
+		cfg.Profile = DefaultVMName(vmid)
 	}
 	if err := ValidateProfile(cfg.Profile); err != nil {
 		return VMConfig{}, fmt.Errorf("invalid name %q in %d.conf: %w", cfg.Profile, vmid, err)
@@ -458,7 +466,9 @@ func DefaultPVECPU(arch string) string {
 	}
 }
 
-func inferArchFromVMID(vmid int) string {
+// InferArchFromVMID returns the default architecture for a VMID in the 10–49 architecture ranges,
+// or an empty string if the VMID falls outside a dedicated architecture range.
+func InferArchFromVMID(vmid int) string {
 	switch {
 	case vmid >= 10 && vmid <= 19:
 		return "amd64"

@@ -194,6 +194,7 @@ type LogsResponse struct {
 
 type createVMRequest struct {
 	Arch             string `json:"arch"`
+	Name             string `json:"name"`
 	Profile          string `json:"profile"`
 	VMID             int    `json:"vmid"`
 	DiskSize         string `json:"disk_size"`
@@ -210,6 +211,9 @@ type startVMRequest struct {
 }
 
 type updateVMRequest struct {
+	Name     *string `json:"name,omitempty"`
+	Profile  *string `json:"profile,omitempty"`
+	Delete   string  `json:"delete,omitempty"`
 	SMP      *int    `json:"smp,omitempty"`
 	Cores    *int    `json:"cores,omitempty"`
 	RAM      *string `json:"ram,omitempty"`
@@ -287,6 +291,9 @@ func NewServer(paths config.Paths, opts Options) (*Server, error) {
 	mux.HandleFunc("POST /api/vms", s.handleCreateVM)
 	mux.HandleFunc("PATCH /api/vms/{vmid}", s.handleUpdateVM)
 	mux.HandleFunc("PUT /api/vms/{vmid}", s.handleUpdateVM)
+	mux.HandleFunc("PATCH /api/vms/{vmid}/config", s.handleUpdateVM)
+	mux.HandleFunc("PUT /api/vms/{vmid}/config", s.handleUpdateVM)
+	mux.HandleFunc("POST /api/vms/{vmid}/config", s.handleUpdateVM)
 	mux.HandleFunc("POST /api/vms/{vmid}/cdrom", s.handleVMCDROM)
 	mux.HandleFunc("PUT /api/vms/{vmid}/cdrom", s.handleVMCDROM)
 	mux.HandleFunc("DELETE /api/vms/{vmid}/cdrom", s.handleVMEjectCDROM)
@@ -596,11 +603,16 @@ func (s *Server) handleCreateVM(w http.ResponseWriter, r *http.Request) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 
+	reqName := strings.TrimSpace(req.Name)
+	if reqName == "" {
+		reqName = strings.TrimSpace(req.Profile)
+	}
+
 	started := time.Now()
 	var outBuf bytes.Buffer
 	inst, err := vm.Create(s.paths, vm.CreateOptions{
 		Arch:        req.Arch,
-		Profile:     req.Profile,
+		Profile:     reqName,
 		VMID:        req.VMID,
 		DiskSize:    req.DiskSize,
 		RAM:         req.RAM,
@@ -611,7 +623,11 @@ func (s *Server) handleCreateVM(w http.ResponseWriter, r *http.Request) {
 	}, &outBuf)
 	if err != nil {
 		outStr := strings.TrimSpace(outBuf.String())
-		desc := fmt.Sprintf("Create VM (%s/%s)", strings.TrimSpace(req.Arch), strings.TrimSpace(req.Profile))
+		label := reqName
+		if label == "" {
+			label = "auto"
+		}
+		desc := fmt.Sprintf("Create VM (%s/%s)", strings.TrimSpace(req.Arch), label)
 		task := s.recordTask("qmcreate", "create", req.VMID, desc, started, err, outStr)
 		writeJSON(w, http.StatusBadRequest, ActionResponse{
 			OK:     false,
@@ -624,7 +640,7 @@ func (s *Server) handleCreateVM(w http.ResponseWriter, r *http.Request) {
 
 	action := "create"
 	createOut := strings.TrimSpace(outBuf.String())
-	createDesc := fmt.Sprintf("VM %s (%s-%s) - Create", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+	createDesc := fmt.Sprintf("VM %s (%s) - Create", config.FormatVMID(inst.VMID), inst.Profile)
 	task := s.recordTask("qmcreate", "create", inst.VMID, createDesc, started, nil, createOut)
 
 	if req.StartAfterCreate {
@@ -637,7 +653,7 @@ func (s *Server) handleCreateVM(w http.ResponseWriter, r *http.Request) {
 			KVMPath:   s.kvmPath,
 		}, &outBuf, &outBuf); startErr != nil {
 			outStr := strings.TrimSpace(outBuf.String())
-			startDesc := fmt.Sprintf("VM %s (%s-%s) - Start", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+			startDesc := fmt.Sprintf("VM %s (%s) - Start", config.FormatVMID(inst.VMID), inst.Profile)
 			startTask := s.recordTask("qmstart", "start", inst.VMID, startDesc, startTime, startErr, outStr)
 			writeJSON(w, http.StatusConflict, ActionResponse{
 				OK:      false,
@@ -652,7 +668,7 @@ func (s *Server) handleCreateVM(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		action = "create+start"
-		startDesc := fmt.Sprintf("VM %s (%s-%s) - Start", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+		startDesc := fmt.Sprintf("VM %s (%s) - Start", config.FormatVMID(inst.VMID), inst.Profile)
 		task = s.recordTask("qmstart", "start", inst.VMID, startDesc, startTime, nil, strings.TrimSpace(outBuf.String()))
 	}
 
@@ -728,28 +744,51 @@ func (s *Server) handleUpdateVM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	namePtr := req.Name
+	if namePtr == nil && req.Profile != nil {
+		namePtr = req.Profile
+	}
+	isoPtr := req.ISO
+	if strings.TrimSpace(req.Delete) != "" {
+		for _, field := range strings.FieldsFunc(req.Delete, func(r rune) bool { return r == ',' || r == ' ' }) {
+			switch strings.ToLower(strings.TrimSpace(field)) {
+			case "name":
+				empty := ""
+				namePtr = &empty
+			case "ide2", "cdrom", "iso":
+				empty := ""
+				isoPtr = &empty
+			}
+		}
+	}
+
 	smpPtr := req.SMP
 	if smpPtr == nil && req.Cores != nil {
 		smpPtr = req.Cores
 	}
-	onlyISO := req.ISO != nil && smpPtr == nil && req.RAM == nil && req.DiskSize == nil && req.SSHPort == nil && req.Boot == nil
+	hasHW := smpPtr != nil || req.RAM != nil || req.DiskSize != nil || req.SSHPort != nil || req.Boot != nil
+	onlyISO := isoPtr != nil && namePtr == nil && !hasHW
+	onlyName := namePtr != nil && isoPtr == nil && !hasHW
 	wasRunning := s.isVMRunning(inst)
 
-	isEject := onlyISO && (strings.TrimSpace(*req.ISO) == "" || strings.EqualFold(strings.TrimSpace(*req.ISO), "none"))
-	desc := fmt.Sprintf("VM %s (%s-%s) - Configure Hardware", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
-	if onlyISO {
+	isEject := onlyISO && (strings.TrimSpace(*isoPtr) == "" || strings.EqualFold(strings.TrimSpace(*isoPtr), "none"))
+	desc := fmt.Sprintf("VM %s (%s) - Configure Hardware", config.FormatVMID(inst.VMID), inst.Profile)
+	if onlyName {
+		desc = fmt.Sprintf("VM %s (%s) - Set Name", config.FormatVMID(inst.VMID), inst.Profile)
+	} else if onlyISO {
 		if isEject {
-			desc = fmt.Sprintf("VM %s (%s-%s) - CD/DVD: Eject ISO", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+			desc = fmt.Sprintf("VM %s (%s) - CD/DVD: Eject ISO", config.FormatVMID(inst.VMID), inst.Profile)
 		} else {
-			desc = fmt.Sprintf("VM %s (%s-%s) - CD/DVD: Mount ISO", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+			desc = fmt.Sprintf("VM %s (%s) - CD/DVD: Mount ISO", config.FormatVMID(inst.VMID), inst.Profile)
 		}
 	}
 
 	updated, updErr := vm.UpdateHardware(s.paths, inst, vm.UpdateOptions{
+		Name:     namePtr,
 		SMP:      smpPtr,
 		RAM:      req.RAM,
 		DiskSize: req.DiskSize,
-		ISO:      req.ISO,
+		ISO:      isoPtr,
 		SSHPort:  req.SSHPort,
 		Boot:     req.Boot,
 	}, s.paths.LabDir)
@@ -765,8 +804,11 @@ func (s *Server) handleUpdateVM(w http.ResponseWriter, r *http.Request) {
 	}
 	inst = updated
 
-	msg := fmt.Sprintf("VM %s hardware updated", config.FormatVMID(inst.VMID))
-	if onlyISO {
+	msg := fmt.Sprintf("VM %s configuration updated", config.FormatVMID(inst.VMID))
+	if onlyName {
+		desc = fmt.Sprintf("VM %s (%s) - Set Name", config.FormatVMID(inst.VMID), inst.Profile)
+		msg = fmt.Sprintf("VM %s: name set to %s", config.FormatVMID(inst.VMID), inst.Profile)
+	} else if onlyISO {
 		if inst.ISO == "" {
 			if wasRunning {
 				msg = fmt.Sprintf("VM %s: CD-ROM ISO ejected (live via QMP)", config.FormatVMID(inst.VMID))
@@ -774,7 +816,7 @@ func (s *Server) handleUpdateVM(w http.ResponseWriter, r *http.Request) {
 				msg = fmt.Sprintf("VM %s: ISO cleared (UEFI disk boot)", config.FormatVMID(inst.VMID))
 			}
 		} else {
-			desc = fmt.Sprintf("VM %s (%s-%s) - CD/DVD: Mount %s", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, inst.ISO)
+			desc = fmt.Sprintf("VM %s (%s) - CD/DVD: Mount %s", config.FormatVMID(inst.VMID), inst.Profile, inst.ISO)
 			if wasRunning {
 				msg = fmt.Sprintf("VM %s: ISO set to %s (live via QMP)", config.FormatVMID(inst.VMID), inst.ISO)
 			} else {
@@ -838,10 +880,10 @@ func (s *Server) applyCDROMUpdate(w http.ResponseWriter, id int, rawISO string) 
 	isEject := trimmed == "" || strings.EqualFold(trimmed, "none")
 
 	action := "cdrom-mount"
-	desc := fmt.Sprintf("VM %s (%s-%s) - CD/DVD: Mount ISO", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+	desc := fmt.Sprintf("VM %s (%s) - CD/DVD: Mount ISO", config.FormatVMID(inst.VMID), inst.Profile)
 	if isEject {
 		action = "cdrom-eject"
-		desc = fmt.Sprintf("VM %s (%s-%s) - CD/DVD: Eject ISO", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+		desc = fmt.Sprintf("VM %s (%s) - CD/DVD: Eject ISO", config.FormatVMID(inst.VMID), inst.Profile)
 	}
 
 	updated, updErr := vm.SetISO(s.paths, inst, rawISO, s.paths.LabDir)
@@ -865,7 +907,7 @@ func (s *Server) applyCDROMUpdate(w http.ResponseWriter, id int, rawISO string) 
 			msg = fmt.Sprintf("VM %s: ISO cleared (UEFI disk boot)", config.FormatVMID(inst.VMID))
 		}
 	} else {
-		desc = fmt.Sprintf("VM %s (%s-%s) - CD/DVD: Mount %s", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, inst.ISO)
+		desc = fmt.Sprintf("VM %s (%s) - CD/DVD: Mount %s", config.FormatVMID(inst.VMID), inst.Profile, inst.ISO)
 		if wasRunning {
 			msg = fmt.Sprintf("VM %s: ISO set to %s (live via QMP)", config.FormatVMID(inst.VMID), inst.ISO)
 		} else {
@@ -907,7 +949,7 @@ func (s *Server) handleStartVM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	desc := fmt.Sprintf("VM %s (%s-%s) - Start", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+	desc := fmt.Sprintf("VM %s (%s) - Start", config.FormatVMID(inst.VMID), inst.Profile)
 	isoArg := ""
 	if req.ISO != nil {
 		updated, setErr := vm.SetISO(s.paths, inst, *req.ISO, s.paths.LabDir)
@@ -992,7 +1034,7 @@ func (s *Server) handleStopVM(w http.ResponseWriter, r *http.Request) {
 		taskType = "qmstop"
 		actionLabel = "Stop"
 	}
-	desc := fmt.Sprintf("VM %s (%s-%s) - %s", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile, actionLabel)
+	desc := fmt.Sprintf("VM %s (%s) - %s", config.FormatVMID(inst.VMID), inst.Profile, actionLabel)
 
 	var outBuf bytes.Buffer
 	if err := vm.Stop(s.paths, inst, vm.StopOptions{
@@ -1040,7 +1082,7 @@ func (s *Server) handleRebootVM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	desc := fmt.Sprintf("VM %s (%s-%s) - Reboot", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+	desc := fmt.Sprintf("VM %s (%s) - Reboot", config.FormatVMID(inst.VMID), inst.Profile)
 	var outBuf bytes.Buffer
 	if err := vm.Reboot(s.paths, inst, &outBuf); err != nil {
 		outStr := strings.TrimSpace(outBuf.String())
@@ -1085,7 +1127,7 @@ func (s *Server) handleDestroyVM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	desc := fmt.Sprintf("VM %s (%s-%s) - Destroy", config.FormatVMID(inst.VMID), inst.Arch, inst.Profile)
+	desc := fmt.Sprintf("VM %s (%s) - Destroy", config.FormatVMID(inst.VMID), inst.Profile)
 	var outBuf bytes.Buffer
 	if forceStop {
 		_ = vm.Stop(s.paths, inst, vm.StopOptions{Force: true, Timeout: 3 * time.Second}, &outBuf)

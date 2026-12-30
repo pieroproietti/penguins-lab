@@ -594,7 +594,7 @@ func TestWebSpiceVVDownloadEndpoint(t *testing.T) {
 			"type=spice",
 			"host=127.0.0.1",
 			"port=5901",
-			"title=amd64-eggs (VM 01)",
+			"title=VM 01 - eggs",
 			"delete-this-file=1",
 		}, "\n") + "\n"
 		if recOK.Body.String() != wantBody {
@@ -682,6 +682,72 @@ func TestWebHardwareEditAndTasksEndpoint(t *testing.T) {
 	}
 	if vms[0].Status != "running" || vms[0].PID != proc.Process.Pid || vms[0].Uptime < 0 {
 		t.Fatalf("unexpected running VM metrics: %+v", vms[0])
+	}
+
+	// Verify live VM name editing (Proxmox fast_plug_option 'name') succeeds even while VM 10 is running
+	reqLiveRename := httptest.NewRequest(http.MethodPatch, "/api/vms/10",
+		bytes.NewBufferString(`{"name":"trixie-live"}`))
+	recLiveRename := httptest.NewRecorder()
+	h.ServeHTTP(recLiveRename, reqLiveRename)
+	if recLiveRename.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK renaming running VM, got %d (%s)", recLiveRename.Code, recLiveRename.Body.String())
+	}
+	var renameResp ActionResponse
+	if err := json.Unmarshal(recLiveRename.Body.Bytes(), &renameResp); err != nil {
+		t.Fatal(err)
+	}
+	if renameResp.VM == nil || renameResp.VM.Name != "trixie-live" || renameResp.VM.Profile != "trixie-live" {
+		t.Fatalf("expected VM name 'trixie-live', got %+v", renameResp.VM)
+	}
+	conf10Raw, _ := os.ReadFile(filepath.Join(paths.QemuServerDir, "10.conf"))
+	if !strings.Contains(string(conf10Raw), "name: trixie-live\n") {
+		t.Fatalf("expected 'name: trixie-live' persisted in 10.conf, got:\n%s", string(conf10Raw))
+	}
+
+	// Proxmox-style PUT /api/vms/10/config with {"delete":"name"} resets name to vm-10 live
+	reqResetName := httptest.NewRequest(http.MethodPut, "/api/vms/10/config",
+		bytes.NewBufferString(`{"delete":"name"}`))
+	recResetName := httptest.NewRecorder()
+	h.ServeHTTP(recResetName, reqResetName)
+	if recResetName.Code != http.StatusOK {
+		t.Fatalf("PUT /api/vms/10/config delete=name failed: %d (%s)", recResetName.Code, recResetName.Body.String())
+	}
+	var resetResp ActionResponse
+	_ = json.Unmarshal(recResetName.Body.Bytes(), &resetResp)
+	if resetResp.VM == nil || resetResp.VM.Name != "vm-10" {
+		t.Fatalf("expected default name 'vm-10' after delete=name, got %+v", resetResp.VM)
+	}
+
+	// Creating VMs without explicit name auto-assigns vm-11, vm-12 without collision
+	reqAutoCreate := httptest.NewRequest(http.MethodPost, "/api/vms",
+		bytes.NewBufferString(`{"arch":"amd64"}`))
+	recAutoCreate := httptest.NewRecorder()
+	h.ServeHTTP(recAutoCreate, reqAutoCreate)
+	if recAutoCreate.Code != http.StatusCreated {
+		t.Fatalf("POST /api/vms auto-name failed: %d (%s)", recAutoCreate.Code, recAutoCreate.Body.String())
+	}
+	var autoCreateResp ActionResponse
+	_ = json.Unmarshal(recAutoCreate.Body.Bytes(), &autoCreateResp)
+	if autoCreateResp.VM == nil || autoCreateResp.VM.VMID != 11 || autoCreateResp.VM.Name != "vm-11" {
+		t.Fatalf("expected auto-named VM 11 ('vm-11'), got %+v", autoCreateResp.VM)
+	}
+
+	// Duplicate name on the same architecture must fail with 400 Bad Request
+	reqDupRename := httptest.NewRequest(http.MethodPatch, "/api/vms/10",
+		bytes.NewBufferString(`{"name":"vm-11"}`))
+	recDupRename := httptest.NewRecorder()
+	h.ServeHTTP(recDupRename, reqDupRename)
+	if recDupRename.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 Bad Request for duplicate VM name on same arch, got %d (%s)", recDupRename.Code, recDupRename.Body.String())
+	}
+
+	// Re-trigger failed hardware edit while running so newest task check below remains deterministic
+	reqWhileRunning2 := httptest.NewRequest(http.MethodPatch, "/api/vms/10",
+		bytes.NewBufferString(`{"smp":2}`))
+	recWhileRunning2 := httptest.NewRecorder()
+	h.ServeHTTP(recWhileRunning2, reqWhileRunning2)
+	if recWhileRunning2.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict editing running VM hardware, got %d", recWhileRunning2.Code)
 	}
 
 	// Verify GET /api/tasks recorded recent tasks newest-first

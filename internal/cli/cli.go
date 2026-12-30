@@ -113,6 +113,12 @@ func (a App) Run(args []string) error {
 		return a.runList(rest)
 	case "create", "init":
 		return a.runCreate(sub, rest)
+	case "set":
+		return a.runSet(sub, rest)
+	case "rename":
+		return a.runRename(sub, rest)
+	case "config":
+		return a.runConfig(rest)
 	case "start", "up":
 		return a.runStart(sub, rest)
 	case "stop":
@@ -150,7 +156,9 @@ func (a App) printUsage() {
   sudo lab <command> [arguments] [options]
 
 %s
-  create <arch> <profile> [--vmid N]     %-44s [sudo]
+  create <arch> [name] [--vmid N]        %-44s [sudo]
+  set <vmid> --name <name> [options]     %-44s [sudo]
+  config <vmid>                          %s
   start <vmid> [--iso FILE]              %-44s [sudo]
   stop <vmid> [--force]                  %-44s [sudo]
   reboot <vmid>                          %-44s [sudo]
@@ -188,6 +196,8 @@ func (a App) printUsage() {
 		i18n.T("cli.help.usage"),
 		i18n.T("cli.help.section_vm"),
 		i18n.T("cli.help.cmd_create"),
+		i18n.T("cli.help.cmd_set"),
+		i18n.T("cli.help.cmd_config"),
 		i18n.T("cli.help.cmd_start_vm"),
 		i18n.T("cli.help.cmd_stop_vm"),
 		i18n.T("cli.help.cmd_reboot"),
@@ -249,18 +259,19 @@ func (a App) runList(args []string) error {
 		return err
 	}
 
-	fmt.Fprintf(a.Out, "%-5s %-9s %-14s %-9s %-6s %-6s %-6s\n",
-		"VMID", "ARCH", "PROFILE", "STATUS", "ACCEL", "SSH", "SPICE")
+	fmt.Fprintf(a.Out, "%-5s %-9s %-16s %-9s %-6s %-6s %-6s\n",
+		"VMID", "ARCH", "NAME", "STATUS", "ACCEL", "SSH", "SPICE")
 	for _, r := range rows {
-		fmt.Fprintf(a.Out, "%-5s %-9s %-14s %-9s %-6s %-6d %-6d\n",
-			r.VMIDFormatted, r.Arch, r.Profile, r.Status, r.Accel, r.SSHPort, r.SpicePort)
+		fmt.Fprintf(a.Out, "%-5s %-9s %-16s %-9s %-6s %-6d %-6d\n",
+			r.VMIDFormatted, r.Arch, r.Name, r.Status, r.Accel, r.SSHPort, r.SpicePort)
 	}
 	return nil
 }
 
 func (a App) runCreate(sub string, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Fprintf(a.Out, "Usage: sudo lab create <arch> <profile> [--vmid N] [--size %s] [--ram %s] [--smp %d] [--iso FILE]\n",
+		fmt.Fprintf(a.Out, "Usage:\n  sudo lab create <arch> [name] [--vmid N] [--name NAME] [--size %s] [--ram %s] [--smp %d] [--iso FILE]\n  sudo lab create <vmid> [--arch ARCH] [--name NAME] [--size %s] [--ram %s] [--smp %d] [--iso FILE]\n",
+			config.DefaultDiskSize, config.DefaultRAM, config.DefaultSMP,
 			config.DefaultDiskSize, config.DefaultRAM, config.DefaultSMP)
 		return nil
 	}
@@ -270,6 +281,8 @@ func (a App) runCreate(sub string, args []string) error {
 
 	var (
 		vmid     int
+		archFlag string
+		nameFlag string
 		diskSize string
 		ram      string
 		smp      int
@@ -280,8 +293,8 @@ func (a App) runCreate(sub string, args []string) error {
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
 		switch {
-		case tok == "--vmid" || strings.HasPrefix(tok, "--vmid="):
-			val, next, err := takeFlagVal(args, i, "--vmid")
+		case tok == "--vmid" || tok == "-vmid" || strings.HasPrefix(tok, "--vmid=") || strings.HasPrefix(tok, "-vmid="):
+			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
 			if err != nil {
 				return err
 			}
@@ -291,22 +304,40 @@ func (a App) runCreate(sub string, args []string) error {
 				return errors.New(i18n.T("cli.err.invalid_flag_value", "flag", "--vmid", "val", val))
 			}
 			vmid = n
-		case tok == "--size" || tok == "-s" || strings.HasPrefix(tok, "--size="):
+		case tok == "--arch" || tok == "-arch" || strings.HasPrefix(tok, "--arch=") || strings.HasPrefix(tok, "-arch="):
+			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
+			if err != nil {
+				return err
+			}
+			i = next
+			archFlag = val
+		case tok == "--name" || tok == "-name" || strings.HasPrefix(tok, "--name=") || strings.HasPrefix(tok, "-name="):
+			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
+			if err != nil {
+				return err
+			}
+			i = next
+			nameFlag = val
+		case tok == "--size" || tok == "-size" || tok == "-s" || strings.HasPrefix(tok, "--size=") || strings.HasPrefix(tok, "-size="):
 			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
 			if err != nil {
 				return err
 			}
 			i = next
 			diskSize = val
-		case tok == "--ram" || strings.HasPrefix(tok, "--ram="):
-			val, next, err := takeFlagVal(args, i, "--ram")
+		case tok == "--ram" || tok == "-ram" || tok == "--memory" || tok == "-memory" ||
+			strings.HasPrefix(tok, "--ram=") || strings.HasPrefix(tok, "-ram=") ||
+			strings.HasPrefix(tok, "--memory=") || strings.HasPrefix(tok, "-memory="):
+			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
 			if err != nil {
 				return err
 			}
 			i = next
 			ram = val
-		case tok == "--smp" || strings.HasPrefix(tok, "--smp="):
-			val, next, err := takeFlagVal(args, i, "--smp")
+		case tok == "--smp" || tok == "-smp" || tok == "--cores" || tok == "-cores" ||
+			strings.HasPrefix(tok, "--smp=") || strings.HasPrefix(tok, "-smp=") ||
+			strings.HasPrefix(tok, "--cores=") || strings.HasPrefix(tok, "-cores="):
+			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
 			if err != nil {
 				return err
 			}
@@ -316,8 +347,8 @@ func (a App) runCreate(sub string, args []string) error {
 				return errors.New(i18n.T("cli.err.invalid_flag_value", "flag", "--smp", "val", val))
 			}
 			smp = n
-		case tok == "--iso" || strings.HasPrefix(tok, "--iso="):
-			val, next, err := takeFlagVal(args, i, "--iso")
+		case tok == "--iso" || tok == "-iso" || strings.HasPrefix(tok, "--iso=") || strings.HasPrefix(tok, "-iso="):
+			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
 			if err != nil {
 				return err
 			}
@@ -330,8 +361,45 @@ func (a App) runCreate(sub string, args []string) error {
 		}
 	}
 
-	if len(pos) != 2 {
-		return fmt.Errorf("usage: sudo lab create <arch> <profile> [--vmid N]")
+	arch := strings.TrimSpace(archFlag)
+	profile := strings.TrimSpace(nameFlag)
+
+	if len(pos) > 2 {
+		return fmt.Errorf("usage: sudo lab create <arch> [name] [--vmid N] [--name NAME]")
+	}
+	if len(pos) >= 1 {
+		if id, isID, idErr := config.ParseVMIDArg(pos[0]); idErr != nil {
+			return idErr
+		} else if isID {
+			if vmid != 0 && vmid != id {
+				return fmt.Errorf("conflicting VMID %d and --vmid %d", id, vmid)
+			}
+			vmid = id
+			if len(pos) == 2 {
+				if profile != "" && profile != pos[1] {
+					return fmt.Errorf("conflicting VM name %q and --name %q", pos[1], profile)
+				}
+				profile = pos[1]
+			}
+		} else {
+			if arch != "" && config.NormalizeArch(arch) != config.NormalizeArch(pos[0]) {
+				return fmt.Errorf("conflicting architecture %q and --arch %q", pos[0], arch)
+			}
+			arch = pos[0]
+			if len(pos) == 2 {
+				if profile != "" && profile != pos[1] {
+					return fmt.Errorf("conflicting VM name %q and --name %q", pos[1], profile)
+				}
+				profile = pos[1]
+			}
+		}
+	}
+
+	if arch == "" && vmid > 0 {
+		arch = config.InferArchFromVMID(vmid)
+	}
+	if arch == "" {
+		return fmt.Errorf("usage: sudo lab create <arch> [name] [--vmid N] [--name NAME]")
 	}
 
 	paths, err := a.PathsFinder()
@@ -340,8 +408,8 @@ func (a App) runCreate(sub string, args []string) error {
 	}
 	wd, _ := os.Getwd()
 	_, err = vm.Create(paths, vm.CreateOptions{
-		Arch:      pos[0],
-		Profile:   pos[1],
+		Arch:      arch,
+		Profile:   profile,
 		VMID:      vmid,
 		DiskSize:  diskSize,
 		RAM:       ram,
@@ -349,6 +417,261 @@ func (a App) runCreate(sub string, args []string) error {
 		ISO:       iso,
 		CallerPWD: wd,
 	}, a.Out)
+	return err
+}
+
+func stripCDROMMediaSuffix(raw string) string {
+	s := strings.TrimSpace(raw)
+	if idx := strings.IndexByte(s, ','); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	return s
+}
+
+func (a App) runSet(sub string, args []string) error {
+	if hasHelpFlag(args) {
+		fmt.Fprint(a.Out, `Usage:
+  sudo lab set <vmid | arch name> [options]
+
+Set virtual machine options in <vmid>.conf (Proxmox VE 'qm set' style).
+'--name' and '--iso'/'--ide2' apply immediately even while the VM is running;
+hardware options (--cores, --memory, --size, --boot, --ssh-port) require the VM to be stopped.
+
+Options:
+  --name, -name <name>         Set VM name (fast-plug: works live or stopped)
+  --delete, -delete <opt>      Reset option to default (e.g. 'name' -> vm-<vmid>, 'ide2' -> eject ISO)
+  --cores, --smp <1-64>        Set vCPU core count
+  --memory, --ram <size|MiB>   Set RAM size (e.g. 4096, 4G, 8G)
+  --size, -s <size>            Grow qcow2 disk size (e.g. 32G, 64G)
+  --iso, --cdrom, --ide2 <iso> Set CD-ROM ISO image (or 'none' to eject; live via QMP if running)
+  --boot <order=...>           Set boot order (order=ide2;scsi0 or order=scsi0;ide2)
+  --ssh-port <1024-65535>      Set host forwarded SSH port
+`)
+		return nil
+	}
+	if err := a.requireRoot(sub, args...); err != nil {
+		return err
+	}
+
+	var (
+		opts    vm.UpdateOptions
+		changed bool
+		pos     []string
+	)
+
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		switch {
+		case tok == "--name" || tok == "-name" || strings.HasPrefix(tok, "--name=") || strings.HasPrefix(tok, "-name="):
+			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
+			if err != nil {
+				return err
+			}
+			i = next
+			opts.Name = &val
+			changed = true
+		case tok == "--delete" || tok == "-delete" || strings.HasPrefix(tok, "--delete=") || strings.HasPrefix(tok, "-delete="):
+			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
+			if err != nil {
+				return err
+			}
+			i = next
+			for _, field := range strings.FieldsFunc(val, func(r rune) bool { return r == ',' || r == ' ' }) {
+				switch strings.ToLower(strings.TrimSpace(field)) {
+				case "name":
+					empty := ""
+					opts.Name = &empty
+					changed = true
+				case "ide2", "cdrom", "iso":
+					empty := ""
+					opts.ISO = &empty
+					changed = true
+				default:
+					return fmt.Errorf("unsupported --delete target %q (supported: name, ide2)", field)
+				}
+			}
+		case tok == "--cores" || tok == "-cores" || tok == "--smp" || tok == "-smp" ||
+			strings.HasPrefix(tok, "--cores=") || strings.HasPrefix(tok, "-cores=") ||
+			strings.HasPrefix(tok, "--smp=") || strings.HasPrefix(tok, "-smp="):
+			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
+			if err != nil {
+				return err
+			}
+			i = next
+			n, convErr := strconv.Atoi(val)
+			if convErr != nil || n <= 0 {
+				return errors.New(i18n.T("cli.err.invalid_flag_value", "flag", tokFlagName(tok), "val", val))
+			}
+			opts.SMP = &n
+			changed = true
+		case tok == "--memory" || tok == "-memory" || tok == "--ram" || tok == "-ram" ||
+			strings.HasPrefix(tok, "--memory=") || strings.HasPrefix(tok, "-memory=") ||
+			strings.HasPrefix(tok, "--ram=") || strings.HasPrefix(tok, "-ram="):
+			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
+			if err != nil {
+				return err
+			}
+			i = next
+			opts.RAM = &val
+			changed = true
+		case tok == "--size" || tok == "-size" || tok == "-s" ||
+			strings.HasPrefix(tok, "--size=") || strings.HasPrefix(tok, "-size="):
+			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
+			if err != nil {
+				return err
+			}
+			i = next
+			opts.DiskSize = &val
+			changed = true
+		case tok == "--iso" || tok == "-iso" || tok == "--cdrom" || tok == "-cdrom" || tok == "--ide2" || tok == "-ide2" ||
+			strings.HasPrefix(tok, "--iso=") || strings.HasPrefix(tok, "-iso=") ||
+			strings.HasPrefix(tok, "--cdrom=") || strings.HasPrefix(tok, "-cdrom=") ||
+			strings.HasPrefix(tok, "--ide2=") || strings.HasPrefix(tok, "-ide2="):
+			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
+			if err != nil {
+				return err
+			}
+			i = next
+			cleanISO := stripCDROMMediaSuffix(val)
+			opts.ISO = &cleanISO
+			changed = true
+		case tok == "--boot" || tok == "-boot" || strings.HasPrefix(tok, "--boot=") || strings.HasPrefix(tok, "-boot="):
+			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
+			if err != nil {
+				return err
+			}
+			i = next
+			opts.Boot = &val
+			changed = true
+		case tok == "--ssh-port" || tok == "-ssh-port" || strings.HasPrefix(tok, "--ssh-port=") || strings.HasPrefix(tok, "-ssh-port="):
+			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
+			if err != nil {
+				return err
+			}
+			i = next
+			n, convErr := strconv.Atoi(val)
+			if convErr != nil || n <= 0 || n > 65535 {
+				return errors.New(i18n.T("cli.err.invalid_flag_value", "flag", "--ssh-port", "val", val))
+			}
+			opts.SSHPort = &n
+			changed = true
+		case strings.HasPrefix(tok, "-"):
+			return errors.New(i18n.T("cli.err.unknown_option", "cmd", sub, "opt", tok))
+		default:
+			pos = append(pos, tok)
+		}
+	}
+
+	if len(pos) == 0 || !changed {
+		return fmt.Errorf("usage: sudo lab set <vmid | arch name> --name <name> [--cores N] [--memory 4G] [--boot ...]")
+	}
+
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	inst, rem, err := config.ResolveTarget(paths, pos)
+	if err != nil {
+		return err
+	}
+	if len(rem) > 0 {
+		return errors.New(i18n.T("cli.err.unexpected_args", "cmd", sub, "args", strings.Join(rem, " ")))
+	}
+
+	wd, _ := os.Getwd()
+	updated, err := vm.UpdateHardware(paths, inst, opts, wd)
+	if err != nil {
+		return err
+	}
+
+	if opts.Name != nil && opts.SMP == nil && opts.RAM == nil && opts.DiskSize == nil && opts.ISO == nil && opts.SSHPort == nil && opts.Boot == nil {
+		fmt.Fprintln(a.Out, i18n.T("cli.vm.renamed",
+			"vmid", config.FormatVMID(updated.VMID),
+			"name", updated.Profile,
+		))
+		return nil
+	}
+	fmt.Fprintln(a.Out, i18n.T("cli.vm.updated",
+		"vmid", config.FormatVMID(updated.VMID),
+		"name", updated.Profile,
+	))
+	return nil
+}
+
+func (a App) runRename(sub string, args []string) error {
+	if hasHelpFlag(args) {
+		fmt.Fprintln(a.Out, "Usage: sudo lab rename <vmid | arch name> <new-name>")
+		return nil
+	}
+	if err := a.requireRoot(sub, args...); err != nil {
+		return err
+	}
+
+	var pos []string
+	for _, tok := range args {
+		if strings.HasPrefix(tok, "-") {
+			return errors.New(i18n.T("cli.err.unknown_option", "cmd", sub, "opt", tok))
+		}
+		pos = append(pos, tok)
+	}
+	if len(pos) < 2 {
+		return fmt.Errorf("usage: sudo lab rename <vmid | arch name> <new-name>")
+	}
+
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	inst, rem, err := config.ResolveTarget(paths, pos)
+	if err != nil {
+		return err
+	}
+	if len(rem) != 1 {
+		return fmt.Errorf("usage: sudo lab rename <vmid | arch name> <new-name>")
+	}
+
+	updated, err := vm.SetName(paths, inst, rem[0])
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(a.Out, i18n.T("cli.vm.renamed",
+		"vmid", config.FormatVMID(updated.VMID),
+		"name", updated.Profile,
+	))
+	return nil
+}
+
+func (a App) runConfig(args []string) error {
+	if hasHelpFlag(args) {
+		fmt.Fprintln(a.Out, "Usage: lab config <vmid | arch name>")
+		return nil
+	}
+	var pos []string
+	for _, tok := range args {
+		if strings.HasPrefix(tok, "-") {
+			return errors.New(i18n.T("cli.err.unknown_option", "cmd", "config", "opt", tok))
+		}
+		pos = append(pos, tok)
+	}
+	if len(pos) == 0 {
+		return fmt.Errorf("usage: lab config <vmid | arch name>")
+	}
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	inst, rem, err := config.ResolveTarget(paths, pos)
+	if err != nil {
+		return err
+	}
+	if len(rem) > 0 {
+		return errors.New(i18n.T("cli.err.unexpected_args", "cmd", "config", "args", strings.Join(rem, " ")))
+	}
+	formatted, err := config.FormatPVEConf(inst.VMConfig)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(a.Out, formatted)
 	return err
 }
 

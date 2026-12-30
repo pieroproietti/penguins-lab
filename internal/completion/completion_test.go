@@ -98,6 +98,24 @@ printf '%s\n' "${COMPREPLY[@]}"
 	if strings.TrimSpace(string(rawProf)) != "furnace" {
 		t.Errorf("expected profile 'furnace' for loong64, got %q", strings.TrimSpace(string(rawProf)))
 	}
+
+	// 3. `lab --home <tmpHome> set 30 --<TAB>` must suggest '--name' and '--delete'
+	probeSetFlags := `source "` + scriptPath + `"
+COMP_WORDS=(lab --home "` + tmpHome + `" set 30 "--")
+COMP_CWORD=5
+_lab_completions
+printf '%s\n' "${COMPREPLY[@]}"
+`
+	rawSetFlags, err := exec.Command(bashBin, "-c", probeSetFlags).CombinedOutput()
+	if err != nil {
+		t.Fatalf("bash completion set flags execution failed: %v\n%s", err, string(rawSetFlags))
+	}
+	setFlagTokens := strings.Fields(string(rawSetFlags))
+	for _, want := range []string{"--name", "--delete", "--cores", "--memory"} {
+		if !slices.Contains(setFlagTokens, want) {
+			t.Errorf("expected %q in 'lab set 30 --<TAB>' completions, got: %v", want, setFlagTokens)
+		}
+	}
 }
 
 func TestInstallAndRemoveSystemCompletions(t *testing.T) {

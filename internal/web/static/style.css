@@ -366,6 +366,45 @@ code, .mono {
   flex-wrap: wrap;
 }
 
+.toolbar-vm-name {
+  cursor: pointer;
+}
+
+.toolbar-vm-name:hover {
+  color: var(--pve-blue-light);
+}
+
+.btn-inline-edit {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 2px 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-inline-edit:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border-strong);
+  color: #fff;
+}
+
+.btn-inline-edit:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.field-hint {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 .toolbar-actions {
   display: flex;
   align-items: center;

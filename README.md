@@ -56,18 +56,25 @@ sudo ./lab-setup-amd64 uninstall --purge
 
 ## CLI Commands
 
-Every VM command accepts `<target>` either as **`<vmid>`** (e.g. `10` or `01`) or as **`<arch> <profile>`** (e.g. `amd64 eggs` or `loongarch64 test`):
+Every VM command accepts `<target>` either as **`<vmid>`** (e.g. `10` or `01`) or as **`<arch> <name>`** (e.g. `amd64 eggs` or `loongarch64 test`):
 
 ```bash
 # Check Debian packages and /dev/kvm (or install missing requirements)
 lab setup --check
 sudo lab setup -y
 
-# Create a VM (auto-assigns the first free VMID in the architecture's range; default 16G disk, override with --size)
+# Create a VM (auto-assigns the first free VMID in the architecture's range; default name vm-<vmid>, default 16G disk)
 sudo lab create amd64 eggs
+sudo lab create amd64 --name debian-trixie
 sudo lab create riscv64 test --vmid 42 --iso iso/egg-riscv64.iso
 
-# List all VMs (columns: VMID, ARCH, PROFILE, STATUS, ACCEL, SSH, SPICE)
+# Modify VM name or options (Proxmox VE 'qm set' style; --name works live or offline)
+sudo lab set 10 --name penguins-dev
+sudo lab set 10 --delete name          # resets name to vm-10
+sudo lab set 10 --cores 6 --memory 8G
+lab config 10                          # display qemu-server/10.conf ('qm config' style)
+
+# List all VMs (columns: VMID, ARCH, NAME, STATUS, ACCEL, SSH, SPICE)
 lab list
 
 # Start, reboot, or stop a VM

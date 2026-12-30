@@ -442,7 +442,7 @@ _lab_completions() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-    local top_cmds="cdrom completion connect create destroy eject help iso list reboot setup ssh start status stop uninstall version web"
+    local top_cmds="cdrom completion config connect create destroy eject help iso list reboot rename set setup ssh start status stop uninstall version web"
     local archs="amd64 arm64 loong64 riscv64"
 
     # Identify primary subcommand and its positional arguments (skipping global/command flags with values)
@@ -450,7 +450,7 @@ _lab_completions() {
     for (( i=1; i < COMP_CWORD; i++ )); do
         word="${COMP_WORDS[i]}"
         case "${word}" in
-            --home|--lang|--vmid|--size|-s|--ram|--smp|--iso|--addr|--bind|--host|--port|--timeout|--prefix|--root)
+            --home|--lang|--vmid|-vmid|--arch|-arch|--name|-name|--delete|-delete|--size|-size|-s|--ram|-ram|--memory|-memory|--smp|-smp|--cores|-cores|--iso|-iso|--cdrom|-cdrom|--ide2|-ide2|--boot|-boot|--ssh-port|-ssh-port|--addr|--bind|--host|--port|--timeout|--prefix|--root)
                 (( i++ ))
                 continue
                 ;;
@@ -475,8 +475,20 @@ _lab_completions() {
             COMPREPLY=( $(compgen -W "de en es fr it pl pt bg ru uk ja zh fa" -- "${cur}") )
             return 0
             ;;
-        --iso)
+        --iso|-iso|--cdrom|-cdrom|--ide2|-ide2)
             _lab_complete_isos "${cur}"
+            return 0
+            ;;
+        --arch|-arch)
+            COMPREPLY=( $(compgen -W "${archs}" -- "${cur}") )
+            return 0
+            ;;
+        --delete|-delete)
+            COMPREPLY=( $(compgen -W "name ide2" -- "${cur}") )
+            return 0
+            ;;
+        --boot|-boot)
+            COMPREPLY=( $(compgen -W "order=ide2;scsi0 order=scsi0;ide2" -- "${cur}") )
             return 0
             ;;
         --addr|--bind)
@@ -491,15 +503,15 @@ _lab_completions() {
             COMPREPLY=( $(compgen -W "7006" -- "${cur}") )
             return 0
             ;;
-        --size|-s)
+        --size|-size|-s)
             COMPREPLY=( $(compgen -W "16G 32G 64G 128G" -- "${cur}") )
             return 0
             ;;
-        --ram)
+        --ram|-ram|--memory|-memory)
             COMPREPLY=( $(compgen -W "1G 2G 4G 8G 16G" -- "${cur}") )
             return 0
             ;;
-        --smp)
+        --smp|-smp|--cores|-cores)
             COMPREPLY=( $(compgen -W "1 2 4 8" -- "${cur}") )
             return 0
             ;;
@@ -550,9 +562,35 @@ _lab_completions() {
 
         create|init)
             if [[ "${cur}" == -* ]]; then
-                COMPREPLY=( $(compgen -W "--vmid --size -s --ram --smp --iso --help -h" -- "${cur}") )
+                COMPREPLY=( $(compgen -W "--vmid --arch --name --size -s --ram --memory --smp --cores --iso --help -h" -- "${cur}") )
             elif [[ ${#pos_args[@]} -eq 0 ]]; then
                 COMPREPLY=( $(compgen -W "${archs}" -- "${cur}") )
+            fi
+            return 0
+            ;;
+
+        set)
+            if [[ "${cur}" == -* ]]; then
+                COMPREPLY=( $(compgen -W "--name --delete --cores --smp --memory --ram --size -s --iso --cdrom --ide2 --boot --ssh-port --help -h" -- "${cur}") )
+            elif [[ ${#pos_args[@]} -eq 0 ]]; then
+                local vmids="$(_lab_list_vmids)"
+                COMPREPLY=( $(compgen -W "${vmids} ${archs}" -- "${cur}") )
+            elif [[ ${#pos_args[@]} -eq 1 ]] && _lab_is_arch_token "${pos_args[0]}"; then
+                local profs="$(_lab_list_profiles_for_arch "${pos_args[0]}")"
+                COMPREPLY=( $(compgen -W "${profs}" -- "${cur}") )
+            fi
+            return 0
+            ;;
+
+        rename)
+            if [[ "${cur}" == -* ]]; then
+                COMPREPLY=( $(compgen -W "--help -h" -- "${cur}") )
+            elif [[ ${#pos_args[@]} -eq 0 ]]; then
+                local vmids="$(_lab_list_vmids)"
+                COMPREPLY=( $(compgen -W "${vmids} ${archs}" -- "${cur}") )
+            elif [[ ${#pos_args[@]} -eq 1 ]] && _lab_is_arch_token "${pos_args[0]}"; then
+                local profs="$(_lab_list_profiles_for_arch "${pos_args[0]}")"
+                COMPREPLY=( $(compgen -W "${profs}" -- "${cur}") )
             fi
             return 0
             ;;
@@ -583,7 +621,7 @@ _lab_completions() {
             return 0
             ;;
 
-        reboot|eject)
+        config|reboot|eject)
             if [[ "${cur}" == -* ]]; then
                 COMPREPLY=( $(compgen -W "--help -h" -- "${cur}") )
             elif [[ ${#pos_args[@]} -eq 0 ]]; then
@@ -748,6 +786,7 @@ _lab() {
     commands=(
         'cdrom:Insert, swap, or eject CD-ROM ISO (live or offline)'
         'completion:Generate or install shell autocompletion scripts (bash, zsh, fish)'
+        'config:Show VM configuration (<vmid>.conf)'
         'connect:Open the SPICE graphical viewer or an SSH session to a VM'
         'create:Create a new multi-architecture VM'
         'destroy:Permanently delete a VM and its <vmid>.conf'
@@ -756,6 +795,8 @@ _lab() {
         'iso:Alias for cdrom'
         'list:List all configured VMs and their status'
         'reboot:Warm-reboot a running VM via QMP'
+        'rename:Rename a VM'
+        'set:Set VM options (--name, --cores, --memory, --boot, ...)'
         'setup:Check or prepare QEMU/UEFI packages and isolated runtime'
         'ssh:Open an SSH session to a VM'
         'start:Start a VM or the background Web UI daemon'
@@ -808,15 +849,45 @@ _lab() {
         create|init)
             _arguments \
                 '--vmid[Explicit VMID (01-99)]:vmid:' \
+                '--arch[Target architecture]:arch:(amd64 arm64 loong64 riscv64)' \
+                '--name[VM name]:name:' \
                 '--size[qcow2 disk size (e.g. 16G)]:size:(16G 32G 64G 128G)' \
                 '-s[qcow2 disk size]:size:(16G 32G 64G 128G)' \
                 '--ram[RAM size (e.g. 4G)]:ram:(1G 2G 4G 8G 16G)' \
+                '--memory[RAM size (MiB or e.g. 4G)]:ram:(1G 2G 4G 8G 16G)' \
                 '--smp[Number of vCPUs]:smp:(1 2 4 8)' \
+                '--cores[Number of vCPUs]:cores:(1 2 4 8)' \
                 '--iso[Boot ISO image]:iso:_files -g "*.iso"' \
                 '--help[Show help]' \
                 '-h[Show help]' \
                 '1:arch:(amd64 arm64 loong64 riscv64)' \
-                '2:profile:'
+                '2:name:'
+            ;;
+        set)
+            _arguments \
+                '--name[Set VM name]:name:' \
+                '--delete[Reset option to default]:opt:(name ide2)' \
+                '--cores[Set vCPU core count]:cores:(1 2 4 8)' \
+                '--smp[Set vCPU core count]:smp:(1 2 4 8)' \
+                '--memory[Set RAM size (MiB or e.g. 4G)]:ram:(1G 2G 4G 8G 16G)' \
+                '--ram[Set RAM size]:ram:(1G 2G 4G 8G 16G)' \
+                '--size[Grow qcow2 disk size]:size:(16G 32G 64G 128G)' \
+                '-s[Grow qcow2 disk size]:size:(16G 32G 64G 128G)' \
+                '--iso[Set CD-ROM ISO image]:iso:_files -g "*.iso"' \
+                '--cdrom[Set CD-ROM ISO image]:iso:_files -g "*.iso"' \
+                '--ide2[Set CD-ROM ISO image]:iso:_files -g "*.iso"' \
+                '--boot[Set boot order]:boot:(order=ide2\;scsi0 order=scsi0\;ide2)' \
+                '--ssh-port[Set host forwarded SSH port]:port:' \
+                '--help[Show help]' \
+                '-h[Show help]' \
+                '1:target:_lab_targets'
+            ;;
+        rename)
+            _arguments \
+                '--help[Show help]' \
+                '-h[Show help]' \
+                '1:target:_lab_targets' \
+                '2:name:'
             ;;
         start|up)
             _arguments \
@@ -844,7 +915,7 @@ _lab() {
                 '-h[Show help]' \
                 '1:target:_lab_targets'
             ;;
-        reboot|eject)
+        config|reboot|eject)
             _arguments \
                 '--help[Show help]' \
                 '-h[Show help]' \
@@ -958,6 +1029,9 @@ complete -c lab -s v -l version -d "Show version"
 complete -c lab -n "__fish_use_subcommand" -a "list" -d "List all VMs"
 complete -c lab -n "__fish_use_subcommand" -a "status" -d "List all VMs (alias for list)"
 complete -c lab -n "__fish_use_subcommand" -a "create" -d "Create a new VM"
+complete -c lab -n "__fish_use_subcommand" -a "set" -d "Set VM options (--name, --cores, --memory, ...)"
+complete -c lab -n "__fish_use_subcommand" -a "rename" -d "Rename a VM"
+complete -c lab -n "__fish_use_subcommand" -a "config" -d "Show VM configuration (<vmid>.conf)"
 complete -c lab -n "__fish_use_subcommand" -a "start" -d "Start a VM or the Web UI daemon"
 complete -c lab -n "__fish_use_subcommand" -a "stop" -d "Stop a VM or the Web UI daemon"
 complete -c lab -n "__fish_use_subcommand" -a "reboot" -d "Warm-reboot a VM via QMP"
@@ -982,13 +1056,31 @@ complete -c lab -n "__fish_seen_subcommand_from completion" -l root -r -a "(__fi
 # create / init
 complete -c lab -n "__fish_seen_subcommand_from create init; and not __fish_seen_subcommand_from amd64 arm64 loong64 riscv64" -a "amd64 arm64 loong64 riscv64" -d "Architecture"
 complete -c lab -n "__fish_seen_subcommand_from create init" -l vmid -r -d "Explicit VMID (01-99)"
+complete -c lab -n "__fish_seen_subcommand_from create init" -l arch -xa "amd64 arm64 loong64 riscv64" -d "Target architecture"
+complete -c lab -n "__fish_seen_subcommand_from create init" -l name -r -d "VM name"
 complete -c lab -n "__fish_seen_subcommand_from create init" -s s -l size -xa "16G 32G 64G 128G" -d "qcow2 disk size"
 complete -c lab -n "__fish_seen_subcommand_from create init" -l ram -xa "1G 2G 4G 8G 16G" -d "RAM size"
+complete -c lab -n "__fish_seen_subcommand_from create init" -l memory -xa "1G 2G 4G 8G 16G" -d "RAM size"
 complete -c lab -n "__fish_seen_subcommand_from create init" -l smp -xa "1 2 4 8" -d "Number of vCPUs"
+complete -c lab -n "__fish_seen_subcommand_from create init" -l cores -xa "1 2 4 8" -d "Number of vCPUs"
 complete -c lab -n "__fish_seen_subcommand_from create init" -l iso -r -F -d "ISO image"
 
-# Dynamic <vmid> targets for start / stop / reboot / destroy / connect / ssh
-complete -c lab -n "__fish_seen_subcommand_from start up stop reboot cdrom iso eject destroy connect ssh" -a "(__lab_vmids)"
+# set
+complete -c lab -n "__fish_seen_subcommand_from set" -l name -r -d "Set VM name"
+complete -c lab -n "__fish_seen_subcommand_from set" -l delete -xa "name ide2" -d "Reset option to default"
+complete -c lab -n "__fish_seen_subcommand_from set" -l cores -xa "1 2 4 8" -d "Set vCPU core count"
+complete -c lab -n "__fish_seen_subcommand_from set" -l smp -xa "1 2 4 8" -d "Set vCPU core count"
+complete -c lab -n "__fish_seen_subcommand_from set" -l memory -xa "1G 2G 4G 8G 16G" -d "Set RAM size"
+complete -c lab -n "__fish_seen_subcommand_from set" -l ram -xa "1G 2G 4G 8G 16G" -d "Set RAM size"
+complete -c lab -n "__fish_seen_subcommand_from set" -s s -l size -xa "16G 32G 64G 128G" -d "Grow qcow2 disk size"
+complete -c lab -n "__fish_seen_subcommand_from set" -l iso -r -F -d "Set CD-ROM ISO image"
+complete -c lab -n "__fish_seen_subcommand_from set" -l cdrom -r -F -d "Set CD-ROM ISO image"
+complete -c lab -n "__fish_seen_subcommand_from set" -l ide2 -r -F -d "Set CD-ROM ISO image"
+complete -c lab -n "__fish_seen_subcommand_from set" -l boot -xa "order=ide2;scsi0 order=scsi0;ide2" -d "Set boot order"
+complete -c lab -n "__fish_seen_subcommand_from set" -l ssh-port -r -d "Set host forwarded SSH port"
+
+# Dynamic <vmid> targets for start / stop / reboot / set / config / rename / destroy / connect / ssh
+complete -c lab -n "__fish_seen_subcommand_from set rename config start up stop reboot cdrom iso eject destroy connect ssh" -a "(__lab_vmids)"
 complete -c lab -n "__fish_seen_subcommand_from cdrom iso" -l eject -d "Eject CD-ROM ISO"
 complete -c lab -n "__fish_seen_subcommand_from cdrom iso" -l iso -r -F -d "ISO image"
 complete -c lab -n "__fish_seen_subcommand_from start up" -l bind -xa "127.0.0.1:7006" -d "Web UI daemon bind address"

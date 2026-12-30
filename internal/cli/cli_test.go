@@ -135,21 +135,42 @@ func TestCLIListAndDestroyFlow(t *testing.T) {
 		t.Fatalf("destroy loongarch64 test -y: %v", err)
 	}
 
-	// 'lab stop' without arguments handles the Web daemon (even with a stale PID) without errors
+	// 'lab web stop' handles labproxy/labdaemon (even with stale PID files) without errors,
+	// whereas 'lab start' and 'lab stop' without <vmid> must fail with a clear usage error.
 	_ = os.MkdirAll(paths.RunDir, 0o755)
-	staleWebPID := filepath.Join(paths.RunDir, "web.pid")
+	staleWebPID := filepath.Join(paths.RunDir, "labproxy.pid")
 	_ = os.WriteFile(staleWebPID, []byte("99999998\n"), 0o644)
+
+	if err := app.Run([]string{"stop"}); err == nil || !strings.Contains(err.Error(), "<vmid>") {
+		t.Fatalf("expected missing <vmid> usage error for 'lab stop' without arguments, got: %v", err)
+	}
+	if _, err := os.Stat(staleWebPID); err != nil {
+		t.Fatalf("'lab stop' without <vmid> must not touch %s: %v", staleWebPID, err)
+	}
+	if err := app.Run([]string{"stop", "--force"}); err == nil || !strings.Contains(err.Error(), "<vmid>") {
+		t.Fatalf("expected missing <vmid> usage error for 'lab stop --force' without target, got: %v", err)
+	}
+	if err := app.Run([]string{"start"}); err == nil || !strings.Contains(err.Error(), "<vmid>") {
+		t.Fatalf("expected missing <vmid> usage error for 'lab start' without arguments, got: %v", err)
+	}
+	if err := app.Run([]string{"up"}); err == nil || !strings.Contains(err.Error(), "<vmid>") {
+		t.Fatalf("expected missing <vmid> usage error for 'lab up' without arguments, got: %v", err)
+	}
+
 	out.Reset()
-	if err := app.Run([]string{"stop"}); err != nil {
-		t.Fatalf("cli stop (stale web daemon): %v", err)
+	if err := app.Run([]string{"web", "stop"}); err != nil {
+		t.Fatalf("cli web stop (stale web daemon): %v", err)
 	}
 	if _, err := os.Stat(staleWebPID); !os.IsNotExist(err) {
-		t.Fatalf("expected cleanup of %s by 'lab stop'", staleWebPID)
+		t.Fatalf("expected cleanup of %s by 'lab web stop'", staleWebPID)
 	}
 
 	// Validate flag conflicts between Web daemon mode and VM mode
-	if err := app.Run([]string{"start", "--iso", "test.iso"}); err == nil {
-		t.Fatalf("expected error for 'lab start --iso ...' without VM target")
+	if err := app.Run([]string{"start", "--iso", "test.iso"}); err == nil || !strings.Contains(err.Error(), "<vmid>") {
+		t.Fatalf("expected missing <vmid> error for 'lab start --iso ...' without VM target, got: %v", err)
+	}
+	if err := app.Run([]string{"start", "--bind", "127.0.0.1:7006"}); err == nil || !strings.Contains(err.Error(), "lab web start") {
+		t.Fatalf("expected error pointing to 'lab web start' for 'lab start --bind ...', got: %v", err)
 	}
 	if err := app.Run([]string{"start", "10", "--addr", "127.0.0.1:7006"}); err == nil {
 		t.Fatalf("expected error for 'lab start <vmid> --addr ...'")
@@ -195,6 +216,31 @@ func TestCLIListAndDestroyFlow(t *testing.T) {
 		t.Fatalf("expected ide2: none,media=cdrom after eject, got:\n%s", string(rawConf))
 	}
 	_ = app.Run([]string{"destroy", "10", "--yes"})
+
+	// Verify '@lab' user and 'PVEAPIToken' management via 'lab user' and 'lab token'
+	if err := app.Run([]string{"user", "add", "dev@lab", "--password", "secret123", "--comment", "CI user"}); err != nil {
+		t.Fatalf("cli user add dev@lab: %v", err)
+	}
+	out.Reset()
+	if err := app.Run([]string{"token", "create", "dev@lab", "bot", "--comment", "automation"}); err != nil {
+		t.Fatalf("cli token create dev@lab bot: %v", err)
+	}
+	if !strings.Contains(out.String(), "PVEAPIToken=dev@lab!bot=") {
+		t.Fatalf("expected PVEAPIToken output, got:\n%s", out.String())
+	}
+	out.Reset()
+	if err := app.Run([]string{"token", "list", "dev@lab"}); err != nil {
+		t.Fatalf("cli token list dev@lab: %v", err)
+	}
+	if !strings.Contains(out.String(), "dev@lab!bot") {
+		t.Fatalf("expected dev@lab!bot in token list, got:\n%s", out.String())
+	}
+	if err := app.Run([]string{"token", "delete", "dev@lab!bot"}); err != nil {
+		t.Fatalf("cli token delete dev@lab!bot: %v", err)
+	}
+	if err := app.Run([]string{"user", "delete", "dev@lab"}); err != nil {
+		t.Fatalf("cli user delete dev@lab: %v", err)
+	}
 }
 
 func TestCLIGlobalHomeFlag(t *testing.T) {
@@ -376,9 +422,12 @@ func TestCLIRequireRootAndAnnotatedHelp(t *testing.T) {
 		{[]string{"set", "10", "--name", "foo"}, "'set' requires root privileges. Run: sudo lab set 10 --name foo"},
 		{[]string{"rename", "10", "foo"}, "'rename' requires root privileges. Run: sudo lab rename 10 foo"},
 		{[]string{"start", "10"}, "'start' requires root privileges. Run: sudo lab start 10"},
-		{[]string{"start"}, "'start' requires root privileges. Run: sudo lab start"},
 		{[]string{"stop", "10"}, "'stop' requires root privileges. Run: sudo lab stop 10"},
-		{[]string{"stop"}, "'stop' requires root privileges. Run: sudo lab stop"},
+		{[]string{"web", "start"}, "'web start' requires root privileges. Run: sudo lab web start"},
+		{[]string{"web", "start", "--bind", "127.0.0.1:7006"}, "'web start' requires root privileges. Run: sudo lab web start --bind 127.0.0.1:7006"},
+		{[]string{"web", "stop"}, "'web stop' requires root privileges. Run: sudo lab web stop"},
+		{[]string{"token", "list"}, "'token list' requires root privileges. Run: sudo lab token list"},
+		{[]string{"user", "list"}, "'user list' requires root privileges. Run: sudo lab user list"},
 		{[]string{"reboot", "10"}, "'reboot' requires root privileges. Run: sudo lab reboot 10"},
 		{[]string{"destroy", "10"}, "'destroy' requires root privileges. Run: sudo lab destroy 10"},
 	}
@@ -386,6 +435,14 @@ func TestCLIRequireRootAndAnnotatedHelp(t *testing.T) {
 		err := app.Run(tc.args)
 		if err == nil || err.Error() != tc.want {
 			t.Errorf("Run(%v) as non-root = %v, want %q", tc.args, err, tc.want)
+		}
+	}
+
+	// Missing <vmid> on 'start' / 'stop' must fail with usage error even without sudo (never suggesting 'sudo lab start' / 'sudo lab stop')
+	for _, missingTargetArgs := range [][]string{{"start"}, {"up"}, {"stop"}} {
+		err := app.Run(missingTargetArgs)
+		if err == nil || !strings.Contains(err.Error(), "<vmid>") {
+			t.Errorf("Run(%v) without target = %v, expected missing <vmid> usage error", missingTargetArgs, err)
 		}
 	}
 
@@ -403,6 +460,13 @@ func TestCLIRequireRootAndAnnotatedHelp(t *testing.T) {
 		{"set", "--help"},
 		{"rename", "--help"},
 		{"config", "--help"},
+		{"start", "--help"},
+		{"stop", "--help"},
+		{"web", "--help"},
+		{"web", "start", "--help"},
+		{"web", "stop", "--help"},
+		{"token", "--help"},
+		{"user", "--help"},
 		{"setup", "--help"},
 		{"uninstall", "--help"},
 	}
@@ -430,8 +494,10 @@ func TestCLIRequireRootAndAnnotatedHelp(t *testing.T) {
 	for _, want := range []string{
 		"VM Management",
 		"Web Daemon",
-		"127.0.0.1:7006",
-		"ssh -L 7006:127.0.0.1:7006",
+		"web start [--bind 0.0.0.0:7006]",
+		"web stop",
+		"web [--bind 0.0.0.0:7006]",
+		"token <create|list|delete>",
 		"System:",
 		"[sudo]",
 		"/usr/lib/penguins-lab/",
@@ -442,18 +508,29 @@ func TestCLIRequireRootAndAnnotatedHelp(t *testing.T) {
 			t.Errorf("'lab --help' output missing %q:\n%s", want, helpText)
 		}
 	}
+	if strings.Contains(helpText, "  start [--bind") {
+		t.Errorf("'lab --help' must not list 'start [--bind ...]' under Web Daemon:\n%s", helpText)
+	}
 
-	for _, helpCmd := range [][]string{{"start", "--help"}, {"web", "--help"}} {
+	for _, helpCmd := range [][]string{{"web", "--help"}, {"web", "start", "--help"}} {
 		out.Reset()
 		if err := app.Run(helpCmd); err != nil {
 			t.Fatalf("Run(%v) failed: %v", helpCmd, err)
 		}
 		gotHelp := out.String()
-		for _, want := range []string{"--bind", "--host", "127.0.0.1:7006", "ssh -L <port>:127.0.0.1:<port>"} {
+		for _, want := range []string{"--bind", "--host", "0.0.0.0:7006", "127.0.0.1:7006"} {
 			if !strings.Contains(gotHelp, want) {
 				t.Errorf("Run(%v) help output missing %q:\n%s", helpCmd, want, gotHelp)
 			}
 		}
+	}
+
+	out.Reset()
+	if err := app.Run([]string{"start", "--help"}); err != nil {
+		t.Fatalf("lab start --help failed: %v", err)
+	}
+	if strings.Contains(out.String(), "--bind") || !strings.Contains(out.String(), "<vmid | arch profile>") {
+		t.Errorf("'lab start --help' should document VM start only, got:\n%s", out.String())
 	}
 }
 
@@ -497,11 +574,14 @@ func TestCLILangFlagAndEnvLocaleSupport(t *testing.T) {
 		"config <vmid>",
 		"start <vmid> [--iso FILE]",
 		"stop <vmid> [--force]",
+		"web start [--bind 0.0.0.0:7006]",
+		"web stop",
+		"web [--bind 0.0.0.0:7006]",
 		"uninstall [--purge] [--yes]",
 		"--home <path> / PENGUINS_LAB_HOME",
 		"--lang <code> / PENGUINS_LAB_LANG",
 		"[sudo]",
-		"/usr/local/bin/lab",
+		"/usr/local/bin/{lab,labdaemon,labproxy}",
 		"/usr/lib/penguins-lab/",
 		"/var/lib/penguins-lab/",
 		"/var/lib/vz/template/iso/",

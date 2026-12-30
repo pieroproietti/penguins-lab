@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"os/user"
 	"path"
 	"path/filepath"
@@ -17,15 +18,19 @@ import (
 
 	"github.com/pieroproietti/penguins-lab/internal/completion"
 	"github.com/pieroproietti/penguins-lab/internal/config"
+	"github.com/pieroproietti/penguins-lab/internal/proxy"
 	"github.com/pieroproietti/penguins-lab/internal/setup"
+	"github.com/pieroproietti/penguins-lab/internal/tlscert"
 	"github.com/pieroproietti/penguins-lab/internal/vm"
-	"github.com/pieroproietti/penguins-lab/internal/web"
 )
 
 const (
 	DefaultInstallPrefix  = "/usr/local/bin"
 	FallbackInstallPrefix = "/usr/bin"
 	BinaryName            = "lab"
+	DaemonBinaryName      = "labdaemon"
+	ProxyBinaryName       = "labproxy"
+	SystemdUnitDir        = "/usr/lib/systemd/system"
 	DefaultStaticDir      = config.DefaultSystemStaticDir
 	DefaultStateDir       = config.DefaultSystemDataDir
 	DefaultProxmoxISODir  = config.DefaultProxmoxISODir
@@ -271,7 +276,21 @@ func Install(opts InstallOptions, out, errOut io.Writer) error {
 	}
 	fmt.Fprintf(out, "  [OK] %s (%.2f MiB)\n", destBin, float64(summary.LabSize)/(1024*1024))
 
+	for _, companion := range []string{DaemonBinaryName, ProxyBinaryName} {
+		if info, stErr := fs.Stat(opts.PayloadFS, "payload/"+companion); stErr == nil && !info.IsDir() && info.Size() > 0 {
+			compDest := filepath.Join(resolvedPrefix, companion)
+			if err := installBinaryAtomic(opts.PayloadFS, "payload/"+companion, compDest); err != nil {
+				return fmt.Errorf("failed to install %s: %w", compDest, err)
+			}
+			fmt.Fprintf(out, "  [OK] %s (%.2f MiB)\n", compDest, float64(info.Size())/(1024*1024))
+		}
+	}
+
 	if err := cleanupDuplicateStandardPrefix(resolvedPrefix, opts.TargetPrefix, opts.FallbackPrefix, opts.PrefixExplicit, out); err != nil {
+		return err
+	}
+
+	if err := installSystemdUnits(rootDir, resolvedPrefix, opts.TargetPrefix, out); err != nil {
 		return err
 	}
 
@@ -346,6 +365,29 @@ func Install(opts InstallOptions, out, errOut io.Writer) error {
 		}
 	}
 	fmt.Fprintf(out, "  [OK] %s/{qemu-server,vms,run} (permissions configured for %s)\n", stateDir, ownerLabel)
+
+	sslDir := filepath.Join(stateDir, "ssl")
+	sslUID, sslGID := -1, -1
+	sslOwnerLabel := "0750"
+	if geteuid() == 0 {
+		sslUID, sslGID = 0, 0
+		sslOwnerLabel = "0750, root:root"
+		if grp, grpErr := lookupGroup("www-data"); grpErr == nil && grp != nil {
+			if gid, convErr := strconv.Atoi(grp.Gid); convErr == nil && gid >= 0 {
+				sslGID = gid
+				sslOwnerLabel = fmt.Sprintf("0750, root:www-data (0:%d)", gid)
+			}
+		}
+	}
+	if err := ensureStateDir(sslDir, 0o750, sslUID, sslGID, chownFn); err != nil {
+		return err
+	}
+	if rootDir == "/" && geteuid() == 0 {
+		if _, _, tlsErr := tlscert.EnsureTLSConfig(config.NewPaths(stateDir), "", "www-data"); tlsErr != nil {
+			return fmt.Errorf("initialize TLS certificates in %s: %w", sslDir, tlsErr)
+		}
+	}
+	fmt.Fprintf(out, "  [OK] %s (%s)\n", sslDir, sslOwnerLabel)
 
 	pveISODir := rootJoined(rootDir, DefaultProxmoxISODir)
 	if isReadableDir(pveISODir) {
@@ -437,35 +479,44 @@ func Uninstall(opts UninstallOptions, in io.Reader, out io.Writer) error {
 			VMsDir:        filepath.Join(d, "vms"),
 			RunDir:        filepath.Join(d, "run"),
 		}
-		if _, err := os.Lstat(web.PIDFilePath(p)); err == nil {
-			_ = web.StopDaemon(p, 3*time.Second, out)
-		}
+		_ = proxy.StopStack(p, 3*time.Second, out)
 		if opts.Purge {
 			stopActiveVMsForPurge(p, out)
 		}
 	}
 
-	// 2. Remove the `lab` binary from the target prefix (and standard fallback if --prefix was not explicit).
-	binPath := filepath.Join(targetPrefix, BinaryName)
-	removed, err := RemoveFileIfExists(binPath)
-	if err != nil {
-		return fmt.Errorf("failed to remove %s: %w", binPath, err)
-	}
-	if removed {
-		fmt.Fprintf(out, "  [REMOVED] %s\n", binPath)
-	} else {
-		fmt.Fprintf(out, "  [ABSENT] %s\n", binPath)
+	// 2. Remove `lab`, `labdaemon`, and `labproxy` binaries from target prefix (and standard fallback if --prefix was not explicit),
+	//    plus systemd unit files `labdaemon.service` and `labproxy.service`.
+	if rootDir == "/" {
+		stopSystemdUnitsBestEffort()
 	}
 
-	if !opts.PrefixExplicit && opts.FallbackPrefix != "" && targetPrefix != filepath.Clean(opts.FallbackPrefix) {
-		altBin := filepath.Join(filepath.Clean(opts.FallbackPrefix), BinaryName)
-		altRemoved, altErr := RemoveFileIfExists(altBin)
-		if altErr != nil {
-			return fmt.Errorf("failed to remove %s: %w", altBin, altErr)
+	for _, bin := range []string{BinaryName, DaemonBinaryName, ProxyBinaryName} {
+		binPath := filepath.Join(targetPrefix, bin)
+		removed, err := RemoveFileIfExists(binPath)
+		if err != nil {
+			return fmt.Errorf("failed to remove %s: %w", binPath, err)
 		}
-		if altRemoved {
-			fmt.Fprintf(out, "  [REMOVED] %s\n", altBin)
+		if removed {
+			fmt.Fprintf(out, "  [REMOVED] %s\n", binPath)
+		} else if bin == BinaryName {
+			fmt.Fprintf(out, "  [ABSENT] %s\n", binPath)
 		}
+
+		if !opts.PrefixExplicit && opts.FallbackPrefix != "" && targetPrefix != filepath.Clean(opts.FallbackPrefix) {
+			altBin := filepath.Join(filepath.Clean(opts.FallbackPrefix), bin)
+			altRemoved, altErr := RemoveFileIfExists(altBin)
+			if altErr != nil {
+				return fmt.Errorf("failed to remove %s: %w", altBin, altErr)
+			}
+			if altRemoved {
+				fmt.Fprintf(out, "  [REMOVED] %s\n", altBin)
+			}
+		}
+	}
+
+	if err := removeSystemdUnits(rootDir, out); err != nil {
+		return err
 	}
 
 	// 2b. Remove system autocompletion files (bash, zsh, fish).
@@ -558,6 +609,114 @@ func hasInstalledSetupBinary(resolvedPrefix, fallbackPrefix, goarch string) bool
 		}
 	}
 	return false
+}
+
+// SystemdDaemonUnit renders `labdaemon.service` (modeled after Proxmox VE's `pvedaemon.service`: runs as root on 127.0.0.1:7085 + labdaemon.sock).
+func SystemdDaemonUnit(binPrefix string) string {
+	daemonBin := filepath.Join(binPrefix, DaemonBinaryName)
+	return fmt.Sprintf(`[Unit]
+Description=Penguins Lab Privileged API Daemon (labdaemon)
+ConditionPathExists=%s
+After=network.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=%s --addr 127.0.0.1:7085 --socket /var/lib/penguins-lab/run/labdaemon.sock --proxy-group www-data
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+`, daemonBin, daemonBin)
+}
+
+// SystemdProxyUnit renders `labproxy.service` (modeled after Proxmox VE's `pveproxy.service`: runs as www-data on HTTPS 0.0.0.0:7006 after labdaemon.service).
+func SystemdProxyUnit(binPrefix string) string {
+	proxyBin := filepath.Join(binPrefix, ProxyBinaryName)
+	return fmt.Sprintf(`[Unit]
+Description=Penguins Lab HTTPS API Proxy & Web UI Server (labproxy)
+ConditionPathExists=%s
+Wants=labdaemon.service
+After=network.target labdaemon.service
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+ExecStart=%s --bind 0.0.0.0:7006 --daemon-addr 127.0.0.1:7085
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+`, proxyBin, proxyBin)
+}
+
+func installSystemdUnits(rootDir, resolvedPrefix, targetPrefix string, out io.Writer) error {
+	unitBinPrefix := DefaultInstallPrefix
+	if rootDir == "/" {
+		unitBinPrefix = resolvedPrefix
+	} else if cleanRoot := filepath.Clean(rootDir); strings.HasPrefix(resolvedPrefix, cleanRoot+string(filepath.Separator)) {
+		unitBinPrefix = "/" + strings.TrimPrefix(resolvedPrefix, cleanRoot+string(filepath.Separator))
+	} else if strings.TrimSpace(targetPrefix) != "" && !strings.HasPrefix(targetPrefix, filepath.Clean(rootDir)) {
+		unitBinPrefix = targetPrefix
+	}
+
+	unitDir := rootJoined(rootDir, SystemdUnitDir)
+	if err := os.MkdirAll(unitDir, 0o755); err != nil {
+		return fmt.Errorf("failed to create systemd unit dir %s: %w", unitDir, err)
+	}
+
+	units := []struct {
+		name    string
+		content string
+	}{
+		{"labdaemon.service", SystemdDaemonUnit(unitBinPrefix)},
+		{"labproxy.service", SystemdProxyUnit(unitBinPrefix)},
+	}
+	for _, u := range units {
+		dst := filepath.Join(unitDir, u.name)
+		if err := os.WriteFile(dst, []byte(u.content), 0o644); err != nil {
+			return fmt.Errorf("failed to write %s: %w", dst, err)
+		}
+		fmt.Fprintf(out, "  [OK] %s\n", dst)
+	}
+
+	if rootDir == "/" {
+		if systemctl, err := exec.LookPath("systemctl"); err == nil {
+			_ = exec.Command(systemctl, "daemon-reload").Run()
+		}
+	}
+	return nil
+}
+
+func removeSystemdUnits(rootDir string, out io.Writer) error {
+	for _, dirRel := range []string{SystemdUnitDir, "/etc/systemd/system"} {
+		unitDir := rootJoined(rootDir, dirRel)
+		for _, name := range []string{"labproxy.service", "labdaemon.service"} {
+			removed, err := RemoveFileIfExists(filepath.Join(unitDir, name))
+			if err != nil {
+				return fmt.Errorf("failed to remove %s: %w", filepath.Join(unitDir, name), err)
+			}
+			if removed {
+				fmt.Fprintf(out, "  [REMOVED] %s\n", filepath.Join(unitDir, name))
+			}
+		}
+	}
+	if rootDir == "/" {
+		if systemctl, err := exec.LookPath("systemctl"); err == nil {
+			_ = exec.Command(systemctl, "daemon-reload").Run()
+		}
+	}
+	return nil
+}
+
+func stopSystemdUnitsBestEffort() {
+	if systemctl, err := exec.LookPath("systemctl"); err == nil {
+		_ = exec.Command(systemctl, "disable", "--now", "labproxy.service", "labdaemon.service").Run()
+	}
 }
 
 func stopActiveVMsForPurge(paths config.Paths, out io.Writer) {
@@ -692,13 +851,13 @@ func ensureStateDir(dir string, mode os.FileMode, uid, gid int, chownFn func(str
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create directory %s: %w", dir, err)
 	}
-	if err := os.Chmod(dir, mode); err != nil {
-		return fmt.Errorf("set permissions on %s: %w", dir, err)
-	}
 	if uid >= 0 && gid >= 0 && chownFn != nil {
 		if err := chownFn(dir, uid, gid); err != nil {
 			return fmt.Errorf("set owner on %s: %w", dir, err)
 		}
+	}
+	if err := os.Chmod(dir, mode); err != nil {
+		return fmt.Errorf("set permissions on %s: %w", dir, err)
 	}
 	return nil
 }

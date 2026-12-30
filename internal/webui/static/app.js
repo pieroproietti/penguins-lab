@@ -3,7 +3,25 @@
 
   const STORAGE_LANG_KEY = "penguins_lab_lang";
   const STORAGE_TASKS_COLLAPSED_KEY = "penguins_lab_tasks_collapsed";
+  const STORAGE_TASKS_HEIGHT_KEY = "penguins_lab_tasks_height";
+  const STORAGE_AUTH_KEY = "penguins_lab_auth";
   const SUPPORTED_LOCALES = ["de", "en", "es", "fr", "it", "pl", "pt", "bg", "ru", "uk", "ja", "zh", "fa"];
+
+  const AUTH_LABELS = {
+    en: { title: "Penguins Lab — Login", user: "User name", pass: "Password", realm: "Realm", login: "Login", logout: "Logout", failed: "Login failed. Please try again." },
+    it: { title: "Penguins Lab — Accesso", user: "Nome utente", pass: "Password", realm: "Realm", login: "Accedi", logout: "Esci", failed: "Autenticazione fallita. Riprova." },
+    de: { title: "Penguins Lab — Anmeldung", user: "Benutzername", pass: "Passwort", realm: "Realm", login: "Anmelden", logout: "Abmelden", failed: "Anmeldung fehlgeschlagen." },
+    es: { title: "Penguins Lab — Iniciar sesión", user: "Usuario", pass: "Contraseña", realm: "Reino", login: "Entrar", logout: "Salir", failed: "Error de autenticación." },
+    fr: { title: "Penguins Lab — Connexion", user: "Utilisateur", pass: "Mot de passe", realm: "Royaume", login: "Connexion", logout: "Déconnexion", failed: "Échec de l'authentification." },
+    pl: { title: "Penguins Lab — Logowanie", user: "Użytkownik", pass: "Hasło", realm: "Domena", login: "Zaloguj", logout: "Wyloguj", failed: "Logowanie nie powiodło się." },
+    pt: { title: "Penguins Lab — Login", user: "Usuário", pass: "Senha", realm: "Realm", login: "Entrar", logout: "Sair", failed: "Falha na autenticação." },
+    bg: { title: "Penguins Lab — Вход", user: "Потребител", pass: "Парола", realm: "Област", login: "Вход", logout: "Изход", failed: "Неуспешно удостоверяване." },
+    ru: { title: "Penguins Lab — Вход", user: "Пользователь", pass: "Парола", realm: "Область", login: "Войти", logout: "Выйти", failed: "Ошибка аутентификации." },
+    uk: { title: "Penguins Lab — Вхід", user: "Користувач", pass: "Пароль", realm: "Область", login: "Увійти", logout: "Вийти", failed: "Помилка автентифікації." },
+    ja: { title: "Penguins Lab — ログイン", user: "ユーザー名", pass: "パスワード", realm: "レルム", login: "ログイン", logout: "ログアウト", failed: "認証に失敗しました。" },
+    zh: { title: "Penguins Lab — 登录", user: "用户名", pass: "密码", realm: "领域", login: "登录", logout: "退出", failed: "登录失败，请重试。" },
+    fa: { title: "Penguins Lab — ورود", user: "نام کاربری", pass: "گذرواژه", realm: "قلمرو", login: "ورود", logout: "خروج", failed: "احراز هویت ناموفق بود." }
+  };
 
   const FALLBACK_EN = {
     "web.page_title": "Penguins Lab — Virtual Environment",
@@ -191,11 +209,55 @@
     "web.banner.action_done": "Action '{action}' executed on VM {vmid}",
     "web.banner.destroyed": "VM {vmid} destroyed.",
     "web.banner.created": "Created VM {vmid}",
+    "web.ssh.title": "SSH Connection — VM {vmid} ({name})",
+    "web.ssh.desc": "Connect via SSH using the forwarded host port:",
+    "web.storage.panel_title": "Storage local-iso",
+    "web.storage.files_count": "{count} .iso files",
+    "web.storage.empty": "No .iso files found in ISO storage.",
+    "web.storage.col_iso": "ISO Image",
+    "web.storage.col_arch": "Arch",
+    "web.storage.col_size": "Size",
+    "web.storage.col_modified": "Modified",
+    "web.storage.col_actions": "Actions",
+    "web.storage.create_with_iso": "+ Create VM with ISO",
+    "web.storage.multi_unknown": "multi/unknown",
+    "web.ctx.node_title": "Node '{node}'",
+    "web.ctx.vm_title": "VM {vmid} ({name})",
+    "web.ctx.bulk_start": "Bulk Start",
+    "web.ctx.bulk_shutdown": "Bulk Shutdown",
+    "web.ctx.bulk_confirm_start": "Start all stopped VMs on node '{node}' ({count})?",
+    "web.ctx.bulk_confirm_shutdown": "Gracefully shut down all running VMs on node '{node}' ({count})?",
+    "web.ctx.host_shell": "Host CLI / SSH",
+    "web.ctx.host_shell_desc": "Manage node '{node}' from terminal or via SSH:",
+    "web.ctx.cdrom_iso": "CD/DVD (ISO)...",
+    "web.stop.force_confirm_title": "Force Stop VM {vmid} ({name})",
+    "web.stop.force_confirm_prompt": "Immediately terminate the QEMU process for VM {vmid} (--force)? Unsaved guest data may be lost.",
+    "web.tabs.options": "Options",
+    "web.tabs.task_history": "Task History",
+    "web.tabs.iso_storage": "ISO Storage",
+    "web.tasks.col_user": "User name",
+    "web.tasks.col_upid": "UPID",
+    "web.tasks.dblclick_hint": "Double-click a task (UPID) to open live log",
+    "web.tasks.tab_output": "Output",
+    "web.tasks.tab_status": "Status",
+    "web.tasks.stop_task": "Stop Task",
+    "web.tasks.duration": "Duration",
+    "web.tasks.status_running": "RUNNING",
+    "web.tasks.view_log": "View Task",
   };
+
+  const bootInfo = (typeof window !== "undefined" && window.Proxmox && typeof window.Proxmox === "object")
+    ? window.Proxmox
+    : {};
 
   const state = {
     lang: "en",
     i18n: FALLBACK_EN,
+    node: String(bootInfo.NodeName || "").trim(),
+    auth: {
+      username: String(bootInfo.UserName || "").trim(),
+      csrfToken: String(bootInfo.CSRFPreventionToken || "").trim(),
+    },
     host: null,
     vms: [],
     isos: [],
@@ -204,11 +266,14 @@
     selectedType: "host", // "host" | "vm"
     selectedVMID: null,
     userSelectedNode: false,
-    activeTab: "summary", // "summary" | "hardware" | "logs"
+    activeTab: "summary", // VM: "summary"|"logs"|"hardware"|"options"|"tasks"; Host: "summary"|"storage"|"tasks"
     selectedHWKey: "name",
     logsCache: null,
     autoRefreshLogs: true,
     tasksCollapsed: false,
+    selectedTaskUPID: "",
+    taskViewerTimer: null,
+    taskViewerTab: "output",
     busy: false,
     initialized: false,
     apiError: null,
@@ -239,21 +304,46 @@
     actConsole: document.getElementById("act-console"),
     actDelete: document.getElementById("act-delete"),
     taskPanel: document.getElementById("task-panel"),
+    taskResizer: document.getElementById("task-resizer"),
+    taskDrawer: document.getElementById("task-drawer"),
     taskToggle: document.getElementById("task-toggle"),
     taskChevron: document.getElementById("task-chevron"),
     taskTitle: document.getElementById("task-panel-title"),
     taskCount: document.getElementById("task-count"),
+    taskRunningBadge: document.getElementById("task-running-badge"),
+    taskDblclickHint: document.getElementById("task-dblclick-hint"),
     taskLatest: document.getElementById("task-latest"),
     taskTbody: document.getElementById("task-tbody"),
     thTaskStart: document.getElementById("th-task-start"),
     thTaskEnd: document.getElementById("th-task-end"),
     thTaskNode: document.getElementById("th-task-node"),
+    thTaskUser: document.getElementById("th-task-user"),
     thTaskDesc: document.getElementById("th-task-desc"),
+    thTaskUpid: document.getElementById("th-task-upid"),
     thTaskStatus: document.getElementById("th-task-status"),
+    ctxMenu: document.getElementById("pve-context-menu"),
+    ctxHeader: document.getElementById("pve-ctx-header"),
+    ctxList: document.getElementById("pve-ctx-list"),
     modalBackdrop: document.getElementById("modal-backdrop"),
+    modalDialog: document.getElementById("modal-dialog"),
     modalTitle: document.getElementById("modal-title"),
     modalBody: document.getElementById("modal-body"),
     modalClose: document.getElementById("modal-close"),
+    userBadge: document.getElementById("user-badge"),
+    btnLogout: document.getElementById("btn-logout"),
+    loginBackdrop: document.getElementById("login-backdrop"),
+    loginTitle: document.getElementById("login-title"),
+    lblLoginUser: document.getElementById("lbl-login-user"),
+    lblLoginPass: document.getElementById("lbl-login-pass"),
+    lblLoginRealm: document.getElementById("lbl-login-realm"),
+    lblLoginLang: document.getElementById("lbl-login-lang"),
+    formLogin: document.getElementById("form-login"),
+    loginUsername: document.getElementById("login-username"),
+    loginPassword: document.getElementById("login-password"),
+    loginRealm: document.getElementById("login-realm"),
+    loginLang: document.getElementById("login-lang"),
+    loginError: document.getElementById("login-error"),
+    btnLoginSubmit: document.getElementById("btn-login-submit"),
   };
 
   function matchSupportedLocale(raw) {
@@ -378,17 +468,38 @@
       for (const btn of els.tabsNav.querySelectorAll(".tab-btn")) {
         const tab = btn.dataset.tab;
         if (tab === "summary") btn.textContent = t("web.tabs.summary");
+        else if (tab === "logs") btn.textContent = t("web.tabs.console");
         else if (tab === "hardware") btn.textContent = t("web.tabs.hardware");
-        else if (tab === "logs") btn.textContent = t("web.tabs.logs");
+        else if (tab === "options") btn.textContent = t("web.tabs.options");
+        else if (tab === "storage") btn.textContent = t("web.tabs.iso_storage");
+        else if (tab === "tasks") btn.textContent = t("web.tabs.task_history");
       }
     }
 
     if (els.taskTitle) els.taskTitle.textContent = t("web.tasks.title");
+    if (els.taskDblclickHint) els.taskDblclickHint.textContent = t("web.tasks.dblclick_hint");
     if (els.thTaskStart) els.thTaskStart.textContent = t("web.tasks.col_start");
     if (els.thTaskEnd) els.thTaskEnd.textContent = t("web.tasks.col_end");
     if (els.thTaskNode) els.thTaskNode.textContent = t("web.tasks.col_node");
+    if (els.thTaskUser) els.thTaskUser.textContent = t("web.tasks.col_user");
     if (els.thTaskDesc) els.thTaskDesc.textContent = t("web.tasks.col_desc");
+    if (els.thTaskUpid) els.thTaskUpid.textContent = t("web.tasks.col_upid");
     if (els.thTaskStatus) els.thTaskStatus.textContent = t("web.tasks.col_status");
+
+    const al = AUTH_LABELS[state.lang] || AUTH_LABELS.en;
+    if (els.loginTitle) els.loginTitle.textContent = al.title;
+    if (els.lblLoginUser) els.lblLoginUser.textContent = al.user;
+    if (els.lblLoginPass) els.lblLoginPass.textContent = al.pass;
+    if (els.lblLoginRealm) els.lblLoginRealm.textContent = al.realm;
+    if (els.lblLoginLang) els.lblLoginLang.textContent = t("web.topbar.language");
+    if (els.btnLoginSubmit) els.btnLoginSubmit.textContent = al.login;
+    if (els.btnLogout) {
+      els.btnLogout.textContent = al.logout;
+      els.btnLogout.title = al.logout;
+    }
+    if (els.loginLang && els.loginLang.value !== state.lang) {
+      els.loginLang.value = state.lang;
+    }
 
     if (!state.host && !state.apiError && els.pills) {
       setHTMLIfChanged(els.pills, '<span class="pill pill-muted">' + esc(t("web.topbar.connecting")) + "</span>");
@@ -402,9 +513,12 @@
     if (els.langSelect && els.langSelect.value !== code) {
       els.langSelect.value = code;
     }
+    if (els.loginLang && els.loginLang.value !== code) {
+      els.loginLang.value = code;
+    }
 
     try {
-      const catalog = await apiJSON("/api/i18n/" + encodeURIComponent(code));
+      const catalog = await apiJSON("/api2/json/i18n/" + encodeURIComponent(code));
       if (catalog && typeof catalog === "object") {
         state.i18n = Object.assign({}, FALLBACK_EN, catalog);
       } else {
@@ -501,31 +615,268 @@
     }
   }
 
+  function isAuthenticated() {
+    return Boolean(state.auth && state.auth.username && state.auth.csrfToken);
+  }
+
+  function syncAuthChrome() {
+    if (els.userBadge) {
+      if (isAuthenticated()) {
+        els.userBadge.textContent = state.auth.username;
+        els.userBadge.classList.remove("hidden");
+      } else {
+        els.userBadge.textContent = "";
+        els.userBadge.classList.add("hidden");
+      }
+    }
+    if (els.btnLogout) {
+      els.btnLogout.classList.toggle("hidden", !isAuthenticated());
+    }
+  }
+
+  function loadStoredSession() {
+    if (isAuthenticated()) {
+      syncAuthChrome();
+      return;
+    }
+    try {
+      const raw = window.sessionStorage && window.sessionStorage.getItem(STORAGE_AUTH_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.username && parsed.csrfToken) {
+          state.auth.username = String(parsed.username);
+          state.auth.csrfToken = String(parsed.csrfToken);
+        }
+      }
+    } catch (_) {
+      // Ignore storage access errors
+    }
+    syncAuthChrome();
+  }
+
+  function saveAuthSession(username, ticket, csrfToken) {
+    state.auth.username = String(username || "");
+    state.auth.csrfToken = String(csrfToken || "");
+    if (ticket) {
+      const secureAttr = window.location && window.location.protocol === "https:" ? "; Secure" : "";
+      document.cookie = "PVEAuthCookie=" + encodeURIComponent(ticket) + "; Path=/; SameSite=Lax" + secureAttr;
+    }
+    try {
+      if (window.sessionStorage) {
+        window.sessionStorage.setItem(STORAGE_AUTH_KEY, JSON.stringify({
+          username: state.auth.username,
+          csrfToken: state.auth.csrfToken,
+        }));
+      }
+    } catch (_) {
+      // Ignore storage write errors
+    }
+    syncAuthChrome();
+  }
+
+  function clearAuthSession() {
+    state.auth.username = "";
+    state.auth.csrfToken = "";
+    const secureAttr = window.location && window.location.protocol === "https:" ? "; Secure" : "";
+    document.cookie = "PVEAuthCookie=; Path=/; Max-Age=0; SameSite=Lax" + secureAttr;
+    try {
+      if (window.sessionStorage) {
+        window.sessionStorage.removeItem(STORAGE_AUTH_KEY);
+      }
+    } catch (_) {
+      // Ignore storage errors
+    }
+    syncAuthChrome();
+  }
+
+  async function loadLoginDomains() {
+    if (!els.loginRealm) return;
+    try {
+      const domains = await apiJSON("/api2/json/access/domains");
+      if (Array.isArray(domains) && domains.length > 0) {
+        let optsHTML = "";
+        for (const d of domains) {
+          const sel = d.default ? " selected" : "";
+          const label = d.comment ? (d.comment + " (" + d.realm + ")") : d.realm;
+          optsHTML += '<option value="' + esc(d.realm) + '"' + sel + ">" + esc(label) + "</option>";
+        }
+        els.loginRealm.innerHTML = optsHTML;
+      }
+    } catch (_) {
+      // Keep built-in pam / lab options
+    }
+  }
+
+  function openLoginModal(errMsg) {
+    if (!els.loginBackdrop) return;
+    if (els.loginError) {
+      if (errMsg) {
+        els.loginError.textContent = errMsg;
+        els.loginError.classList.remove("hidden");
+      } else {
+        els.loginError.textContent = "";
+        els.loginError.classList.add("hidden");
+      }
+    }
+    els.loginBackdrop.classList.remove("hidden");
+    loadLoginDomains();
+    if (els.loginUsername && !els.loginUsername.value) {
+      els.loginUsername.focus();
+    } else if (els.loginPassword) {
+      els.loginPassword.focus();
+    }
+  }
+
+  function closeLoginModal() {
+    if (els.loginBackdrop) {
+      els.loginBackdrop.classList.add("hidden");
+    }
+    if (els.loginPassword) {
+      els.loginPassword.value = "";
+    }
+    if (els.loginError) {
+      els.loginError.textContent = "";
+      els.loginError.classList.add("hidden");
+    }
+  }
+
   async function apiJSON(url, opts) {
+    const reqOpts = Object.assign({ cache: "no-store", credentials: "same-origin" }, opts || {});
+    const method = String(reqOpts.method || "GET").toUpperCase();
+    const headers = Object.assign({}, reqOpts.headers || {});
+    if (method !== "GET" && method !== "HEAD" && state.auth.csrfToken && url !== "/api2/json/access/ticket") {
+      headers.CSRFPreventionToken = state.auth.csrfToken;
+    }
+    reqOpts.headers = headers;
+
     let res;
     try {
-      res = await fetch(url, Object.assign({ cache: "no-store" }, opts || {}));
+      res = await fetch(url, reqOpts);
     } catch (netErr) {
       const msg = netErr && netErr.message ? netErr.message : String(netErr);
       throw new Error("Connection failed to " + url + " (" + msg + ")");
     }
     const raw = await res.text();
-    let data = {};
+    let payload = {};
     if (raw && raw.trim() !== "") {
       try {
-        data = JSON.parse(raw);
+        payload = JSON.parse(raw);
       } catch (parseErr) {
         if (res.ok) {
           throw new Error("Invalid JSON from " + url + ": " + parseErr.message);
         }
       }
     }
-    if (!res.ok) {
-      const err = new Error((data && data.error) || ("HTTP " + res.status + " on " + url));
-      if (data && data.task) err.task = data.task;
-      throw err;
+
+    if (res.status === 401 && url !== "/api2/json/access/ticket") {
+      clearAuthSession();
+      openLoginModal("");
+      const authErr = new Error((payload && payload.message) || "Authentication required");
+      authErr.unauthorized = true;
+      throw authErr;
     }
-    return data;
+
+    if (!res.ok) {
+      let msg = (payload && (payload.message || payload.error)) || ("HTTP " + res.status + " on " + url);
+      if (payload && payload.errors && typeof payload.errors === "object") {
+        const details = Object.entries(payload.errors).map(([k, v]) => k + ": " + v).join("; ");
+        if (details) msg += " (" + details + ")";
+      }
+      throw new Error(msg);
+    }
+
+    if (payload && Object.prototype.hasOwnProperty.call(payload, "data")) {
+      return payload.data;
+    }
+    return payload;
+  }
+
+  function activeNodeName() {
+    if (state.node) return state.node;
+    if (state.host && state.host.node) return state.host.node;
+    if (state.host && state.host.hostname) return state.host.hostname;
+    return "localhost";
+  }
+
+  async function ensureNodeName() {
+    if (state.node) return state.node;
+    const nodes = await apiJSON("/api2/json/nodes");
+    if (Array.isArray(nodes) && nodes.length > 0) {
+      const localNode = nodes.find((n) => n.local) || nodes[0];
+      if (localNode && localNode.node) {
+        state.node = String(localNode.node);
+        return state.node;
+      }
+    }
+    state.node = "localhost";
+    return state.node;
+  }
+
+  function formatTaskDescription(tk) {
+    if (tk.description) return tk.description;
+    const idLabel = tk.id ? ("VM " + String(tk.id).padStart(2, "0") + " - ") : "";
+    const map = {
+      qmcreate: "Create",
+      qmstart: "Start",
+      qmstop: "Stop",
+      qmshutdown: "Shutdown",
+      qmreboot: "Reboot",
+      qmdestroy: "Destroy",
+      qmconfig: "Configure",
+    };
+    return idLabel + (map[tk.type] || tk.type || "Task");
+  }
+
+  function normalizeTaskEntry(tk) {
+    if (!tk || typeof tk !== "object") return tk;
+    const rawSt = String(tk.status || "").trim();
+    const upperSt = rawSt.toUpperCase();
+    const isRunning = upperSt === "RUNNING" || (!tk.endtime && upperSt === "");
+    const isOK = !isRunning && (upperSt === "OK" || upperSt === "");
+    const isError = !isRunning && !isOK;
+    return Object.assign({}, tk, {
+      target_id: tk.id || "",
+      id: tk.upid || tk.id,
+      upid: tk.upid || "",
+      isRunning: isRunning,
+      ok: isOK,
+      isError: isError,
+      status: isRunning ? "RUNNING" : (rawSt || "OK"),
+      description: formatTaskDescription(tk),
+    });
+  }
+
+  async function waitForUPID(upid) {
+    if (!upid || typeof upid !== "string" || !upid.startsWith("UPID:")) {
+      return "";
+    }
+    const node = await ensureNodeName();
+    const encUPID = encodeURIComponent(upid);
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline) {
+      const st = await apiJSON("/api2/json/nodes/" + encodeURIComponent(node) + "/tasks/" + encUPID + "/status");
+      if (st && st.status === "stopped") {
+        let logOut = "";
+        try {
+          const lines = await apiJSON("/api2/json/nodes/" + encodeURIComponent(node) + "/tasks/" + encUPID + "/log?start=0&limit=200");
+          if (Array.isArray(lines)) {
+            logOut = lines
+              .map((l) => l.t || "")
+              .filter((line) => line && line !== "TASK OK" && !line.startsWith("TASK ERROR:"))
+              .join("\n")
+              .trim();
+          }
+        } catch (_) {
+          // Ignore log fetch error
+        }
+        if (st.exitstatus && st.exitstatus !== "OK") {
+          throw new Error(st.exitstatus);
+        }
+        return logOut;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    }
+    throw new Error("Timed out waiting for task " + upid);
   }
 
   function setHTMLIfChanged(el, html) {
@@ -660,17 +1011,30 @@
   }
 
   async function refreshAll(silent) {
+    if (!isAuthenticated()) {
+      openLoginModal("");
+      return;
+    }
     try {
+      const node = await ensureNodeName();
+      const encNode = encodeURIComponent(node);
       const [hostRes, vmsRes, isosRes, tasksRes] = await Promise.allSettled([
-        apiJSON("/api/host"),
-        apiJSON("/api/vms"),
-        apiJSON("/api/isos"),
-        apiJSON("/api/tasks"),
+        apiJSON("/api2/json/nodes/" + encNode + "/status"),
+        apiJSON("/api2/json/nodes/" + encNode + "/qemu"),
+        apiJSON("/api2/json/nodes/" + encNode + "/storage/local-iso/content"),
+        apiJSON("/api2/json/nodes/" + encNode + "/tasks?source=all&limit=50"),
       ]);
+
+      for (const r of [hostRes, vmsRes, isosRes, tasksRes]) {
+        if (r.status === "rejected" && r.reason && r.reason.unauthorized) {
+          return;
+        }
+      }
 
       const errs = [];
       if (hostRes.status === "fulfilled" && hostRes.value && typeof hostRes.value === "object") {
         state.host = hostRes.value;
+        if (state.host.node) state.node = state.host.node;
       } else if (hostRes.status === "rejected") {
         errs.push(hostRes.reason.message || String(hostRes.reason));
       }
@@ -689,7 +1053,7 @@
       }
 
       if (tasksRes.status === "fulfilled" && Array.isArray(tasksRes.value)) {
-        state.tasks = tasksRes.value;
+        state.tasks = tasksRes.value.map(normalizeTaskEntry);
       }
 
       if (errs.length > 0) {
@@ -743,7 +1107,8 @@
     const vm = currentVM();
     if (!vm) return;
     try {
-      state.logsCache = await apiJSON("/api/vms/" + vm.vmid_formatted + "/logs?lines=350");
+      const node = encodeURIComponent(activeNodeName());
+      state.logsCache = await apiJSON("/api2/json/nodes/" + node + "/qemu/" + vm.vmid_formatted + "/serial-log?lines=350");
     } catch (err) {
       state.logsCache = { exists: false, content: t("web.err.read_logs", { err: err.message }) };
     }
@@ -816,7 +1181,24 @@
     setHTMLIfChanged(els.tree, html);
   }
 
-  // 3. Main Panel Header & 3 Sub-Nav Tabs (Summary, Hardware, Logs)
+  function syncContextTabs(scope) {
+    if (!els.tabsNav) return;
+    const allowedVM = ["summary", "logs", "hardware", "options", "tasks"];
+    const allowedHost = ["summary", "storage", "tasks"];
+    const allowed = scope === "vm" ? allowedVM : allowedHost;
+    if (allowed.indexOf(state.activeTab) === -1) {
+      state.activeTab = "summary";
+    }
+    els.tabsNav.classList.remove("hidden");
+    for (const btn of els.tabsNav.querySelectorAll(".tab-btn")) {
+      const btnScope = btn.dataset.scope || "";
+      const visible = !btnScope || btnScope === scope;
+      btn.classList.toggle("hidden", !visible);
+      btn.classList.toggle("active", visible && btn.dataset.tab === state.activeTab);
+    }
+  }
+
+  // 3. Main Panel Header & Contextual Sub-Nav Tabs (PVE Node / VM Config)
   function renderToolbarAndTabs() {
     const vm = currentVM();
     if (state.selectedType === "vm" && vm) {
@@ -858,10 +1240,7 @@
         : t("web.toolbar.connect_stopped_title");
       els.actDelete.disabled = state.busy;
 
-      els.tabsNav.classList.remove("hidden");
-      for (const btn of els.tabsNav.querySelectorAll(".tab-btn")) {
-        btn.classList.toggle("active", btn.dataset.tab === state.activeTab);
-      }
+      syncContextTabs("vm");
       return;
     }
 
@@ -872,7 +1251,7 @@
     els.actStopCaret.disabled = true;
     els.actConsole.disabled = true;
     els.actDelete.disabled = true;
-    els.tabsNav.classList.add("hidden");
+    syncContextTabs("host");
 
     const h = state.host;
     setHTMLIfChanged(
@@ -887,14 +1266,24 @@
       if (!vm) return;
       if (state.activeTab === "hardware") {
         renderVMHardware(vm);
+      } else if (state.activeTab === "options") {
+        renderVMOptions(vm);
       } else if (state.activeTab === "logs") {
         renderVMLogs(vm);
+      } else if (state.activeTab === "tasks") {
+        renderTaskHistoryPanel(vm);
       } else {
         renderVMSummary(vm);
       }
       return;
     }
-    renderHostView();
+    if (state.activeTab === "storage") {
+      renderHostStorageView();
+    } else if (state.activeTab === "tasks") {
+      renderTaskHistoryPanel(null);
+    } else {
+      renderHostView();
+    }
   }
 
   function renderHostView() {
@@ -1303,17 +1692,16 @@
     renderToolbarAndTabs();
     renderContent();
     try {
-      const res = await apiJSON("/api/vms/" + vm.vmid_formatted + "/cdrom/eject", {
-        method: "POST",
+      const node = encodeURIComponent(activeNodeName());
+      await apiJSON("/api2/json/nodes/" + node + "/qemu/" + vm.vmid_formatted + "/config", {
+        method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: "{}",
+        body: JSON.stringify({ ide2: "none" }),
       });
-      if (res && res.task) pushLocalTask(res.task);
       state.vmISOSelection[vm.vmid] = { value: "", dirty: false, promise: null };
       showBanner(t("web.banner.iso_ejected", { vmid: vm.vmid_formatted }), false);
       await refreshAll(true);
     } catch (err) {
-      if (err && err.task) pushLocalTask(err.task);
       showBanner(t("web.err.eject_iso", { vmid: vm.vmid_formatted, err: err.message }), true);
     } finally {
       state.busy = false;
@@ -1444,17 +1832,17 @@
       renderToolbarAndTabs();
       renderContent();
       try {
-        const res = await apiJSON("/api/vms/" + vm.vmid_formatted, {
-          method: "PATCH",
+        const node = encodeURIComponent(activeNodeName());
+        await apiJSON("/api2/json/nodes/" + node + "/qemu/" + vm.vmid_formatted + "/config", {
+          method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
-        if (res && res.task) pushLocalTask(res.task);
         if (hwKey === "name") {
-          const savedName = (res && res.vm && res.vm.name) || payload.name || ("vm-" + vm.vmid_formatted);
+          const savedName = payload.name || ("vm-" + vm.vmid_formatted);
           showBanner(t("web.banner.renamed", { vmid: vm.vmid_formatted, name: savedName }), false);
         } else if (hwKey === "iso") {
-          const savedISO = normalizeISOValue((res && res.vm && res.vm.iso) !== undefined ? res.vm.iso : payload.iso, state.isos);
+          const savedISO = normalizeISOValue(payload.iso, state.isos);
           state.vmISOSelection[vm.vmid] = { value: savedISO, dirty: false, promise: null };
           showBanner(
             savedISO
@@ -1467,7 +1855,6 @@
         }
         await refreshAll(true);
       } catch (err) {
-        if (err && err.task) pushLocalTask(err.task);
         showBanner(
           hwKey === "iso"
             ? t("web.err.save_iso", { vmid: vm.vmid_formatted, err: err.message })
@@ -1525,11 +1912,298 @@
     }
   }
 
-  // 4. Bottom Collapsible Task Panel
+  // Host ISO Storage View (PVE Storage Browser for local-iso)
+  function renderHostStorageView() {
+    const isos = Array.isArray(state.isos) ? state.isos : [];
+    let bodyHTML = "";
+    if (isos.length === 0) {
+      bodyHTML =
+        '<tr><td colspan="5" style="color:var(--text-muted);font-style:italic;">' +
+          esc(t("web.storage.empty")) +
+        "</td></tr>";
+    } else {
+      for (const iso of isos) {
+        const archHint = iso.arch_hint || "";
+        const archBadge = archHint
+          ? '<span class="pill pill-blue mono">' + esc(archHint) + "</span>"
+          : '<span class="pill pill-muted">' + esc(t("web.storage.multi_unknown")) + "</span>";
+        const modStr = iso.ctime ? formatTimestamp(iso.ctime) : (iso.mod_time || "-");
+        bodyHTML +=
+          "<tr>" +
+            '<td class="mono"><strong>' + esc(iso.name || iso.rel_path) + "</strong></td>" +
+            "<td>" + archBadge + "</td>" +
+            '<td class="mono">' + esc(iso.size_human || formatBytes(iso.size_bytes || iso.size || 0)) + "</td>" +
+            '<td class="mono">' + esc(modStr) + "</td>" +
+            "<td>" +
+              '<button type="button" class="btn btn-sm btn-primary" data-create-with-iso="' + esc(iso.rel_path) + '" data-iso-arch="' + esc(archHint) + '">' +
+                esc(t("web.storage.create_with_iso")) +
+              "</button>" +
+            "</td>" +
+          "</tr>";
+      }
+    }
+
+    setContentView(
+      "host-storage:" + state.lang,
+      '<div class="panel">' +
+        '<div class="panel-header">' +
+          '<span>' + esc(t("web.storage.panel_title")) + "</span>" +
+          '<span class="panel-header-meta">' + esc(t("web.storage.files_count", { count: isos.length })) + "</span>" +
+        "</div>" +
+        '<table class="pve-table">' +
+          "<thead><tr>" +
+            "<th>" + esc(t("web.storage.col_iso")) + "</th>" +
+            "<th>" + esc(t("web.storage.col_arch")) + "</th>" +
+            "<th>" + esc(t("web.storage.col_size")) + "</th>" +
+            "<th>" + esc(t("web.storage.col_modified")) + "</th>" +
+            "<th>" + esc(t("web.storage.col_actions")) + "</th>" +
+          "</tr></thead>" +
+          "<tbody>" + bodyHTML + "</tbody>" +
+        "</table>" +
+      "</div>"
+    );
+  }
+
+  // VM Options Tab (PVE.qemu.Options style: Name, Boot Order, SSH Port, Architecture/QEMU)
+  function renderVMOptions(vm) {
+    const bootSpec = vm.boot || "order=ide2;scsi0";
+    const bootHuman = bootSpec.indexOf("scsi0;ide2") !== -1
+      ? t("web.hw.boot_disk_first")
+      : t("web.hw.boot_iso_first");
+    const sshHost = vm.ssh_bind && vm.ssh_bind !== "0.0.0.0" ? vm.ssh_bind : "127.0.0.1";
+    const cfgLabel = vm.config_file || ("qemu-server/" + vm.vmid + ".conf");
+
+    const rows = [
+      { key: "name", live: true, canEdit: true, label: t("web.vm.field_name"), value: vm.name },
+      { key: "bios", live: false, canEdit: true, label: t("web.hw.boot_order"), value: bootHuman },
+      { key: "net0", live: false, canEdit: true, label: t("web.vm.ssh_port"), value: sshHost + ":" + vm.ssh_port + " → :22" },
+      { key: "", live: false, canEdit: false, label: t("web.vm.field_arch_profile"), value: vm.arch + " / " + (vm.profile || vm.name) + " (" + vm.accel + ")" },
+      { key: "", live: false, canEdit: false, label: t("web.vm.field_qemu_bin"), value: vm.qemu_bin || "-" },
+    ];
+
+    let rowsHTML = "";
+    for (const r of rows) {
+      const editableNow = Boolean(r.canEdit && (!vm.running || r.live));
+      const editBtn = r.canEdit
+        ? '<button type="button" class="btn btn-sm" data-opt-edit="' + esc(r.key) + '"' + (editableNow && !state.busy ? "" : " disabled") + ">" + esc(t("web.hw.edit")) + "</button>"
+        : "";
+      rowsHTML +=
+        '<tr class="' + (editableNow ? "hw-row-editable" : "") + '" data-opt-row="' + esc(r.key) + '" data-opt-editable="' + (editableNow ? "1" : "0") + '">' +
+          '<td class="kv-key">' + esc(r.label) + "</td>" +
+          '<td class="mono"><div class="hw-val-cell"><span>' + esc(r.value) + "</span>" + editBtn + "</div></td>" +
+        "</tr>";
+    }
+
+    const hintText = vm.running ? t("web.hw.live_cdrom_hint") : t("web.hw.edit_hint");
+    const changed = setContentView(
+      "vm-options:" + vm.vmid + ":" + state.lang,
+      '<div class="panel">' +
+        '<div class="panel-header">' +
+          '<span>' + esc(t("web.tabs.options")) + " — VM " + esc(vm.vmid_formatted) + "</span>" +
+          '<span class="panel-header-meta mono">' + esc(cfgLabel) + "</span>" +
+        "</div>" +
+        '<div class="hw-toolbar">' +
+          '<span class="panel-header-meta">' + esc(hintText) + "</span>" +
+        "</div>" +
+        '<table class="pve-table"><tbody id="opt-tbody">' + rowsHTML + "</tbody></table>" +
+      "</div>"
+    );
+
+    if (changed) {
+      const tbody = document.getElementById("opt-tbody");
+      if (tbody) {
+        tbody.addEventListener("click", (ev) => {
+          const btn = ev.target.closest("[data-opt-edit]");
+          if (!btn) return;
+          const key = btn.getAttribute("data-opt-edit");
+          const cur = currentVM();
+          if (cur && key && (!cur.running || key === "name")) {
+            openHardwareEditModal(cur, key);
+          }
+        });
+        tbody.addEventListener("dblclick", (ev) => {
+          const tr = ev.target.closest("[data-opt-row]");
+          if (!tr || tr.getAttribute("data-opt-editable") !== "1") return;
+          const key = tr.getAttribute("data-opt-row");
+          const cur = currentVM();
+          if (cur && key && (!cur.running || key === "name")) {
+            openHardwareEditModal(cur, key);
+          }
+        });
+      }
+    }
+  }
+
+  function formatTaskUser(tk) {
+    const u = String((tk && tk.user) || "-");
+    if (tk && tk.tokenid) {
+      return u + "!" + tk.tokenid;
+    }
+    return u;
+  }
+
+  function formatTaskStatusCellHTML(tk) {
+    if (tk.isRunning) {
+      return '<span class="task-running"><span class="task-spinner"></span>' + esc(t("web.tasks.status_running")) + "</span>";
+    }
+    if (tk.ok) {
+      return '<span class="task-ok">OK</span>';
+    }
+    return '<span class="task-err">' + esc(tk.status || "ERROR") + "</span>";
+  }
+
+  function buildTaskRowsHTML(list) {
+    if (!Array.isArray(list) || list.length === 0) {
+      return (
+        '<tr><td colspan="8" style="color:var(--text-muted);font-style:italic;cursor:default;">' +
+          esc(t("web.tasks.empty")) +
+        "</td></tr>"
+      );
+    }
+    let rows = "";
+    for (let i = 0; i < list.length; i++) {
+      const tk = list[i];
+      const upidKey = String(tk.upid || tk.id || "");
+      const isSel = Boolean(state.selectedTaskUPID && upidKey && state.selectedTaskUPID === upidKey);
+      let rowCls = "";
+      if (tk.isError) rowCls += " task-row-error";
+      if (isSel) rowCls += " selected";
+      const endHTML = tk.isRunning
+        ? '<span class="task-running"><span class="task-spinner"></span></span>'
+        : esc(formatTimestamp(tk.endtime));
+
+      rows +=
+        '<tr class="' + rowCls.trim() + '" data-task-upid="' + esc(upidKey) + '" tabindex="0">' +
+          '<td class="mono">' + esc(formatTimestamp(tk.starttime)) + "</td>" +
+          '<td class="mono">' + endHTML + "</td>" +
+          '<td class="mono">' + esc(tk.node || "-") + "</td>" +
+          '<td class="mono">' + esc(formatTaskUser(tk)) + "</td>" +
+          "<td>" + esc(tk.description || tk.action) + "</td>" +
+          '<td class="mono task-upid-cell" title="' + esc(tk.upid || "") + '">' + esc(tk.upid || "-") + "</td>" +
+          '<td class="mono">' + formatTaskStatusCellHTML(tk) + "</td>" +
+          '<td class="task-act-col">' +
+            '<button type="button" class="task-view-btn" data-view-task="' + esc(upidKey) + '" title="' + esc(t("web.tasks.view_log")) + '" aria-label="' + esc(t("web.tasks.view_log")) + '">▸</button>' +
+          "</td>" +
+        "</tr>";
+    }
+    return rows;
+  }
+
+  function findTaskByKey(upidKey) {
+    if (!upidKey) return null;
+    return state.tasks.find((x) => String(x.upid || x.id || "") === String(upidKey)) || null;
+  }
+
+  function bindTaskTableEvents(tbodyEl) {
+    if (!tbodyEl || tbodyEl._taskEventsBound) return;
+    tbodyEl._taskEventsBound = true;
+
+    tbodyEl.addEventListener("click", (ev) => {
+      const viewBtn = ev.target.closest("[data-view-task]");
+      if (viewBtn) {
+        ev.stopPropagation();
+        const key = viewBtn.getAttribute("data-view-task");
+        const tk = findTaskByKey(key);
+        if (tk) {
+          state.selectedTaskUPID = key;
+          renderTasks();
+          if (state.activeTab === "tasks") renderContent();
+          openTaskDetailModal(tk);
+        }
+        return;
+      }
+      const tr = ev.target.closest("[data-task-upid]");
+      if (!tr) return;
+      const key = tr.getAttribute("data-task-upid") || "";
+      if (key) {
+        state.selectedTaskUPID = key;
+        renderTasks();
+        if (state.activeTab === "tasks") renderContent();
+      }
+    });
+
+    tbodyEl.addEventListener("dblclick", (ev) => {
+      const tr = ev.target.closest("[data-task-upid]");
+      if (!tr) return;
+      const key = tr.getAttribute("data-task-upid") || "";
+      const tk = findTaskByKey(key);
+      if (tk) {
+        state.selectedTaskUPID = key;
+        openTaskDetailModal(tk);
+      }
+    });
+
+    tbodyEl.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Enter") return;
+      const tr = ev.target.closest("[data-task-upid]");
+      if (!tr) return;
+      const key = tr.getAttribute("data-task-upid") || "";
+      const tk = findTaskByKey(key);
+      if (tk) {
+        ev.preventDefault();
+        openTaskDetailModal(tk);
+      }
+    });
+  }
+
+  // Contextual Task History Tab (for either a specific VM or the whole Host Node)
+  function renderTaskHistoryPanel(vm) {
+    const allTasks = Array.isArray(state.tasks) ? state.tasks : [];
+    const filtered = vm
+      ? allTasks.filter((tk) => {
+          const rawTarget = String(tk.target_id || "");
+          return rawTarget === String(vm.vmid) || rawTarget === String(vm.vmid_formatted) || Number(rawTarget) === vm.vmid;
+        })
+      : allTasks;
+
+    const titleText = vm
+      ? (t("web.tabs.task_history") + " — VM " + vm.vmid_formatted + " (" + vm.name + ")")
+      : (t("web.tabs.task_history") + " — " + activeNodeName());
+
+    setContentView(
+      "task-history:" + (vm ? vm.vmid : "host") + ":" + state.lang,
+      '<div class="panel">' +
+        '<div class="panel-header">' +
+          "<span>" + esc(titleText) + "</span>" +
+          '<span class="panel-header-meta">' + esc(t("web.tasks.dblclick_hint")) + "</span>" +
+        "</div>" +
+        '<table class="pve-table task-table">' +
+          "<thead><tr>" +
+            "<th>" + esc(t("web.tasks.col_start")) + "</th>" +
+            "<th>" + esc(t("web.tasks.col_end")) + "</th>" +
+            "<th>" + esc(t("web.tasks.col_node")) + "</th>" +
+            "<th>" + esc(t("web.tasks.col_user")) + "</th>" +
+            "<th>" + esc(t("web.tasks.col_desc")) + "</th>" +
+            "<th>" + esc(t("web.tasks.col_upid")) + "</th>" +
+            "<th>" + esc(t("web.tasks.col_status")) + "</th>" +
+            '<th class="task-act-col"></th>' +
+          "</tr></thead>" +
+          '<tbody id="content-task-tbody">' + buildTaskRowsHTML(filtered) + "</tbody>" +
+        "</table>" +
+      "</div>"
+    );
+
+    bindTaskTableEvents(document.getElementById("content-task-tbody"));
+  }
+
+  // 4. Bottom Collapsible & Resizable Task Panel (PVE.dc.Tasks)
   function renderTasks() {
     const list = Array.isArray(state.tasks) ? state.tasks : [];
     if (els.taskCount) {
       els.taskCount.textContent = String(list.length);
+    }
+
+    const runningCount = list.filter((tk) => tk.isRunning).length;
+    if (els.taskRunningBadge) {
+      if (runningCount > 0) {
+        els.taskRunningBadge.classList.remove("hidden");
+        setHTMLIfChanged(
+          els.taskRunningBadge,
+          '<span class="task-spinner"></span> ' + runningCount + " " + esc(t("web.tasks.status_running"))
+        );
+      } else {
+        els.taskRunningBadge.classList.add("hidden");
+      }
     }
 
     if (els.taskLatest) {
@@ -1537,57 +2211,190 @@
         setHTMLIfChanged(els.taskLatest, "");
       } else {
         const latest = list[0];
-        const stCls = latest.ok ? "task-ok" : "task-err";
-        const stTxt = latest.ok ? "OK" : latest.status;
         setHTMLIfChanged(
           els.taskLatest,
-          '<span>' + esc(latest.description) + ': </span><span class="' + stCls + '">' + esc(stTxt) + "</span>"
+          "<span>" + esc(latest.description) + ": </span>" + formatTaskStatusCellHTML(latest)
         );
       }
     }
 
     if (!els.taskTbody) return;
-    if (list.length === 0) {
-      setHTMLIfChanged(
-        els.taskTbody,
-        '<tr><td colspan="5" style="color:var(--text-muted);font-style:italic;cursor:default;">' +
-          esc(t("web.tasks.empty")) +
-        "</td></tr>"
-      );
-      return;
-    }
-
-    let rows = "";
-    for (let i = 0; i < list.length; i++) {
-      const tk = list[i];
-      const stCls = tk.ok ? "task-ok" : "task-err";
-      rows +=
-        '<tr data-task-idx="' + i + '">' +
-          '<td class="mono">' + esc(formatTimestamp(tk.starttime)) + "</td>" +
-          '<td class="mono">' + esc(formatTimestamp(tk.endtime)) + "</td>" +
-          '<td class="mono">' + esc(tk.node || "-") + "</td>" +
-          "<td>" + esc(tk.description || tk.action) + "</td>" +
-          '<td class="mono ' + stCls + '">' + esc(tk.status || (tk.ok ? "OK" : "ERROR")) + "</td>" +
-        "</tr>";
-    }
-    setHTMLIfChanged(els.taskTbody, rows);
+    setHTMLIfChanged(els.taskTbody, buildTaskRowsHTML(list));
   }
 
-  function openTaskDetailModal(task) {
+  function stopTaskViewerPolling() {
+    if (state.taskViewerTimer) {
+      clearInterval(state.taskViewerTimer);
+      state.taskViewerTimer = null;
+    }
+  }
+
+  function formatDurationSec(startSec, endSec) {
+    if (!startSec) return "-";
+    const end = endSec ? Number(endSec) : Math.floor(Date.now() / 1000);
+    const diff = Math.max(0, end - Number(startSec));
+    if (diff < 60) return diff + "s";
+    return formatUptime(diff);
+  }
+
+  // Proxmox.window.TaskViewer: Output | Status tabs, live 1s log tailing while running, and Stop Task button
+  async function openTaskDetailModal(task) {
     if (!task) return;
-    const out = task.output ? task.output : task.status;
+    stopTaskViewerPolling();
+    state.taskViewerTab = "output";
+
+    const nodeName = task.node || activeNodeName();
+    const encNode = encodeURIComponent(nodeName);
+    const upid = task.upid || "";
+
+    let liveStatus = task.isRunning ? "running" : "stopped";
+    let exitStatus = task.isRunning ? "" : (task.status || "OK");
+    let endTime = task.endtime || 0;
+    let logText = task.output || "";
+
     openModal(
-      t("web.tasks.detail_title", { desc: task.description || task.action }),
-      '<div class="status-list" style="border:1px solid var(--border);margin-bottom:10px;">' +
-        '<div class="status-row"><div class="status-key">' + esc(t("web.tasks.col_node")) + '</div><div class="status-val mono">' + esc(task.node || "-") + "</div></div>" +
-        '<div class="status-row"><div class="status-key">' + esc(t("web.tasks.col_start")) + '</div><div class="status-val mono">' + esc(formatTimestamp(task.starttime)) + "</div></div>" +
-        '<div class="status-row"><div class="status-key">' + esc(t("web.tasks.col_end")) + '</div><div class="status-val mono">' + esc(formatTimestamp(task.endtime)) + "</div></div>" +
-        '<div class="status-row"><div class="status-key">' + esc(t("web.tasks.col_status")) + '</div><div class="status-val mono ' + (task.ok ? "task-ok" : "task-err") + '">' + esc(task.status) + "</div></div>" +
+      t("web.tasks.detail_title", { desc: task.description || task.type || "Task" }),
+      '<div class="modal-subtabs">' +
+        '<div class="modal-subtabs-left">' +
+          '<button type="button" class="btn btn-sm btn-primary" id="tv-tab-output">' + esc(t("web.tasks.tab_output")) + "</button>" +
+          '<button type="button" class="btn btn-sm" id="tv-tab-status">' + esc(t("web.tasks.tab_status")) + "</button>" +
+        "</div>" +
+        '<div style="display:flex;align-items:center;gap:8px;">' +
+          '<span id="tv-live-pill"></span>' +
+          (upid ? '<button type="button" class="btn btn-sm btn-danger" id="tv-btn-stop" disabled>■ ' + esc(t("web.tasks.stop_task")) + "</button>" : "") +
+        "</div>" +
       "</div>" +
-      (out ? '<pre class="log-pre" style="min-height:110px;max-height:240px;border:1px solid var(--border);">' + esc(out) + "</pre>" : "") +
-      '<div class="modal-actions"><button type="button" class="btn" id="modal-cancel">' + esc(t("web.common.close")) + "</button></div>"
+      '<div id="tv-pane-output">' +
+        '<pre class="log-pre" id="tv-log-pre" style="min-height:220px;max-height:360px;border:1px solid var(--border);">' + esc(t("web.common.loading")) + "</pre>" +
+      "</div>" +
+      '<div id="tv-pane-status" class="hidden">' +
+        '<div class="status-list" id="tv-status-grid" style="border:1px solid var(--border);"></div>' +
+      "</div>" +
+      '<div class="modal-actions"><button type="button" class="btn" id="modal-cancel">' + esc(t("web.common.close")) + "</button></div>",
+      true
     );
+
+    const tabOutBtn = document.getElementById("tv-tab-output");
+    const tabStBtn = document.getElementById("tv-tab-status");
+    const paneOut = document.getElementById("tv-pane-output");
+    const paneSt = document.getElementById("tv-pane-status");
+    const logPre = document.getElementById("tv-log-pre");
+    const statusGrid = document.getElementById("tv-status-grid");
+    const livePill = document.getElementById("tv-live-pill");
+    const stopBtn = document.getElementById("tv-btn-stop");
+
+    const switchViewerTab = (which) => {
+      state.taskViewerTab = which;
+      const isOut = which === "output";
+      if (paneOut) paneOut.classList.toggle("hidden", !isOut);
+      if (paneSt) paneSt.classList.toggle("hidden", isOut);
+      if (tabOutBtn) tabOutBtn.classList.toggle("btn-primary", isOut);
+      if (tabStBtn) tabStBtn.classList.toggle("btn-primary", !isOut);
+    };
+
+    if (tabOutBtn) tabOutBtn.addEventListener("click", () => switchViewerTab("output"));
+    if (tabStBtn) tabStBtn.addEventListener("click", () => switchViewerTab("status"));
     document.getElementById("modal-cancel").addEventListener("click", closeModal);
+
+    if (stopBtn && upid) {
+      stopBtn.addEventListener("click", async () => {
+        stopBtn.disabled = true;
+        try {
+          await apiJSON("/api2/json/nodes/" + encNode + "/tasks/" + encodeURIComponent(upid), { method: "DELETE" });
+        } catch (err) {
+          showBanner(err.message, true);
+        }
+      });
+    }
+
+    const renderViewerState = () => {
+      if (!document.getElementById("tv-log-pre")) {
+        stopTaskViewerPolling();
+        return;
+      }
+      const isRunningNow = liveStatus === "running";
+      if (stopBtn) stopBtn.disabled = !isRunningNow;
+
+      if (livePill) {
+        if (isRunningNow) {
+          setHTMLIfChanged(livePill, '<span class="task-running"><span class="task-spinner"></span>' + esc(t("web.tasks.status_running")) + "</span>");
+        } else if (exitStatus === "OK") {
+          setHTMLIfChanged(livePill, '<span class="pill pill-green">OK</span>');
+        } else {
+          setHTMLIfChanged(livePill, '<span class="pill pill-red">' + esc(exitStatus || "ERROR") + "</span>");
+        }
+      }
+
+      const displayLog = logText || (isRunningNow ? t("web.common.loading") : (exitStatus || "OK"));
+      if (logPre && logPre.textContent !== displayLog) {
+        logPre.textContent = displayLog;
+        logPre.scrollTop = logPre.scrollHeight;
+      }
+
+      if (statusGrid) {
+        const statusSummary = isRunningNow ? t("web.tasks.status_running") : ("stopped: " + (exitStatus || "OK"));
+        const stCls = isRunningNow ? "task-running" : (exitStatus === "OK" ? "task-ok" : "task-err");
+        const upidRow = upid
+          ? '<div class="status-row"><div class="status-key">' + esc(t("web.tasks.col_upid")) + '</div><div class="status-val">' +
+              '<div class="inline-copy-box"><code class="mono">' + esc(upid) + '</code>' +
+              '<button type="button" class="btn btn-sm" id="tv-copy-upid">' + esc(t("web.common.copy")) + "</button></div>" +
+            "</div></div>"
+          : "";
+        const changed = setHTMLIfChanged(
+          statusGrid,
+          '<div class="status-row"><div class="status-key">' + esc(t("web.tasks.col_status")) + '</div><div class="status-val mono ' + stCls + '">' + esc(statusSummary) + "</div></div>" +
+          '<div class="status-row"><div class="status-key">' + esc(t("web.tasks.col_desc")) + '</div><div class="status-val">' + esc(task.description || task.type || "-") + "</div></div>" +
+          '<div class="status-row"><div class="status-key">' + esc(t("web.tasks.col_user")) + '</div><div class="status-val mono">' + esc(formatTaskUser(task)) + "</div></div>" +
+          '<div class="status-row"><div class="status-key">' + esc(t("web.tasks.col_node")) + '</div><div class="status-val mono">' + esc(nodeName) + "</div></div>" +
+          '<div class="status-row"><div class="status-key">' + esc(t("web.tasks.col_start")) + '</div><div class="status-val mono">' + esc(formatTimestamp(task.starttime)) + "</div></div>" +
+          '<div class="status-row"><div class="status-key">' + esc(t("web.tasks.col_end")) + '</div><div class="status-val mono">' + esc(isRunningNow ? "-" : formatTimestamp(endTime)) + "</div></div>" +
+          '<div class="status-row"><div class="status-key">' + esc(t("web.tasks.duration")) + '</div><div class="status-val mono">' + esc(formatDurationSec(task.starttime, isRunningNow ? 0 : endTime)) + "</div></div>" +
+          upidRow
+        );
+        if (changed) {
+          const copyBtn = document.getElementById("tv-copy-upid");
+          if (copyBtn) copyBtn.addEventListener("click", () => copyText(upid, copyBtn));
+        }
+      }
+    };
+
+    const pollTaskOnce = async () => {
+      if (!upid || !document.getElementById("tv-log-pre")) {
+        stopTaskViewerPolling();
+        return;
+      }
+      try {
+        const [stRes, logRes] = await Promise.allSettled([
+          apiJSON("/api2/json/nodes/" + encNode + "/tasks/" + encodeURIComponent(upid) + "/status"),
+          apiJSON("/api2/json/nodes/" + encNode + "/tasks/" + encodeURIComponent(upid) + "/log?start=0&limit=500"),
+        ]);
+        if (stRes.status === "fulfilled" && stRes.value) {
+          liveStatus = stRes.value.status || "stopped";
+          if (stRes.value.exitstatus) exitStatus = stRes.value.exitstatus;
+          if (liveStatus === "stopped" && !endTime) {
+            endTime = Math.floor(Date.now() / 1000);
+          }
+        }
+        if (logRes.status === "fulfilled" && Array.isArray(logRes.value) && logRes.value.length > 0) {
+          logText = logRes.value.map((l) => l.t || "").join("\n");
+        }
+      } catch (_) {
+        // Keep last available status/output
+      }
+      renderViewerState();
+      if (liveStatus !== "running") {
+        stopTaskViewerPolling();
+        refreshAll(true);
+      }
+    };
+
+    renderViewerState();
+    if (upid) {
+      await pollTaskOnce();
+      if (liveStatus === "running" && document.getElementById("tv-log-pre")) {
+        state.taskViewerTimer = setInterval(pollTaskOnce, 1000);
+      }
+    }
   }
 
   async function runVMAction(vmidStr, action, bodyObj) {
@@ -1595,30 +2402,43 @@
     state.busy = true;
     renderToolbarAndTabs();
     try {
-      const res = await apiJSON("/api/vms/" + vmidStr + "/" + action, {
+      const node = encodeURIComponent(activeNodeName());
+      let endpointAction = action;
+      if (action === "stop" && bodyObj && bodyObj.force === false) {
+        endpointAction = "shutdown";
+      }
+      const upid = await apiJSON("/api2/json/nodes/" + node + "/qemu/" + vmidStr + "/status/" + endpointAction, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(bodyObj || {}),
       });
-      if (res && res.task) pushLocalTask(res.task);
-      showBanner((state.lang === "en" && res.output) || t("web.banner.action_done", { action: action, vmid: vmidStr }), false);
+      const logOut = await waitForUPID(upid);
+      showBanner((state.lang === "en" && logOut) || t("web.banner.action_done", { action: action, vmid: vmidStr }), false);
       await refreshAll(true);
     } catch (err) {
-      if (err && err.task) pushLocalTask(err.task);
       showBanner(t("web.err.action_failed", { action: action, vmid: vmidStr, err: err.message }), true);
+      await refreshAll(true);
     } finally {
       state.busy = false;
       renderToolbarAndTabs();
     }
   }
 
-  function openModal(title, bodyHTML) {
+  function openModal(title, bodyHTML, wide) {
+    closeContextMenu();
+    if (els.modalDialog) {
+      els.modalDialog.classList.toggle("modal-wide", Boolean(wide));
+    }
     els.modalTitle.textContent = title;
     els.modalBody.innerHTML = bodyHTML;
     els.modalBackdrop.classList.remove("hidden");
   }
 
   function closeModal() {
+    stopTaskViewerPolling();
+    if (els.modalDialog) {
+      els.modalDialog.classList.remove("modal-wide");
+    }
     els.modalBackdrop.classList.add("hidden");
     els.modalBody.innerHTML = "";
   }
@@ -1638,7 +2458,8 @@
   }
 
   function spiceEndpointURL(vm) {
-    return "/api/vms/" + encodeURIComponent(vm.vmid_formatted) + "/spice";
+    const node = encodeURIComponent(activeNodeName());
+    return "/api2/spiceconfig/nodes/" + node + "/qemu/" + encodeURIComponent(vm.vmid_formatted) + "/spiceproxy";
   }
 
   function ensureSpiceDownloadFrame() {
@@ -1691,6 +2512,7 @@
 
   function openStopModal(vm) {
     closeStopMenu();
+    closeContextMenu();
     openModal(
       t("web.stop.title", { vmid: vm.vmid_formatted, name: vm.name }),
       '<p style="margin-top:0;">' + esc(t("web.stop.prompt", { vmid: vm.vmid_formatted })) + "</p>" +
@@ -1708,6 +2530,414 @@
     document.getElementById("btn-hard-stop").addEventListener("click", () => {
       closeModal();
       runVMAction(vm.vmid_formatted, "stop", { force: true });
+    });
+  }
+
+  function openForceStopModal(vm) {
+    if (!vm) return;
+    closeStopMenu();
+    closeContextMenu();
+    openModal(
+      t("web.stop.force_confirm_title", { vmid: vm.vmid_formatted, name: vm.name }),
+      '<p style="margin-top:0;color:var(--amber);">' + esc(t("web.stop.force_confirm_prompt", { vmid: vm.vmid_formatted })) + "</p>" +
+      '<div class="modal-actions">' +
+        '<button type="button" class="btn" id="modal-cancel">' + esc(t("web.common.cancel")) + "</button>" +
+        '<button type="button" class="btn btn-danger" id="btn-confirm-force-stop">' + esc(t("web.stop.hard")) + "</button>" +
+      "</div>"
+    );
+    document.getElementById("modal-cancel").addEventListener("click", closeModal);
+    document.getElementById("btn-confirm-force-stop").addEventListener("click", () => {
+      closeModal();
+      runVMAction(vm.vmid_formatted, "stop", { force: true });
+    });
+  }
+
+  function openSSHModal(vm) {
+    if (!vm) return;
+    closeContextMenu();
+    const sshHost = vm.ssh_bind && vm.ssh_bind !== "0.0.0.0" ? vm.ssh_bind : (window.location.hostname || "127.0.0.1");
+    const sshUser = vm.ssh_user || (state.host && state.host.default_ssh_user) || "artisan";
+    const sshCmd = "ssh -p " + vm.ssh_port + " " + sshUser + "@" + sshHost;
+    openModal(
+      t("web.ssh.title", { vmid: vm.vmid_formatted, name: vm.name }),
+      '<p style="margin-top:0;">' + esc(t("web.ssh.desc")) + "</p>" +
+      '<div class="inline-copy-box" style="margin-bottom:10px;">' +
+        '<code class="mono">' + esc(sshCmd) + "</code>" +
+        '<button type="button" class="btn btn-sm btn-primary" id="modal-copy-ssh">' + esc(t("web.common.copy")) + "</button>" +
+      "</div>" +
+      '<div class="modal-actions">' +
+        '<button type="button" class="btn" id="modal-cancel">' + esc(t("web.common.close")) + "</button>" +
+      "</div>"
+    );
+    const copyBtn = document.getElementById("modal-copy-ssh");
+    if (copyBtn) copyBtn.addEventListener("click", () => copyText(sshCmd, copyBtn));
+    document.getElementById("modal-cancel").addEventListener("click", closeModal);
+  }
+
+  function openHostShellModal() {
+    closeContextMenu();
+    const nodeName = activeNodeName();
+    const hostAddr = window.location.hostname || nodeName || "127.0.0.1";
+    const sshUser = (state.host && state.host.default_ssh_user) || "root";
+    const sshCmd = "ssh " + sshUser + "@" + hostAddr;
+    const cliCmd = "sudo lab list";
+    openModal(
+      t("web.ctx.host_shell") + " — " + nodeName,
+      '<p style="margin-top:0;">' + esc(t("web.ctx.host_shell_desc", { node: nodeName })) + "</p>" +
+      '<div class="form-group">' +
+        "<label>SSH</label>" +
+        '<div class="inline-copy-box"><code class="mono">' + esc(sshCmd) + '</code>' +
+        '<button type="button" class="btn btn-sm" id="modal-copy-host-ssh">' + esc(t("web.common.copy")) + "</button></div>" +
+      "</div>" +
+      '<div class="form-group" style="margin-bottom:0;">' +
+        "<label>Penguins Lab CLI</label>" +
+        '<div class="inline-copy-box"><code class="mono">' + esc(cliCmd) + '</code>' +
+        '<button type="button" class="btn btn-sm" id="modal-copy-host-cli">' + esc(t("web.common.copy")) + "</button></div>" +
+      "</div>" +
+      '<div class="modal-actions">' +
+        '<button type="button" class="btn" id="modal-cancel">' + esc(t("web.common.close")) + "</button>" +
+      "</div>"
+    );
+    const btnSsh = document.getElementById("modal-copy-host-ssh");
+    if (btnSsh) btnSsh.addEventListener("click", () => copyText(sshCmd, btnSsh));
+    const btnCli = document.getElementById("modal-copy-host-cli");
+    if (btnCli) btnCli.addEventListener("click", () => copyText(cliCmd, btnCli));
+    document.getElementById("modal-cancel").addEventListener("click", closeModal);
+  }
+
+  function openBulkActionModal(mode) {
+    closeContextMenu();
+    const isStart = mode === "start";
+    const targets = sortedVMs().filter((v) => (isStart ? !v.running : v.running));
+    if (targets.length === 0) return;
+
+    const nodeName = activeNodeName();
+    const title = isStart ? t("web.ctx.bulk_start") : t("web.ctx.bulk_shutdown");
+    const promptText = isStart
+      ? t("web.ctx.bulk_confirm_start", { node: nodeName, count: targets.length })
+      : t("web.ctx.bulk_confirm_shutdown", { node: nodeName, count: targets.length });
+    const listBadges = targets
+      .map((v) => '<span class="pill pill-muted mono">VM ' + esc(v.vmid_formatted) + " (" + esc(v.name) + ")</span>")
+      .join(" ");
+
+    openModal(
+      title + " — " + nodeName,
+      '<p style="margin-top:0;">' + esc(promptText) + "</p>" +
+      '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">' + listBadges + "</div>" +
+      '<div class="modal-actions">' +
+        '<button type="button" class="btn" id="modal-cancel">' + esc(t("web.common.cancel")) + "</button>" +
+        '<button type="button" class="btn ' + (isStart ? "btn-primary" : "btn-warning") + '" id="btn-confirm-bulk">' + esc(title) + "</button>" +
+      "</div>"
+    );
+
+    document.getElementById("modal-cancel").addEventListener("click", closeModal);
+    document.getElementById("btn-confirm-bulk").addEventListener("click", async () => {
+      closeModal();
+      state.busy = true;
+      renderToolbarAndTabs();
+      try {
+        const encNode = encodeURIComponent(nodeName);
+        const endpoint = isStart ? "start" : "shutdown";
+        for (const v of targets) {
+          const upid = await apiJSON("/api2/json/nodes/" + encNode + "/qemu/" + v.vmid_formatted + "/status/" + endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: "{}",
+          });
+          await waitForUPID(upid);
+        }
+        await refreshAll(true);
+      } catch (err) {
+        showBanner(t("web.err.api_error", { err: err.message }), true);
+        await refreshAll(true);
+      } finally {
+        state.busy = false;
+        renderToolbarAndTabs();
+      }
+    });
+  }
+
+  // Proxmox VE Custom Right-Click Context Menu (PVE.qemu.CmdMenu & PVE.node.CmdMenu)
+  let activeCtxTargetEl = null;
+
+  function closeContextMenu() {
+    if (activeCtxTargetEl) {
+      activeCtxTargetEl.classList.remove("ctx-target");
+      activeCtxTargetEl = null;
+    }
+    if (!els.ctxMenu || els.ctxMenu.classList.contains("hidden")) return;
+    els.ctxMenu.classList.add("hidden");
+    els.ctxMenu.setAttribute("aria-hidden", "true");
+    if (els.ctxList) els.ctxList.innerHTML = "";
+  }
+
+  function showContextMenu(headerHTML, items, clientX, clientY, targetEl) {
+    if (!els.ctxMenu || !els.ctxHeader || !els.ctxList) return;
+    closeStopMenu();
+    closeContextMenu();
+
+    if (targetEl) {
+      activeCtxTargetEl = targetEl;
+      targetEl.classList.add("ctx-target");
+    }
+
+    els.ctxHeader.innerHTML = headerHTML;
+    els.ctxList.innerHTML = "";
+
+    for (const item of items) {
+      if (item.separator) {
+        const sep = document.createElement("div");
+        sep.className = "pve-ctx-sep";
+        sep.setAttribute("role", "separator");
+        els.ctxList.appendChild(sep);
+        continue;
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "pve-ctx-item" + (item.danger ? " danger" : "");
+      btn.setAttribute("role", "menuitem");
+      btn.disabled = Boolean(item.disabled);
+      btn.innerHTML =
+        '<span class="pve-ctx-icon" aria-hidden="true">' + esc(item.icon || "") + "</span>" +
+        '<span class="pve-ctx-label">' + esc(item.label || "") + "</span>";
+      if (!item.disabled && typeof item.onClick === "function") {
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          closeContextMenu();
+          item.onClick();
+        });
+      }
+      els.ctxList.appendChild(btn);
+    }
+
+    els.ctxMenu.style.left = "0px";
+    els.ctxMenu.style.top = "0px";
+    els.ctxMenu.classList.remove("hidden");
+    els.ctxMenu.setAttribute("aria-hidden", "false");
+
+    const rect = els.ctxMenu.getBoundingClientRect();
+    const pad = 6;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 800;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 600;
+
+    let x = clientX;
+    let y = clientY;
+    if (x + rect.width > vw - pad) {
+      x = Math.max(pad, clientX - rect.width);
+      if (x + rect.width > vw - pad) {
+        x = Math.max(pad, vw - rect.width - pad);
+      }
+    }
+    if (y + rect.height > vh - pad) {
+      y = Math.max(pad, clientY - rect.height);
+      if (y + rect.height > vh - pad) {
+        y = Math.max(pad, vh - rect.height - pad);
+      }
+    }
+    els.ctxMenu.style.left = Math.max(pad, Math.round(x)) + "px";
+    els.ctxMenu.style.top = Math.max(pad, Math.round(y)) + "px";
+
+    const firstEnabled = els.ctxList.querySelector(".pve-ctx-item:not(:disabled)");
+    if (firstEnabled) {
+      firstEnabled.focus({ preventScroll: true });
+    }
+  }
+
+  async function selectVMAndSwitchTab(vm, tabName) {
+    if (!vm) return;
+    state.userSelectedNode = true;
+    state.selectedType = "vm";
+    state.selectedVMID = vm.vmid;
+    state.activeTab = tabName || "summary";
+    if (state.activeTab === "logs") {
+      await loadCurrentLogs();
+    }
+    renderTree();
+    renderToolbarAndTabs();
+    renderContent();
+  }
+
+  function openVMContextMenu(vm, clientX, clientY, targetEl) {
+    if (!vm) return;
+    const running = Boolean(vm.running);
+    const busy = Boolean(state.busy);
+    const dotCls = running ? "status-dot running" : "status-dot";
+    const headerHTML =
+      '<span>' + esc(t("web.ctx.vm_title", { vmid: vm.vmid_formatted, name: vm.name })) + "</span>" +
+      '<span class="' + dotCls + '"></span>';
+
+    showContextMenu(
+      headerHTML,
+      [
+        {
+          icon: "▶",
+          label: t("web.toolbar.start"),
+          disabled: busy || running,
+          onClick: () => runVMAction(vm.vmid_formatted, "start", {}),
+        },
+        {
+          icon: "■",
+          label: t("web.toolbar.shutdown"),
+          disabled: busy || !running,
+          onClick: () => runVMAction(vm.vmid_formatted, "stop", { force: false }),
+        },
+        {
+          icon: "⏹",
+          label: t("web.toolbar.stop"),
+          disabled: busy || !running,
+          onClick: () => openStopModal(vm),
+        },
+        {
+          icon: "⚡",
+          label: t("web.toolbar.force_stop"),
+          danger: true,
+          disabled: busy || !running,
+          onClick: () => openForceStopModal(vm),
+        },
+        {
+          icon: "↻",
+          label: t("web.toolbar.reboot"),
+          disabled: busy || !running,
+          onClick: () => runVMAction(vm.vmid_formatted, "reboot", {}),
+        },
+        { separator: true },
+        {
+          icon: ">_",
+          label: t("web.toolbar.console"),
+          disabled: busy || !running,
+          onClick: () => openSpiceConsole(vm),
+        },
+        {
+          icon: "⌘",
+          label: t("web.toolbar.ssh"),
+          disabled: busy,
+          onClick: () => openSSHModal(vm),
+        },
+        { separator: true },
+        {
+          icon: "◎",
+          label: t("web.ctx.cdrom_iso"),
+          disabled: busy,
+          onClick: () => openHardwareEditModal(vm, "iso"),
+        },
+        {
+          icon: "✎",
+          label: t("web.vm.edit_name_title"),
+          disabled: busy,
+          onClick: () => openHardwareEditModal(vm, "name"),
+        },
+        {
+          icon: "⚙",
+          label: t("web.tabs.hardware"),
+          disabled: false,
+          onClick: () => selectVMAndSwitchTab(vm, "hardware"),
+        },
+        { separator: true },
+        {
+          icon: "✕",
+          label: t("web.toolbar.destroy"),
+          danger: true,
+          disabled: busy,
+          onClick: () => openDeleteModal(vm),
+        },
+      ],
+      clientX,
+      clientY,
+      targetEl
+    );
+  }
+
+  function openNodeContextMenu(clientX, clientY, targetEl) {
+    const busy = Boolean(state.busy);
+    const nodeName = (state.host && state.host.hostname) || activeNodeName();
+    const stoppedCount = state.vms.filter((v) => !v.running).length;
+    const runningCount = state.vms.filter((v) => v.running).length;
+    const headerHTML =
+      '<span>' + esc(t("web.ctx.node_title", { node: nodeName })) + "</span>" +
+      '<span class="status-dot host-online"></span>';
+
+    showContextMenu(
+      headerHTML,
+      [
+        {
+          icon: "+",
+          label: t("web.toolbar.create_vm"),
+          disabled: busy,
+          onClick: () => openCreateModal("", ""),
+        },
+        { separator: true },
+        {
+          icon: "▶",
+          label: t("web.ctx.bulk_start") + (stoppedCount > 0 ? " (" + stoppedCount + ")" : ""),
+          disabled: busy || stoppedCount === 0,
+          onClick: () => openBulkActionModal("start"),
+        },
+        {
+          icon: "■",
+          label: t("web.ctx.bulk_shutdown") + (runningCount > 0 ? " (" + runningCount + ")" : ""),
+          disabled: busy || runningCount === 0,
+          onClick: () => openBulkActionModal("shutdown"),
+        },
+        { separator: true },
+        {
+          icon: ">_",
+          label: t("web.ctx.host_shell"),
+          disabled: false,
+          onClick: () => openHostShellModal(),
+        },
+        {
+          icon: "↻",
+          label: t("web.topbar.refresh"),
+          disabled: false,
+          onClick: () => refreshAll(false),
+        },
+      ],
+      clientX,
+      clientY,
+      targetEl
+    );
+  }
+
+  function initTaskDrawerResizer() {
+    if (!els.taskResizer || !els.taskDrawer) return;
+    try {
+      const savedH = Number(window.localStorage && window.localStorage.getItem(STORAGE_TASKS_HEIGHT_KEY));
+      if (savedH >= 90 && savedH <= 480) {
+        els.taskDrawer.style.height = savedH + "px";
+      }
+    } catch (_) {
+      // Ignore storage errors
+    }
+
+    els.taskResizer.addEventListener("mousedown", (ev) => {
+      if (state.tasksCollapsed) return;
+      ev.preventDefault();
+      const startY = ev.clientY;
+      const startH = els.taskDrawer.getBoundingClientRect().height;
+      els.taskResizer.classList.add("dragging");
+
+      const onMove = (moveEv) => {
+        const maxH = Math.max(140, Math.floor((window.innerHeight || 700) * 0.55));
+        const nextH = Math.max(90, Math.min(maxH, Math.round(startH + (startY - moveEv.clientY))));
+        els.taskDrawer.style.height = nextH + "px";
+      };
+
+      const onUp = () => {
+        els.taskResizer.classList.remove("dragging");
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        try {
+          if (window.localStorage) {
+            const finalH = Math.round(els.taskDrawer.getBoundingClientRect().height);
+            window.localStorage.setItem(STORAGE_TASKS_HEIGHT_KEY, String(finalH));
+          }
+        } catch (_) {
+          // Ignore storage errors
+        }
+      };
+
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
     });
   }
 
@@ -1731,16 +2961,17 @@
       state.busy = true;
       renderToolbarAndTabs();
       try {
-        const url = "/api/vms/" + vm.vmid_formatted + (vm.running ? "?force=1" : "");
-        const res = await apiJSON(url, { method: "DELETE" });
-        if (res && res.task) pushLocalTask(res.task);
-        showBanner((state.lang === "en" && res.output) || t("web.banner.destroyed", { vmid: vm.vmid_formatted }), false);
+        const node = encodeURIComponent(activeNodeName());
+        const url = "/api2/json/nodes/" + node + "/qemu/" + vm.vmid_formatted + (vm.running ? "?force=1" : "");
+        const upid = await apiJSON(url, { method: "DELETE" });
+        const logOut = await waitForUPID(upid);
+        showBanner((state.lang === "en" && logOut) || t("web.banner.destroyed", { vmid: vm.vmid_formatted }), false);
         delete state.vmISOSelection[vm.vmid];
         state.selectedVMID = null;
         await refreshAll(true);
       } catch (err) {
-        if (err && err.task) pushLocalTask(err.task);
         showBanner(t("web.err.destroy_failed", { vmid: vm.vmid_formatted, err: err.message }), true);
+        await refreshAll(true);
       } finally {
         state.busy = false;
         renderToolbarAndTabs();
@@ -1855,31 +3086,38 @@
       state.busy = true;
       renderToolbarAndTabs();
       try {
-        const res = await apiJSON("/api/vms", {
+        const node = encodeURIComponent(activeNodeName());
+        const upid = await apiJSON("/api2/json/nodes/" + node + "/qemu", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
-        if (res && res.task) pushLocalTask(res.task);
-        if (res.vmid) {
-          const savedISO = normalizeISOValue((res.vm && res.vm.iso) !== undefined ? res.vm.iso : payload.iso, state.isos);
-          state.vmISOSelection[res.vmid] = { value: savedISO, dirty: false, promise: null };
+        const logOut = await waitForUPID(upid);
+        let createdVMID = payload.vmid || 0;
+        if (!createdVMID && typeof upid === "string") {
+          const parts = upid.split(":");
+          if (parts.length >= 8 && parts[6]) {
+            createdVMID = Number(parts[6]) || 0;
+          }
         }
-        const vmidFmt = String(res.vmid).padStart(2, "0");
-        showBanner((state.lang === "en" && res.output) || t("web.banner.created", { vmid: vmidFmt }), false);
+        if (createdVMID) {
+          state.vmISOSelection[createdVMID] = { value: payload.iso, dirty: false, promise: null };
+        }
+        const vmidFmt = createdVMID ? String(createdVMID).padStart(2, "0") : "";
+        showBanner((state.lang === "en" && logOut) || t("web.banner.created", { vmid: vmidFmt }), false);
         await refreshAll(true);
-        if (res.vmid) {
+        if (createdVMID) {
           state.userSelectedNode = true;
           state.selectedType = "vm";
-          state.selectedVMID = res.vmid;
+          state.selectedVMID = createdVMID;
           state.activeTab = "summary";
           renderTree();
           renderToolbarAndTabs();
           renderContent();
         }
       } catch (err) {
-        if (err && err.task) pushLocalTask(err.task);
         showBanner(t("web.err.create_failed", { err: err.message }), true);
+        await refreshAll(true);
       } finally {
         state.busy = false;
         renderToolbarAndTabs();
@@ -1893,6 +3131,47 @@
       const chosen = matchSupportedLocale(els.langSelect.value) || "en";
       persistLocaleChoice(chosen);
       await loadLocale(chosen, true);
+    });
+  }
+  if (els.loginLang) {
+    els.loginLang.addEventListener("change", async () => {
+      const chosen = matchSupportedLocale(els.loginLang.value) || "en";
+      persistLocaleChoice(chosen);
+      await loadLocale(chosen, true);
+    });
+  }
+  if (els.formLogin) {
+    els.formLogin.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const username = (els.loginUsername && els.loginUsername.value || "").trim();
+      const password = (els.loginPassword && els.loginPassword.value) || "";
+      const realm = (els.loginRealm && els.loginRealm.value) || "pam";
+      if (!username || !password) return;
+      if (els.btnLoginSubmit) els.btnLoginSubmit.disabled = true;
+      try {
+        const res = await apiJSON("/api2/json/access/ticket", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: username, realm: realm, password: password }),
+        });
+        saveAuthSession(res.username, res.ticket, res.CSRFPreventionToken);
+        closeLoginModal();
+        await refreshAll(false);
+      } catch (_) {
+        const al = AUTH_LABELS[state.lang] || AUTH_LABELS.en;
+        openLoginModal(al.failed);
+      } finally {
+        if (els.btnLoginSubmit) els.btnLoginSubmit.disabled = false;
+      }
+    });
+  }
+  if (els.btnLogout) {
+    els.btnLogout.addEventListener("click", () => {
+      clearAuthSession();
+      state.host = null;
+      state.vms = [];
+      state.tasks = [];
+      openLoginModal("");
     });
   }
 
@@ -1923,7 +3202,7 @@
   });
   els.menuForceStop.addEventListener("click", () => {
     const vm = currentVM();
-    if (vm) runVMAction(vm.vmid_formatted, "stop", { force: true });
+    if (vm) openForceStopModal(vm);
   });
   els.actConsole.addEventListener("click", () => {
     const vm = currentVM();
@@ -1934,6 +3213,14 @@
     if (vm) openDeleteModal(vm);
   });
 
+  document.addEventListener("mousedown", (ev) => {
+    if (els.ctxMenu && !els.ctxMenu.classList.contains("hidden")) {
+      if (!ev.target.closest("#pve-context-menu")) {
+        closeContextMenu();
+      }
+    }
+  });
+
   document.addEventListener("click", (ev) => {
     if (els.stopMenu && !els.stopMenu.classList.contains("hidden")) {
       if (!ev.target.closest("#stop-split-wrap")) {
@@ -1941,6 +3228,65 @@
       }
     }
   });
+
+  document.addEventListener("scroll", () => {
+    closeContextMenu();
+  }, true);
+
+  window.addEventListener("resize", closeContextMenu);
+  window.addEventListener("blur", closeContextMenu);
+
+  if (els.ctxMenu) {
+    els.ctxMenu.addEventListener("contextmenu", (ev) => ev.preventDefault());
+    els.ctxMenu.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeContextMenu();
+        return;
+      }
+      if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp" && ev.key !== "Home" && ev.key !== "End") {
+        return;
+      }
+      const enabledItems = Array.from(els.ctxMenu.querySelectorAll(".pve-ctx-item:not(:disabled)"));
+      if (enabledItems.length === 0) return;
+      ev.preventDefault();
+      const curIdx = enabledItems.indexOf(document.activeElement);
+      let nextIdx = 0;
+      if (ev.key === "Home") nextIdx = 0;
+      else if (ev.key === "End") nextIdx = enabledItems.length - 1;
+      else if (ev.key === "ArrowDown") nextIdx = curIdx < 0 ? 0 : (curIdx + 1) % enabledItems.length;
+      else if (ev.key === "ArrowUp") nextIdx = curIdx <= 0 ? enabledItems.length - 1 : curIdx - 1;
+      enabledItems[nextIdx].focus({ preventScroll: true });
+    });
+  }
+
+  els.tree.addEventListener("contextmenu", (ev) => {
+    const item = ev.target.closest("[data-select]");
+    if (!item || !isAuthenticated()) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (item.dataset.select === "vm") {
+      const vmid = Number(item.dataset.vmid);
+      const vm = state.vms.find((v) => v.vmid === vmid);
+      if (vm) openVMContextMenu(vm, ev.clientX, ev.clientY, item);
+    } else {
+      openNodeContextMenu(ev.clientX, ev.clientY, item);
+    }
+  });
+
+  if (els.selectedLabel) {
+    els.selectedLabel.addEventListener("contextmenu", (ev) => {
+      if (!isAuthenticated()) return;
+      ev.preventDefault();
+      const vm = currentVM();
+      if (state.selectedType === "vm" && vm) {
+        openVMContextMenu(vm, ev.clientX, ev.clientY, null);
+      } else {
+        openNodeContextMenu(ev.clientX, ev.clientY, null);
+      }
+    });
+  }
 
   els.tree.addEventListener("click", async (ev) => {
     const toggleCaret = ev.target.closest("[data-toggle-tree]");
@@ -2008,6 +3354,11 @@
     const btnArch = ev.target.closest("[data-create-arch]");
     if (btnArch) {
       openCreateModal(btnArch.getAttribute("data-create-arch") || "", "");
+      return;
+    }
+    const btnWithISO = ev.target.closest("[data-create-with-iso]");
+    if (btnWithISO) {
+      openCreateModal(btnWithISO.getAttribute("data-iso-arch") || "", btnWithISO.getAttribute("data-create-with-iso") || "");
     }
   });
 
@@ -2021,33 +3372,41 @@
     });
   }
 
-  if (els.taskTbody) {
-    els.taskTbody.addEventListener("click", (ev) => {
-      const tr = ev.target.closest("[data-task-idx]");
-      if (!tr) return;
-      const idx = Number(tr.getAttribute("data-task-idx"));
-      if (!Number.isNaN(idx) && state.tasks[idx]) {
-        openTaskDetailModal(state.tasks[idx]);
-      }
-    });
-  }
+  bindTaskTableEvents(els.taskTbody);
+  initTaskDrawerResizer();
 
   els.modalClose.addEventListener("click", closeModal);
   els.modalBackdrop.addEventListener("click", (ev) => {
     if (ev.target === els.modalBackdrop) closeModal();
   });
   document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && !els.modalBackdrop.classList.contains("hidden")) {
-      closeModal();
+    if (ev.key === "Escape") {
+      if (els.ctxMenu && !els.ctxMenu.classList.contains("hidden")) {
+        ev.preventDefault();
+        closeContextMenu();
+        return;
+      }
+      if (!els.modalBackdrop.classList.contains("hidden")) {
+        closeModal();
+      }
     }
   });
 
   (async function init() {
     loadTasksCollapsedPref();
     setTasksCollapsed(state.tasksCollapsed);
+    loadStoredSession();
     const initialLang = detectInitialLocale();
     await loadLocale(initialLang, false);
-    await refreshAll(false);
-    setInterval(() => refreshAll(true), 4000);
+    if (isAuthenticated()) {
+      await refreshAll(false);
+    } else {
+      openLoginModal("");
+    }
+    setInterval(() => {
+      if (isAuthenticated()) {
+        refreshAll(true);
+      }
+    }, 4000);
   })();
 })();

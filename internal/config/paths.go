@@ -31,6 +31,46 @@ type Paths struct {
 	RunDir        string
 }
 
+// TasksDirPath returns the UPID task logs and index directory (<LabDir>/tasks).
+func (p Paths) TasksDirPath() string {
+	if p.LabDir == "" {
+		return filepath.Join(DefaultSystemDataDir, "tasks")
+	}
+	return filepath.Join(p.LabDir, "tasks")
+}
+
+// PrivDirPath returns the root-only secrets directory (<LabDir>/priv).
+func (p Paths) PrivDirPath() string {
+	if p.LabDir == "" {
+		return filepath.Join(DefaultSystemDataDir, "priv")
+	}
+	return filepath.Join(p.LabDir, "priv")
+}
+
+// SSLDirPath returns the TLS certificates directory for labproxy (<LabDir>/ssl).
+func (p Paths) SSLDirPath() string {
+	if p.LabDir == "" {
+		return filepath.Join(DefaultSystemDataDir, "ssl")
+	}
+	return filepath.Join(p.LabDir, "ssl")
+}
+
+// DaemonSocketPath returns the local Unix domain socket path for labdaemon (<RunDir>/labdaemon.sock).
+func (p Paths) DaemonSocketPath() string {
+	if p.RunDir != "" {
+		return filepath.Join(p.RunDir, "labdaemon.sock")
+	}
+	return filepath.Join(p.LabDir, "run", "labdaemon.sock")
+}
+
+// PeersConfigPath returns the optional multi-node peer registry (<LabDir>/nodes.json).
+func (p Paths) PeersConfigPath() string {
+	if p.LabDir == "" {
+		return filepath.Join(DefaultSystemDataDir, "nodes.json")
+	}
+	return filepath.Join(p.LabDir, "nodes.json")
+}
+
 // NewPaths builds all paths under a single root directory (used in unit tests or with --home).
 func NewPaths(labDir string) Paths {
 	return Paths{

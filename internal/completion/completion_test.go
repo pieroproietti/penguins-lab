@@ -116,6 +116,82 @@ printf '%s\n' "${COMPREPLY[@]}"
 			t.Errorf("expected %q in 'lab set 30 --<TAB>' completions, got: %v", want, setFlagTokens)
 		}
 	}
+
+	// 4. `lab start --<TAB>` must only suggest VM flags (not Web UI --bind/--addr/--host/--port)
+	probeStartFlags := `source "` + scriptPath + `"
+COMP_WORDS=(lab start "--")
+COMP_CWORD=2
+_lab_completions
+printf '%s\n' "${COMPREPLY[@]}"
+`
+	rawStartFlags, err := exec.Command(bashBin, "-c", probeStartFlags).CombinedOutput()
+	if err != nil {
+		t.Fatalf("bash completion start flags execution failed: %v\n%s", err, string(rawStartFlags))
+	}
+	startFlagTokens := strings.Fields(string(rawStartFlags))
+	for _, want := range []string{"--iso", "--ram", "--smp", "--foreground"} {
+		if !slices.Contains(startFlagTokens, want) {
+			t.Errorf("expected %q in 'lab start --<TAB>' completions, got: %v", want, startFlagTokens)
+		}
+	}
+	for _, forbidden := range []string{"--bind", "--addr", "--host", "--port"} {
+		if slices.Contains(startFlagTokens, forbidden) {
+			t.Errorf("did not expect Web UI flag %q in 'lab start --<TAB>' completions: %v", forbidden, startFlagTokens)
+		}
+	}
+
+	// 5. `lab web <TAB>` must suggest 'start' and 'stop', and `lab web start --<TAB>` must suggest '--bind'
+	probeWebSub := `source "` + scriptPath + `"
+COMP_WORDS=(lab web "")
+COMP_CWORD=2
+_lab_completions
+printf '%s\n' "${COMPREPLY[@]}"
+`
+	rawWebSub, err := exec.Command(bashBin, "-c", probeWebSub).CombinedOutput()
+	if err != nil {
+		t.Fatalf("bash completion web subcommand execution failed: %v\n%s", err, string(rawWebSub))
+	}
+	webSubTokens := strings.Fields(string(rawWebSub))
+	for _, want := range []string{"start", "stop"} {
+		if !slices.Contains(webSubTokens, want) {
+			t.Errorf("expected %q in 'lab web <TAB>' completions, got: %v", want, webSubTokens)
+		}
+	}
+
+	probeWebStartFlags := `source "` + scriptPath + `"
+COMP_WORDS=(lab web start "--")
+COMP_CWORD=3
+_lab_completions
+printf '%s\n' "${COMPREPLY[@]}"
+`
+	rawWebStartFlags, err := exec.Command(bashBin, "-c", probeWebStartFlags).CombinedOutput()
+	if err != nil {
+		t.Fatalf("bash completion web start flags execution failed: %v\n%s", err, string(rawWebStartFlags))
+	}
+	webStartFlagTokens := strings.Fields(string(rawWebStartFlags))
+	for _, want := range []string{"--bind", "--addr", "--host", "--port"} {
+		if !slices.Contains(webStartFlagTokens, want) {
+			t.Errorf("expected %q in 'lab web start --<TAB>' completions, got: %v", want, webStartFlagTokens)
+		}
+	}
+
+	// 6. `lab token <TAB>` must suggest 'create', 'list', 'delete'
+	probeTokenSub := `source "` + scriptPath + `"
+COMP_WORDS=(lab token "")
+COMP_CWORD=2
+_lab_completions
+printf '%s\n' "${COMPREPLY[@]}"
+`
+	rawTokenSub, err := exec.Command(bashBin, "-c", probeTokenSub).CombinedOutput()
+	if err != nil {
+		t.Fatalf("bash completion token subcommand failed: %v\n%s", err, string(rawTokenSub))
+	}
+	tokenSubTokens := strings.Fields(string(rawTokenSub))
+	for _, want := range []string{"create", "list", "delete"} {
+		if !slices.Contains(tokenSubTokens, want) {
+			t.Errorf("expected %q in 'lab token <TAB>' completions, got: %v", want, tokenSubTokens)
+		}
+	}
 }
 
 func TestInstallAndRemoveSystemCompletions(t *testing.T) {

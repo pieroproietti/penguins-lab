@@ -6,6 +6,7 @@
   <meta name="application-name" content="Penguins Lab">
   <title>lab</title>
   <link rel="stylesheet" href="/style.css">
+  <!-- __LABPROXY_BOOTSTRAP__ -->
 </head>
 <body>
   <div class="pve-shell">
@@ -24,6 +25,7 @@
       </div>
 
       <div class="pve-top-actions">
+        <span class="pill pill-blue mono hidden" id="user-badge"></span>
         <select class="lang-select" id="lang-select" title="Language" aria-label="Language">
           <option value="de">Deutsch</option>
           <option value="en" selected>English</option>
@@ -41,6 +43,7 @@
         </select>
         <button type="button" class="btn btn-ghost btn-icon" id="btn-refresh" title="Refresh status">↻</button>
         <button type="button" class="btn btn-primary" id="act-create">Create VM</button>
+        <button type="button" class="btn btn-ghost hidden" id="btn-logout" title="Logout">Logout</button>
       </div>
     </header>
 
@@ -52,7 +55,7 @@
       </aside>
 
       <main class="pve-main">
-        <!-- Main Header with VM identity & contextual actions -->
+        <!-- Main Header with VM/Node identity & contextual actions -->
         <section class="pve-toolbar">
           <div class="toolbar-title">
             <span class="obj-icon" id="selected-icon">▣</span>
@@ -78,11 +81,14 @@
           </div>
         </section>
 
-        <!-- Secondary Sub-Nav: strictly 3 tabs (Summary, Hardware, Logs) -->
-        <nav class="pve-tabs hidden" id="view-tabs">
+        <!-- Contextual Sub-Nav Tabs (PVE Node / VM Config Tabs) -->
+        <nav class="pve-tabs" id="view-tabs">
           <button type="button" class="tab-btn active" data-tab="summary">Summary</button>
-          <button type="button" class="tab-btn" data-tab="hardware">Hardware</button>
-          <button type="button" class="tab-btn" data-tab="logs">Logs</button>
+          <button type="button" class="tab-btn" data-tab="logs" data-scope="vm">Console/Log</button>
+          <button type="button" class="tab-btn" data-tab="hardware" data-scope="vm">Hardware</button>
+          <button type="button" class="tab-btn" data-tab="options" data-scope="vm">Options</button>
+          <button type="button" class="tab-btn hidden" data-tab="storage" data-scope="host">ISO Storage</button>
+          <button type="button" class="tab-btn" data-tab="tasks">Task History</button>
         </nav>
 
         <div class="status-banner hidden" id="status-banner"></div>
@@ -92,13 +98,16 @@
       </main>
     </div>
 
-    <!-- 4. Bottom Collapsible Task Panel -->
+    <!-- 4. Bottom Collapsible & Resizable Task Panel (PVE South StatusPanel / PVE.dc.Tasks) -->
     <footer class="pve-tasks" id="task-panel">
+      <div class="task-resizer" id="task-resizer" aria-hidden="true"></div>
       <div class="task-bar" id="task-toggle" role="button" tabindex="0" aria-expanded="true">
         <div class="task-bar-left">
           <span class="task-chevron" id="task-chevron">▾</span>
           <span class="task-bar-title" id="task-panel-title">Tasks</span>
           <span class="task-count-badge" id="task-count">0</span>
+          <span class="pill pill-blue task-running-pill hidden" id="task-running-badge"></span>
+          <span class="task-hint" id="task-dblclick-hint">Double-click a task (UPID) to open live log</span>
         </div>
         <div class="task-bar-right" id="task-latest"></div>
       </div>
@@ -109,8 +118,11 @@
               <th id="th-task-start">Start Time</th>
               <th id="th-task-end">End Time</th>
               <th id="th-task-node">Node</th>
+              <th id="th-task-user">User name</th>
               <th id="th-task-desc">Description</th>
+              <th id="th-task-upid">UPID</th>
               <th id="th-task-status">Status</th>
+              <th class="task-act-col" aria-label="View"></th>
             </tr>
           </thead>
           <tbody id="task-tbody"></tbody>
@@ -119,14 +131,75 @@
     </footer>
   </div>
 
+  <!-- Proxmox VE-Style Context Menu (PVE.qemu.CmdMenu / PVE.node.CmdMenu) -->
+  <div class="pve-ctx-menu hidden" id="pve-context-menu" role="menu" aria-hidden="true">
+    <div class="pve-ctx-header" id="pve-ctx-header"></div>
+    <div class="pve-ctx-list" id="pve-ctx-list"></div>
+  </div>
+
   <!-- Modal Dialog -->
   <div class="modal-backdrop hidden" id="modal-backdrop">
-    <div class="modal-dialog" role="dialog" aria-modal="true">
+    <div class="modal-dialog" id="modal-dialog" role="dialog" aria-modal="true">
       <div class="modal-header">
         <h3 id="modal-title">Action</h3>
         <button type="button" class="modal-close" id="modal-close" aria-label="Close">✕</button>
       </div>
       <div class="modal-body" id="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Proxmox VE-Style Authentication Dialog -->
+  <div class="modal-backdrop login-backdrop hidden" id="login-backdrop">
+    <div class="modal-dialog login-dialog" role="dialog" aria-modal="true" aria-labelledby="login-title">
+      <div class="modal-header">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="pve-logo" aria-hidden="true">PL</span>
+          <h3 id="login-title">Penguins Lab — Login</h3>
+        </div>
+      </div>
+      <div class="modal-body">
+        <form id="form-login" autocomplete="on">
+          <div class="form-group">
+            <label for="login-username" id="lbl-login-user">User name</label>
+            <input type="text" class="form-control" id="login-username" name="username" autocomplete="username" required placeholder="root">
+          </div>
+          <div class="form-group">
+            <label for="login-password" id="lbl-login-pass">Password</label>
+            <input type="password" class="form-control" id="login-password" name="password" autocomplete="current-password" required>
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="login-realm" id="lbl-login-realm">Realm</label>
+              <select class="form-control" id="login-realm" name="realm">
+                <option value="pam">Linux PAM standard authentication</option>
+                <option value="lab">Penguins Lab authentication server</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="login-lang" id="lbl-login-lang">Language</label>
+              <select class="form-control" id="login-lang">
+                <option value="de">Deutsch</option>
+                <option value="en" selected>English</option>
+                <option value="es">Español</option>
+                <option value="fr">Français</option>
+                <option value="it">Italiano</option>
+                <option value="pl">Polski</option>
+                <option value="pt">Português</option>
+                <option value="bg">Български</option>
+                <option value="ru">Русский</option>
+                <option value="uk">Українська</option>
+                <option value="ja">日本語</option>
+                <option value="zh">中文</option>
+                <option value="fa">فارسی</option>
+              </select>
+            </div>
+          </div>
+          <div class="login-error hidden" id="login-error"></div>
+          <div class="modal-actions">
+            <button type="submit" class="btn btn-primary" id="btn-login-submit">Login</button>
+          </div>
+        </form>
+      </div>
     </div>
   </div>
 

@@ -1,27 +1,36 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/pieroproietti/penguins-lab/internal/api2"
+	"github.com/pieroproietti/penguins-lab/internal/apiclient"
+	"github.com/pieroproietti/penguins-lab/internal/auth"
 	"github.com/pieroproietti/penguins-lab/internal/completion"
 	"github.com/pieroproietti/penguins-lab/internal/config"
+	"github.com/pieroproietti/penguins-lab/internal/daemon"
 	"github.com/pieroproietti/penguins-lab/internal/i18n"
 	"github.com/pieroproietti/penguins-lab/internal/install"
+	"github.com/pieroproietti/penguins-lab/internal/proxy"
 	"github.com/pieroproietti/penguins-lab/internal/setup"
 	"github.com/pieroproietti/penguins-lab/internal/vm"
-	"github.com/pieroproietti/penguins-lab/internal/web"
 )
 
 // AppVersion identifies the build version of `lab` (overridable via -ldflags "-X github.com/pieroproietti/penguins-lab/internal/cli.AppVersion=...").
 var AppVersion = "devel"
 
-// App encapsulates I/O streams and path resolution for the `lab` CLI.
+// App encapsulates I/O streams and path resolution for the `lab` CLI (`qm` / `pvesh` client to `labdaemon`).
 type App struct {
 	PathsFinder   func() (config.Paths, error)
 	PathsWithHome func(home string) (config.Paths, error)
@@ -58,10 +67,15 @@ func (a App) getenv(key string) string {
 	return os.Getenv(key)
 }
 
-// requireRoot verifies that the command runs with root privileges (euid == 0).
-// Without sudo it returns a clear message without touching the filesystem.
+func (a App) hasRemoteAPIToken() bool {
+	return strings.TrimSpace(a.getenv(apiclient.EnvAPIURL)) != "" &&
+		strings.TrimSpace(a.getenv(apiclient.EnvAPIToken)) != ""
+}
+
+// requireRoot verifies that the command runs with root privileges (euid == 0),
+// unless remote HTTPS API token mode (`PENGUINS_LAB_API_URL` + `PENGUINS_LAB_API_TOKEN`) is active.
 func (a App) requireRoot(cmd string, args ...string) error {
-	if a.geteuid() == 0 {
+	if a.geteuid() == 0 || a.hasRemoteAPIToken() {
 		return nil
 	}
 	suggested := "sudo lab " + cmd
@@ -71,9 +85,18 @@ func (a App) requireRoot(cmd string, args ...string) error {
 	return errors.New(i18n.T("cli.err.root_required", "cmd", cmd, "suggested", suggested))
 }
 
+func (a App) apiClient(paths config.Paths) (*apiclient.Client, error) {
+	return apiclient.New(apiclient.Options{
+		Paths:      paths,
+		APIURL:     a.getenv(apiclient.EnvAPIURL),
+		APIToken:   a.getenv(apiclient.EnvAPIToken),
+		AppVersion: AppVersion,
+		Insecure:   true,
+	})
+}
+
 // Run dispatches the requested CLI subcommand while applying global options (e.g. --home, --lang).
 func (a App) Run(args []string) error {
-	// Prime locale from environment first so flag-parsing errors are localized too.
 	i18n.SetLocale(i18n.Resolve("", a.getenv))
 
 	home, lang, restArgs, err := extractGlobalFlags(args, a.getenv)
@@ -135,12 +158,20 @@ func (a App) Run(args []string) error {
 		return a.runConnect(rest, true)
 	case "destroy":
 		return a.runDestroy(rest)
+	case "token":
+		return a.runToken(rest)
+	case "user":
+		return a.runUser(rest)
 	case "setup", "deps":
 		return a.runSetup(sub, rest)
 	case "uninstall":
 		return a.runUninstall(rest)
 	case "web":
 		return a.runWeb(rest)
+	case "__daemon":
+		return a.runInternalDaemon(rest)
+	case "__proxy":
+		return a.runInternalProxy(rest)
 	case "completion":
 		return a.runCompletion(rest)
 	default:
@@ -169,10 +200,11 @@ func (a App) printUsage() {
   list                                   %s
 
 %s
-  start [--bind %s]          %-44s [sudo]
-  stop                                   %-44s [sudo]
-  web [--bind %s]            %s
-  ssh -L %s:%s <user>@<host>   (SSH tunnel for remote Web UI access)
+  web start [--bind %s]        %-44s [sudo]
+  web stop                               %-44s [sudo]
+  web [--bind %s]              %s
+  token <create|list|delete> ...         %-44s [sudo]
+  user <add|list|delete> ...             %-44s [sudo]
 
 %s
   setup [arch...|host|all] [--check]     %-44s [sudo]
@@ -187,7 +219,7 @@ func (a App) printUsage() {
   PENGUINS_LAB_ISO_DIR                   %s
 
 %s
-  /usr/local/bin/lab                     %s
+  /usr/local/bin/{lab,labdaemon,labproxy} %s
   /usr/lib/penguins-lab/                 %s
   /var/lib/penguins-lab/                 %s
   /var/lib/vz/template/iso/              %s
@@ -206,14 +238,14 @@ func (a App) printUsage() {
 		i18n.T("cli.help.cmd_connect"),
 		i18n.T("cli.help.cmd_connect_ssh"),
 		i18n.T("cli.help.cmd_list"),
-		i18n.T("cli.help.section_web", "addr", web.DefaultAddr),
-		web.DefaultAddr,
+		i18n.T("cli.help.section_web", "addr", proxy.DefaultAddr),
+		proxy.DefaultAddr,
 		i18n.T("cli.help.cmd_start_web"),
 		i18n.T("cli.help.cmd_stop_web"),
-		web.DefaultAddr,
+		proxy.DefaultAddr,
 		i18n.T("cli.help.cmd_web"),
-		web.DefaultPort,
-		web.DefaultAddr,
+		"Manage stateless PVEAPIToken credentials",
+		"Manage @lab authentication realm users",
 		i18n.T("cli.help.section_system"),
 		i18n.T("cli.help.cmd_setup"),
 		i18n.T("cli.help.cmd_uninstall"),
@@ -241,6 +273,59 @@ func hasHelpFlag(args []string) bool {
 	return false
 }
 
+func resolveCallerISOArg(rawISO string) string {
+	s := strings.TrimSpace(rawISO)
+	if s == "" || strings.EqualFold(s, "none") || filepath.IsAbs(s) || strings.HasPrefix(s, "iso/") {
+		return s
+	}
+	if wd, err := os.Getwd(); err == nil && wd != "" {
+		cand := filepath.Join(wd, s)
+		if st, statErr := os.Stat(cand); statErr == nil && !st.IsDir() {
+			return cand
+		}
+	}
+	return s
+}
+
+func resolveTargetVM(ctx context.Context, client *apiclient.Client, paths config.Paths, pos []string) (int, string, []string, error) {
+	if len(pos) == 0 {
+		return 0, "", nil, errors.New("specify <vmid> or <arch> <profile>")
+	}
+	if id, isVMID, err := config.ParseVMIDArg(pos[0]); err != nil {
+		return 0, "", nil, err
+	} else if isVMID {
+		vms, lErr := client.ListVMs(ctx)
+		if lErr != nil {
+			return 0, "", nil, lErr
+		}
+		for _, v := range vms {
+			if v.VMID == id {
+				return v.VMID, v.Name, pos[1:], nil
+			}
+		}
+		return 0, "", nil, fmt.Errorf("no VM found with vmid %s", config.FormatVMID(id))
+	}
+
+	if len(pos) < 2 {
+		return 0, "", nil, fmt.Errorf("specify the profile for architecture %q (e.g. '%s test') or pass <vmid>", pos[0], pos[0])
+	}
+	wantArch := config.NormalizeArch(pos[0])
+	if _, err := config.LoadArch(paths, wantArch); err != nil && wantArch != "amd64" && wantArch != "arm64" && wantArch != "loong64" && wantArch != "riscv64" {
+		return 0, "", nil, err
+	}
+	wantProf := strings.TrimSpace(pos[1])
+	vms, err := client.ListVMs(ctx)
+	if err != nil {
+		return 0, "", nil, err
+	}
+	for _, v := range vms {
+		if v.Arch == wantArch && (v.Name == wantProf || v.Profile == wantProf) {
+			return v.VMID, v.Name, pos[2:], nil
+		}
+	}
+	return 0, "", nil, fmt.Errorf("no VM found for '%s/%s' (create it with 'lab create %s %s')", wantArch, wantProf, wantArch, wantProf)
+}
+
 func (a App) runList(args []string) error {
 	for _, tok := range args {
 		if tok == "-h" || tok == "--help" {
@@ -254,7 +339,11 @@ func (a App) runList(args []string) error {
 	if err != nil {
 		return err
 	}
-	rows, err := vm.List(paths, vm.ListOptions{})
+	client, err := a.apiClient(paths)
+	if err != nil {
+		return err
+	}
+	rows, err := client.ListVMs(context.Background())
 	if err != nil {
 		return err
 	}
@@ -406,18 +495,19 @@ func (a App) runCreate(sub string, args []string) error {
 	if err != nil {
 		return err
 	}
-	wd, _ := os.Getwd()
-	_, err = vm.Create(paths, vm.CreateOptions{
-		Arch:      arch,
-		Profile:   profile,
-		VMID:      vmid,
-		DiskSize:  diskSize,
-		RAM:       ram,
-		SMP:       smp,
-		ISO:       iso,
-		CallerPWD: wd,
+	client, err := a.apiClient(paths)
+	if err != nil {
+		return err
+	}
+	return client.CreateVM(context.Background(), api2.CreateVMRequest{
+		VMID:     vmid,
+		Arch:     arch,
+		Name:     profile,
+		DiskSize: diskSize,
+		RAM:      ram,
+		SMP:      smp,
+		ISO:      resolveCallerISOArg(iso),
 	}, a.Out)
-	return err
 }
 
 func stripCDROMMediaSuffix(raw string) string {
@@ -454,7 +544,7 @@ Options:
 	}
 
 	var (
-		opts    vm.UpdateOptions
+		req     api2.UpdateVMConfigRequest
 		changed bool
 		pos     []string
 	)
@@ -468,7 +558,7 @@ Options:
 				return err
 			}
 			i = next
-			opts.Name = &val
+			req.Name = &val
 			changed = true
 		case tok == "--delete" || tok == "-delete" || strings.HasPrefix(tok, "--delete=") || strings.HasPrefix(tok, "-delete="):
 			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
@@ -480,11 +570,11 @@ Options:
 				switch strings.ToLower(strings.TrimSpace(field)) {
 				case "name":
 					empty := ""
-					opts.Name = &empty
+					req.Name = &empty
 					changed = true
 				case "ide2", "cdrom", "iso":
 					empty := ""
-					opts.ISO = &empty
+					req.ISO = &empty
 					changed = true
 				default:
 					return fmt.Errorf("unsupported --delete target %q (supported: name, ide2)", field)
@@ -502,7 +592,7 @@ Options:
 			if convErr != nil || n <= 0 {
 				return errors.New(i18n.T("cli.err.invalid_flag_value", "flag", tokFlagName(tok), "val", val))
 			}
-			opts.SMP = &n
+			req.SMP = &n
 			changed = true
 		case tok == "--memory" || tok == "-memory" || tok == "--ram" || tok == "-ram" ||
 			strings.HasPrefix(tok, "--memory=") || strings.HasPrefix(tok, "-memory=") ||
@@ -512,7 +602,7 @@ Options:
 				return err
 			}
 			i = next
-			opts.RAM = &val
+			req.RAM = &val
 			changed = true
 		case tok == "--size" || tok == "-size" || tok == "-s" ||
 			strings.HasPrefix(tok, "--size=") || strings.HasPrefix(tok, "-size="):
@@ -521,7 +611,7 @@ Options:
 				return err
 			}
 			i = next
-			opts.DiskSize = &val
+			req.DiskSize = &val
 			changed = true
 		case tok == "--iso" || tok == "-iso" || tok == "--cdrom" || tok == "-cdrom" || tok == "--ide2" || tok == "-ide2" ||
 			strings.HasPrefix(tok, "--iso=") || strings.HasPrefix(tok, "-iso=") ||
@@ -532,8 +622,8 @@ Options:
 				return err
 			}
 			i = next
-			cleanISO := stripCDROMMediaSuffix(val)
-			opts.ISO = &cleanISO
+			cleanISO := resolveCallerISOArg(stripCDROMMediaSuffix(val))
+			req.ISO = &cleanISO
 			changed = true
 		case tok == "--boot" || tok == "-boot" || strings.HasPrefix(tok, "--boot=") || strings.HasPrefix(tok, "-boot="):
 			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
@@ -541,7 +631,7 @@ Options:
 				return err
 			}
 			i = next
-			opts.Boot = &val
+			req.Boot = &val
 			changed = true
 		case tok == "--ssh-port" || tok == "-ssh-port" || strings.HasPrefix(tok, "--ssh-port=") || strings.HasPrefix(tok, "-ssh-port="):
 			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
@@ -553,7 +643,7 @@ Options:
 			if convErr != nil || n <= 0 || n > 65535 {
 				return errors.New(i18n.T("cli.err.invalid_flag_value", "flag", "--ssh-port", "val", val))
 			}
-			opts.SSHPort = &n
+			req.SSHPort = &n
 			changed = true
 		case strings.HasPrefix(tok, "-"):
 			return errors.New(i18n.T("cli.err.unknown_option", "cmd", sub, "opt", tok))
@@ -570,7 +660,12 @@ Options:
 	if err != nil {
 		return err
 	}
-	inst, rem, err := config.ResolveTarget(paths, pos)
+	client, err := a.apiClient(paths)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	vmid, _, rem, err := resolveTargetVM(ctx, client, paths, pos)
 	if err != nil {
 		return err
 	}
@@ -578,22 +673,25 @@ Options:
 		return errors.New(i18n.T("cli.err.unexpected_args", "cmd", sub, "args", strings.Join(rem, " ")))
 	}
 
-	wd, _ := os.Getwd()
-	updated, err := vm.UpdateHardware(paths, inst, opts, wd)
-	if err != nil {
+	if err := client.UpdateVMConfig(ctx, vmid, req); err != nil {
 		return err
 	}
+	cfg, cfgErr := client.GetVMConfig(ctx, vmid)
+	finalName := cfg.Name
+	if cfgErr != nil || finalName == "" {
+		finalName = config.DefaultVMName(vmid)
+	}
 
-	if opts.Name != nil && opts.SMP == nil && opts.RAM == nil && opts.DiskSize == nil && opts.ISO == nil && opts.SSHPort == nil && opts.Boot == nil {
+	if req.Name != nil && req.SMP == nil && req.RAM == nil && req.DiskSize == nil && req.ISO == nil && req.SSHPort == nil && req.Boot == nil {
 		fmt.Fprintln(a.Out, i18n.T("cli.vm.renamed",
-			"vmid", config.FormatVMID(updated.VMID),
-			"name", updated.Profile,
+			"vmid", config.FormatVMID(vmid),
+			"name", finalName,
 		))
 		return nil
 	}
 	fmt.Fprintln(a.Out, i18n.T("cli.vm.updated",
-		"vmid", config.FormatVMID(updated.VMID),
-		"name", updated.Profile,
+		"vmid", config.FormatVMID(vmid),
+		"name", finalName,
 	))
 	return nil
 }
@@ -622,7 +720,12 @@ func (a App) runRename(sub string, args []string) error {
 	if err != nil {
 		return err
 	}
-	inst, rem, err := config.ResolveTarget(paths, pos)
+	client, err := a.apiClient(paths)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	vmid, _, rem, err := resolveTargetVM(ctx, client, paths, pos)
 	if err != nil {
 		return err
 	}
@@ -630,13 +733,18 @@ func (a App) runRename(sub string, args []string) error {
 		return fmt.Errorf("usage: sudo lab rename <vmid | arch name> <new-name>")
 	}
 
-	updated, err := vm.SetName(paths, inst, rem[0])
-	if err != nil {
+	newName := rem[0]
+	if err := client.UpdateVMConfig(ctx, vmid, api2.UpdateVMConfigRequest{Name: &newName}); err != nil {
 		return err
 	}
+	cfg, _ := client.GetVMConfig(ctx, vmid)
+	nameOut := cfg.Name
+	if nameOut == "" {
+		nameOut = newName
+	}
 	fmt.Fprintln(a.Out, i18n.T("cli.vm.renamed",
-		"vmid", config.FormatVMID(updated.VMID),
-		"name", updated.Profile,
+		"vmid", config.FormatVMID(vmid),
+		"name", nameOut,
 	))
 	return nil
 }
@@ -660,49 +768,46 @@ func (a App) runConfig(args []string) error {
 	if err != nil {
 		return err
 	}
-	inst, rem, err := config.ResolveTarget(paths, pos)
+	client, err := a.apiClient(paths)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	vmid, _, rem, err := resolveTargetVM(ctx, client, paths, pos)
 	if err != nil {
 		return err
 	}
 	if len(rem) > 0 {
 		return errors.New(i18n.T("cli.err.unexpected_args", "cmd", "config", "args", strings.Join(rem, " ")))
 	}
-	formatted, err := config.FormatPVEConf(inst.VMConfig)
+	cfg, err := client.GetVMConfig(ctx, vmid)
 	if err != nil {
 		return err
 	}
-	_, err = io.WriteString(a.Out, formatted)
+	_, err = io.WriteString(a.Out, cfg.Raw)
 	return err
 }
 
 func (a App) runStart(sub string, args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Fprintf(a.Out, `Usage:
-  sudo lab start [--bind %s] [--host %s] [--port %s]   (start the background Web UI daemon)
-  sudo lab start <vmid | arch profile> [--iso FILE] [--ram 4G] [--smp 4] [--foreground] (start a VM)
+		fmt.Fprint(a.Out, `Usage:
+  sudo lab start <vmid | arch profile> [--iso FILE] [--ram 4G] [--smp 4] [--foreground]
 
-Web UI bind options (loopback-only 127.0.0.1 by default):
-  --bind, --addr <host:port>   HTTP listen address (default: %s; env: %s)
-  --host <host>                HTTP listen host override (default: %s)
-  --port <port>                HTTP listen port override (default: %s)
+Start a virtual machine (alias: up). By default QEMU runs daemonized in the background via labdaemon.
 
-Remote access:
-  Use an SSH tunnel rather than exposing 0.0.0.0:
-    ssh -L <port>:127.0.0.1:<port> <user>@<host>
-    ssh -L %s:%s <user>@<host>
-`, web.DefaultAddr, web.DefaultHost, web.DefaultPort, web.DefaultAddr, web.EnvBindAddr, web.DefaultHost, web.DefaultPort, web.DefaultPort, web.DefaultAddr)
+Options:
+  --iso <file>       Boot from the specified CD-ROM ISO image
+  --ram <size>       Temporary RAM size override for this boot (e.g. 4G, 8G)
+  --smp <cores>      Temporary vCPU count override for this boot (e.g. 2, 4)
+  --foreground       Run QEMU in the foreground instead of daemonizing
+  -d, --daemon       Run QEMU in the background (default)
+`)
 		return nil
-	}
-	if err := a.requireRoot(sub, args...); err != nil {
-		return err
 	}
 
 	var (
-		addr       string
-		host       string
-		port       string
-		hasAddr    bool
 		iso        string
+		hasISO     bool
 		ram        string
 		smp        int
 		foreground bool
@@ -713,34 +818,10 @@ Remote access:
 		tok := args[i]
 		switch {
 		case tok == "--addr" || strings.HasPrefix(tok, "--addr="),
-			tok == "--bind" || strings.HasPrefix(tok, "--bind="):
-			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
-			if err != nil {
-				return err
-			}
-			i = next
-			addr = val
-			hasAddr = true
-		case tok == "--host" || strings.HasPrefix(tok, "--host="):
-			val, next, err := takeFlagVal(args, i, "--host")
-			if err != nil {
-				return err
-			}
-			i = next
-			host = val
-			hasAddr = true
-		case tok == "--port" || strings.HasPrefix(tok, "--port="):
-			val, next, err := takeFlagVal(args, i, "--port")
-			if err != nil {
-				return err
-			}
-			i = next
-			n, convErr := strconv.Atoi(val)
-			if convErr != nil || n <= 0 || n > 65535 {
-				return errors.New(i18n.T("cli.err.invalid_flag_value", "flag", "--port", "val", val))
-			}
-			port = strconv.Itoa(n)
-			hasAddr = true
+			tok == "--bind" || strings.HasPrefix(tok, "--bind="),
+			tok == "--host" || strings.HasPrefix(tok, "--host="),
+			tok == "--port" || strings.HasPrefix(tok, "--port="):
+			return errors.New(i18n.T("cli.err.addr_only_web"))
 		case tok == "-d" || tok == "--daemon":
 			foreground = false
 		case tok == "--foreground":
@@ -752,6 +833,7 @@ Remote access:
 			}
 			i = next
 			iso = val
+			hasISO = true
 		case tok == "--ram" || strings.HasPrefix(tok, "--ram="):
 			val, next, err := takeFlagVal(args, i, "--ram")
 			if err != nil {
@@ -771,10 +853,18 @@ Remote access:
 			}
 			smp = n
 		case strings.HasPrefix(tok, "-"):
-			return errors.New(i18n.T("cli.err.unknown_option", "cmd", "start", "opt", tok))
+			return errors.New(i18n.T("cli.err.unknown_option", "cmd", sub, "opt", tok))
 		default:
 			pos = append(pos, tok)
 		}
+	}
+
+	if len(pos) == 0 {
+		return errors.New(i18n.T("cli.err.missing_vm_target", "usage", fmt.Sprintf("sudo lab %s <vmid | arch profile> [--iso FILE]", sub)))
+	}
+
+	if err := a.requireRoot(sub, args...); err != nil {
+		return err
 	}
 
 	paths, err := a.PathsFinder()
@@ -782,62 +872,76 @@ Remote access:
 		return err
 	}
 
-	// No target arguments: start the built-in Web UI daemon.
-	if len(pos) == 0 {
-		if iso != "" || ram != "" || smp > 0 || foreground {
-			return errors.New(i18n.T("cli.err.start_vm_flags_need_target"))
+	if foreground {
+		inst, rem, resErr := config.ResolveTarget(paths, pos)
+		if resErr != nil {
+			return resErr
 		}
-		if !hasAddr {
-			if envBind := strings.TrimSpace(a.getenv(web.EnvBindAddr)); envBind != "" {
-				addr = envBind
-			}
+		if len(rem) > 1 {
+			return errors.New(i18n.T("cli.err.too_many_args", "cmd", sub, "args", strings.Join(rem, " ")))
 		}
-		resolvedAddr, addrErr := web.ResolveListenAddr(addr, host, port)
-		if addrErr != nil {
-			return addrErr
+		if len(rem) == 1 && !hasISO {
+			iso = rem[0]
 		}
-		return web.StartDaemon(paths, web.DaemonOptions{Addr: resolvedAddr}, a.Out)
-	}
-	if hasAddr {
-		return errors.New(i18n.T("cli.err.addr_only_web"))
+		wd, _ := os.Getwd()
+		return vm.Start(paths, vm.StartOptions{
+			Instance:    inst,
+			ISOArg:      iso,
+			CallerPWD:   wd,
+			Foreground:  true,
+			RAMOverride: ram,
+			SMPOverride: smp,
+		}, a.Out, a.Err)
 	}
 
-	inst, rem, err := config.ResolveTarget(paths, pos)
+	client, err := a.apiClient(paths)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	vmid, _, rem, err := resolveTargetVM(ctx, client, paths, pos)
 	if err != nil {
 		return err
 	}
 	if len(rem) > 1 {
-		return errors.New(i18n.T("cli.err.too_many_args", "cmd", "start", "args", strings.Join(rem, " ")))
+		return errors.New(i18n.T("cli.err.too_many_args", "cmd", sub, "args", strings.Join(rem, " ")))
 	}
-	if len(rem) == 1 && iso == "" {
+	if len(rem) == 1 && !hasISO {
 		iso = rem[0]
+		hasISO = true
 	}
 
-	wd, _ := os.Getwd()
-	return vm.Start(paths, vm.StartOptions{
-		Instance:    inst,
-		ISOArg:      iso,
-		CallerPWD:   wd,
-		Foreground:  foreground,
-		RAMOverride: ram,
-		SMPOverride: smp,
-	}, a.Out, a.Err)
+	var isoPtr *string
+	if hasISO {
+		resolvedISO := resolveCallerISOArg(iso)
+		isoPtr = &resolvedISO
+	}
+	return client.StartVM(ctx, vmid, api2.StartVMRequest{
+		ISO: isoPtr,
+		RAM: ram,
+		SMP: smp,
+	}, a.Out)
 }
 
 func (a App) runStop(args []string) error {
 	if hasHelpFlag(args) {
-		fmt.Fprintln(a.Out, "Usage:\n  sudo lab stop                                  (stop the Web UI daemon)\n  sudo lab stop <vmid | arch profile> [--force]  (stop a VM)")
+		fmt.Fprint(a.Out, `Usage:
+  sudo lab stop <vmid | arch profile> [--force] [--timeout SEC]
+
+Stop a running virtual machine (graceful ACPI/QMP powerdown, falling back to SIGTERM/SIGKILL).
+
+Options:
+  -f, --force        Stop immediately without waiting for ACPI shutdown
+  --timeout <sec>    Seconds to wait for graceful ACPI shutdown (default: 5)
+  --all              Stop all running VMs
+`)
 		return nil
-	}
-	if err := a.requireRoot("stop", args...); err != nil {
-		return err
 	}
 
 	var (
 		force      bool
 		all        bool
-		hasTimeout bool
-		timeout    = 5 * time.Second
+		timeoutSec = 5
 		pos        []string
 	)
 
@@ -858,8 +962,7 @@ func (a App) runStop(args []string) error {
 			if convErr != nil || secs <= 0 {
 				return errors.New(i18n.T("cli.err.invalid_flag_value", "flag", "--timeout", "val", val))
 			}
-			timeout = time.Duration(secs) * time.Second
-			hasTimeout = true
+			timeoutSec = secs
 		case strings.HasPrefix(tok, "-"):
 			return errors.New(i18n.T("cli.err.unknown_option", "cmd", "stop", "opt", tok))
 		default:
@@ -867,41 +970,45 @@ func (a App) runStop(args []string) error {
 		}
 	}
 
+	if !all && len(pos) == 0 {
+		return errors.New(i18n.T("cli.err.missing_vm_target", "usage", "sudo lab stop <vmid | arch profile> [--force]"))
+	}
+
+	if err := a.requireRoot("stop", args...); err != nil {
+		return err
+	}
+
 	paths, err := a.PathsFinder()
 	if err != nil {
 		return err
 	}
+	client, err := a.apiClient(paths)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
 
 	if all || (len(pos) == 1 && pos[0] == "all") {
-		instances, err := config.LoadAllVMs(paths)
+		vms, err := client.ListVMs(ctx)
 		if err != nil {
 			return err
 		}
-		for _, inst := range instances {
-			if err := vm.Stop(paths, inst, vm.StopOptions{Force: force, Timeout: timeout}, a.Out); err != nil {
+		for _, v := range vms {
+			if err := client.StopVM(ctx, v.VMID, force, timeoutSec, a.Out); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
 
-	// No target arguments: stop the built-in Web UI daemon (3s wait -> SIGKILL).
-	if len(pos) == 0 {
-		webTimeout := 3 * time.Second
-		if hasTimeout {
-			webTimeout = timeout
-		}
-		return web.StopDaemon(paths, webTimeout, a.Out)
-	}
-
-	inst, rem, err := config.ResolveTarget(paths, pos)
+	vmid, _, rem, err := resolveTargetVM(ctx, client, paths, pos)
 	if err != nil {
 		return err
 	}
 	if len(rem) > 0 {
 		return errors.New(i18n.T("cli.err.unexpected_args", "cmd", "stop", "args", strings.Join(rem, " ")))
 	}
-	return vm.Stop(paths, inst, vm.StopOptions{Force: force, Timeout: timeout}, a.Out)
+	return client.StopVM(ctx, vmid, force, timeoutSec, a.Out)
 }
 
 func (a App) runReboot(args []string) error {
@@ -925,14 +1032,19 @@ func (a App) runReboot(args []string) error {
 	if err != nil {
 		return err
 	}
-	inst, rem, err := config.ResolveTarget(paths, pos)
+	client, err := a.apiClient(paths)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	vmid, _, rem, err := resolveTargetVM(ctx, client, paths, pos)
 	if err != nil {
 		return err
 	}
 	if len(rem) > 0 {
 		return errors.New(i18n.T("cli.err.unexpected_args", "cmd", "reboot", "args", strings.Join(rem, " ")))
 	}
-	return vm.Reboot(paths, inst, a.Out)
+	return client.RebootVM(ctx, vmid, a.Out)
 }
 
 func (a App) runCDROM(sub string, args []string, forceEject bool) error {
@@ -977,7 +1089,12 @@ func (a App) runCDROM(sub string, args []string, forceEject bool) error {
 	if err != nil {
 		return err
 	}
-	inst, rem, err := config.ResolveTarget(paths, pos)
+	client, err := a.apiClient(paths)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	vmid, _, rem, err := resolveTargetVM(ctx, client, paths, pos)
 	if err != nil {
 		return err
 	}
@@ -1008,33 +1125,39 @@ func (a App) runCDROM(sub string, args []string, forceEject bool) error {
 	}
 
 	wasRunning := false
-	if archCfg, lErr := config.LoadArch(paths, inst.Arch); lErr == nil {
-		_, _, wasRunning = vm.GetRunningState(paths, inst, archCfg)
+	if vms, lErr := client.ListVMs(ctx); lErr == nil {
+		for _, v := range vms {
+			if v.VMID == vmid {
+				wasRunning = v.Running
+				break
+			}
+		}
 	}
 
 	if ejectFlag {
-		updated, ejErr := vm.EjectISO(paths, inst)
-		if ejErr != nil {
-			return ejErr
+		none := "none"
+		if err := client.UpdateVMConfig(ctx, vmid, api2.UpdateVMConfigRequest{IDE2: &none}); err != nil {
+			return err
 		}
 		key := "cli.vm.iso_ejected"
 		if wasRunning {
 			key = "cli.vm.iso_ejected_live"
 		}
-		fmt.Fprintln(a.Out, i18n.T(key, "vmid", config.FormatVMID(updated.VMID)))
+		fmt.Fprintln(a.Out, i18n.T(key, "vmid", config.FormatVMID(vmid)))
 		return nil
 	}
 
-	wd, _ := os.Getwd()
-	updated, setErr := vm.SetISO(paths, inst, isoFlag, wd)
-	if setErr != nil {
-		return setErr
+	resolvedISO := resolveCallerISOArg(isoFlag)
+	if err := client.UpdateVMConfig(ctx, vmid, api2.UpdateVMConfigRequest{ISO: &resolvedISO}); err != nil {
+		return err
 	}
+	cfg, _ := client.GetVMConfig(ctx, vmid)
+	mountedISO := stripCDROMMediaSuffix(cfg.IDE2)
 	key := "cli.vm.iso_mounted"
 	if wasRunning {
 		key = "cli.vm.iso_mounted_live"
 	}
-	fmt.Fprintln(a.Out, i18n.T(key, "vmid", config.FormatVMID(updated.VMID), "iso", updated.ISO))
+	fmt.Fprintln(a.Out, i18n.T(key, "vmid", config.FormatVMID(vmid), "iso", mountedISO))
 	return nil
 }
 
@@ -1119,7 +1242,12 @@ func (a App) runDestroy(args []string) error {
 	if err != nil {
 		return err
 	}
-	inst, rem, err := config.ResolveTarget(paths, pos)
+	client, err := a.apiClient(paths)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	vmid, vmName, rem, err := resolveTargetVM(ctx, client, paths, pos)
 	if err != nil {
 		return err
 	}
@@ -1128,17 +1256,249 @@ func (a App) runDestroy(args []string) error {
 	}
 
 	if !assumeYes {
+		cfg, _ := client.GetVMConfig(ctx, vmid)
 		fmt.Fprint(a.Out, i18n.T("cli.destroy.confirm",
-			"vmid", config.FormatVMID(inst.VMID),
-			"arch", inst.Arch,
-			"profile", inst.Profile,
+			"vmid", config.FormatVMID(vmid),
+			"arch", cfg.Arch,
+			"profile", vmName,
 		))
 		if !setup.Confirm(a.In) {
 			return errors.New(i18n.T("cli.err.canceled"))
 		}
 	}
 
-	return vm.Destroy(paths, inst, a.Out)
+	return client.DestroyVM(ctx, vmid, false, a.Out)
+}
+
+func (a App) runToken(args []string) error {
+	if len(args) == 0 || hasHelpFlag(args) {
+		fmt.Fprint(a.Out, `Usage:
+  sudo lab token create <userid> <tokenid> [--comment TEXT]
+  sudo lab token list [userid]
+  sudo lab token delete <userid>!<tokenid>
+
+Manage Proxmox VE-compatible stateless API tokens (PVEAPIToken=<userid>!<tokenid>=<secret>)
+for both '@pam' (e.g. root@pam, artisan@pam) and '@lab' (e.g. admin@lab) users.
+`)
+		return nil
+	}
+	sub := strings.TrimSpace(args[0])
+	rest := args[1:]
+
+	if err := a.requireRoot("token "+sub, rest...); err != nil {
+		return err
+	}
+
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	client, err := a.apiClient(paths)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+
+	switch sub {
+	case "create", "add":
+		var comment string
+		var pos []string
+		for i := 0; i < len(rest); i++ {
+			tok := rest[i]
+			switch {
+			case tok == "--comment" || strings.HasPrefix(tok, "--comment="):
+				val, next, fErr := takeFlagVal(rest, i, "--comment")
+				if fErr != nil {
+					return fErr
+				}
+				i = next
+				comment = val
+			case strings.HasPrefix(tok, "-"):
+				return errors.New(i18n.T("cli.err.unknown_option", "cmd", "token create", "opt", tok))
+			default:
+				pos = append(pos, tok)
+			}
+		}
+		var uid, tid string
+		if len(pos) == 1 && strings.Contains(pos[0], "!") {
+			var sErr error
+			uid, tid, sErr = auth.SplitFullTokenID(pos[0])
+			if sErr != nil {
+				return sErr
+			}
+		} else if len(pos) == 2 {
+			var nErr error
+			uid, _, _, nErr = auth.NormalizeUserID(pos[0], "")
+			if nErr != nil {
+				return nErr
+			}
+			tid = strings.TrimSpace(pos[1])
+		} else {
+			return fmt.Errorf("usage: sudo lab token create <userid> <tokenid> [--comment TEXT]")
+		}
+
+		var created auth.CreatedToken
+		apiPath := fmt.Sprintf("/api2/json/access/users/%s/token/%s", url.PathEscape(uid), url.PathEscape(tid))
+		if err := client.DoJSON(ctx, http.MethodPost, apiPath, api2.CreateTokenRequest{Comment: comment}, &created); err != nil {
+			return err
+		}
+		fmt.Fprintf(a.Out, "==> Created API token %s (save the secret now — it will not be shown again):\n", created.FullTokenID)
+		fmt.Fprintf(a.Out, "    Authorization: PVEAPIToken=%s=%s\n", created.FullTokenID, created.Value)
+		return nil
+
+	case "list", "ls":
+		if len(rest) > 1 {
+			return fmt.Errorf("usage: sudo lab token list [userid]")
+		}
+		var tokens []auth.TokenInfo
+		if len(rest) == 1 {
+			uid, _, _, nErr := auth.NormalizeUserID(rest[0], "")
+			if nErr != nil {
+				return nErr
+			}
+			if err := client.DoJSON(ctx, http.MethodGet, "/api2/json/access/users/"+url.PathEscape(uid)+"/token", nil, &tokens); err != nil {
+				return err
+			}
+		} else {
+			var err error
+			tokens, err = auth.ListAPITokens(paths, "")
+			if err != nil {
+				return err
+			}
+		}
+		fmt.Fprintf(a.Out, "%-28s %-18s %s\n", "TOKENID", "USER", "COMMENT")
+		for _, tk := range tokens {
+			fmt.Fprintf(a.Out, "%-28s %-18s %s\n", tk.FullTokenID, tk.UserID, tk.Comment)
+		}
+		return nil
+
+	case "delete", "rm", "remove":
+		var uid, tid string
+		if len(rest) == 1 {
+			var sErr error
+			uid, tid, sErr = auth.SplitFullTokenID(rest[0])
+			if sErr != nil {
+				return sErr
+			}
+		} else if len(rest) == 2 {
+			var nErr error
+			uid, _, _, nErr = auth.NormalizeUserID(rest[0], "")
+			if nErr != nil {
+				return nErr
+			}
+			tid = strings.TrimSpace(rest[1])
+		} else {
+			return fmt.Errorf("usage: sudo lab token delete <userid>!<tokenid>")
+		}
+		apiPath := fmt.Sprintf("/api2/json/access/users/%s/token/%s", url.PathEscape(uid), url.PathEscape(tid))
+		if err := client.DoJSON(ctx, http.MethodDelete, apiPath, nil, nil); err != nil {
+			return err
+		}
+		fmt.Fprintf(a.Out, "==> Deleted API token %s!%s.\n", uid, tid)
+		return nil
+
+	default:
+		return errors.New(i18n.T("cli.err.unsupported_arg", "cmd", "token", "arg", sub))
+	}
+}
+
+func (a App) runUser(args []string) error {
+	if len(args) == 0 || hasHelpFlag(args) {
+		fmt.Fprint(a.Out, `Usage:
+  sudo lab user add <username[@lab]> --password <password> [--comment TEXT]
+  sudo lab user list
+  sudo lab user delete <username[@lab]>
+
+Manage built-in '@lab' realm users (Linux system accounts authenticate automatically under '@pam').
+`)
+		return nil
+	}
+	sub := strings.TrimSpace(args[0])
+	rest := args[1:]
+
+	if err := a.requireRoot("user "+sub, rest...); err != nil {
+		return err
+	}
+
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	client, err := a.apiClient(paths)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+
+	switch sub {
+	case "add", "create", "set":
+		var password, comment string
+		var pos []string
+		for i := 0; i < len(rest); i++ {
+			tok := rest[i]
+			switch {
+			case tok == "--password" || strings.HasPrefix(tok, "--password="):
+				val, next, fErr := takeFlagVal(rest, i, "--password")
+				if fErr != nil {
+					return fErr
+				}
+				i = next
+				password = val
+			case tok == "--comment" || strings.HasPrefix(tok, "--comment="):
+				val, next, fErr := takeFlagVal(rest, i, "--comment")
+				if fErr != nil {
+					return fErr
+				}
+				i = next
+				comment = val
+			case strings.HasPrefix(tok, "-"):
+				return errors.New(i18n.T("cli.err.unknown_option", "cmd", "user add", "opt", tok))
+			default:
+				pos = append(pos, tok)
+			}
+		}
+		if len(pos) != 1 || password == "" {
+			return fmt.Errorf("usage: sudo lab user add <username[@lab]> --password <password> [--comment TEXT]")
+		}
+		var info auth.UserInfo
+		if err := client.DoJSON(ctx, http.MethodPost, "/api2/json/access/users", api2.CreateUserRequest{
+			UserID:   pos[0],
+			Password: password,
+			Comment:  comment,
+		}, &info); err != nil {
+			return err
+		}
+		fmt.Fprintf(a.Out, "==> Configured user %s.\n", info.UserID)
+		return nil
+
+	case "list", "ls":
+		var users []auth.UserInfo
+		if err := client.DoJSON(ctx, http.MethodGet, "/api2/json/access/users", nil, &users); err != nil {
+			return err
+		}
+		fmt.Fprintf(a.Out, "%-22s %-8s %s\n", "USERID", "ENABLED", "COMMENT")
+		for _, u := range users {
+			fmt.Fprintf(a.Out, "%-22s %-8v %s\n", u.UserID, u.Enabled, u.Comment)
+		}
+		return nil
+
+	case "delete", "rm", "remove":
+		if len(rest) != 1 {
+			return fmt.Errorf("usage: sudo lab user delete <username[@lab]>")
+		}
+		uid, _, _, nErr := auth.NormalizeUserID(rest[0], "lab")
+		if nErr != nil {
+			return nErr
+		}
+		if err := client.DoJSON(ctx, http.MethodDelete, "/api2/json/access/users/"+url.PathEscape(uid), nil, nil); err != nil {
+			return err
+		}
+		fmt.Fprintf(a.Out, "==> Deleted user %s.\n", uid)
+		return nil
+
+	default:
+		return errors.New(i18n.T("cli.err.unsupported_arg", "cmd", "user", "arg", sub))
+	}
 }
 
 func (a App) runSetup(sub string, args []string) error {
@@ -1205,8 +1565,8 @@ func (a App) runUninstall(args []string) error {
 			fmt.Fprint(a.Out, `Usage:
   sudo lab uninstall [options]
 
-Stops the Web UI daemon if running and removes /usr/local/bin/lab, shell completions, and /usr/lib/penguins-lab/,
-preserving /var/lib/penguins-lab/ (VMs and configs) and /var/lib/vz/template/iso/.
+Stops labproxy/labdaemon if running and removes /usr/local/bin/{lab,labdaemon,labproxy}, systemd units,
+shell completions, and /usr/lib/penguins-lab/, preserving /var/lib/penguins-lab/ (VMs and configs) and /var/lib/vz/template/iso/.
 
 Options:
   --purge            Also remove /var/lib/penguins-lab/ and ~/.local/share/penguins-lab/ (never touches /var/lib/vz/template/iso/)
@@ -1281,7 +1641,7 @@ Options:
 	}, a.In, a.Out)
 }
 
-func (a App) runWeb(args []string) error {
+func (a App) parseWebBindArgs(cmdName string, args []string) (string, error) {
 	var (
 		addr    string
 		host    string
@@ -1291,25 +1651,11 @@ func (a App) runWeb(args []string) error {
 	for i := 0; i < len(args); i++ {
 		tok := args[i]
 		switch {
-		case tok == "-h" || tok == "--help":
-			fmt.Fprintf(a.Out, `Usage: lab web [--bind %s] [--host %s] [--port %s]
-
-Options:
-  --bind, --addr <host:port>   HTTP listen address (default: %s; env: %s)
-  --host <host>                HTTP listen host override (default: %s)
-  --port <port>                HTTP listen port override (default: %s)
-
-Remote access:
-  The Web UI binds strictly to 127.0.0.1 by default. Use an SSH tunnel for remote access:
-    ssh -L <port>:127.0.0.1:<port> <user>@<host>
-    ssh -L %s:%s <user>@<host>
-`, web.DefaultAddr, web.DefaultHost, web.DefaultPort, web.DefaultAddr, web.EnvBindAddr, web.DefaultHost, web.DefaultPort, web.DefaultPort, web.DefaultAddr)
-			return nil
 		case tok == "--addr" || strings.HasPrefix(tok, "--addr="),
 			tok == "--bind" || strings.HasPrefix(tok, "--bind="):
 			val, next, err := takeFlagVal(args, i, tokFlagName(tok))
 			if err != nil {
-				return err
+				return "", err
 			}
 			i = next
 			addr = val
@@ -1317,7 +1663,7 @@ Remote access:
 		case tok == "--host" || strings.HasPrefix(tok, "--host="):
 			val, next, err := takeFlagVal(args, i, "--host")
 			if err != nil {
-				return err
+				return "", err
 			}
 			i = next
 			host = val
@@ -1325,26 +1671,59 @@ Remote access:
 		case tok == "--port" || strings.HasPrefix(tok, "--port="):
 			val, next, err := takeFlagVal(args, i, "--port")
 			if err != nil {
-				return err
+				return "", err
 			}
 			i = next
 			n, convErr := strconv.Atoi(val)
 			if convErr != nil || n <= 0 || n > 65535 {
-				return errors.New(i18n.T("cli.err.invalid_flag_value", "flag", "--port", "val", val))
+				return "", errors.New(i18n.T("cli.err.invalid_flag_value", "flag", "--port", "val", val))
 			}
 			port = strconv.Itoa(n)
 			hasFlag = true
+		case strings.HasPrefix(tok, "-"):
+			return "", errors.New(i18n.T("cli.err.unknown_option", "cmd", cmdName, "opt", tok))
 		default:
-			return errors.New(i18n.T("cli.err.unknown_option", "cmd", "web", "opt", tok))
+			return "", errors.New(i18n.T("cli.err.unsupported_arg", "cmd", cmdName, "arg", tok))
 		}
 	}
 
 	if !hasFlag {
-		if envBind := strings.TrimSpace(a.getenv(web.EnvBindAddr)); envBind != "" {
+		if envBind := strings.TrimSpace(a.getenv(proxy.EnvBindAddr)); envBind != "" {
 			addr = envBind
 		}
 	}
-	resolvedAddr, err := web.ResolveListenAddr(addr, host, port)
+	return proxy.ResolveListenAddr(addr, host, port)
+}
+
+func (a App) runWeb(args []string) error {
+	if len(args) > 0 {
+		switch strings.TrimSpace(args[0]) {
+		case "start":
+			return a.runWebStart(args[1:])
+		case "stop":
+			return a.runWebStop(args[1:])
+		}
+	}
+
+	if hasHelpFlag(args) {
+		fmt.Fprintf(a.Out, `Usage:
+  sudo lab web start [--bind %s] [--host %s] [--port %s]   (start labdaemon + HTTPS labproxy in background)
+  sudo lab web stop                                        (stop background labproxy and labdaemon)
+  lab web [--bind %s] [--host %s] [--port %s]              (run HTTPS labproxy in the foreground)
+
+Options:
+  --bind, --addr <host:port>   HTTPS listen address (default: %s; override e.g. 127.0.0.1:7006; env: %s)
+  --host <host>                HTTPS listen host override (default: %s)
+  --port <port>                HTTPS listen port override (default: %s)
+
+Architecture (Proxmox VE pvedaemon + pveproxy model):
+  - labdaemon runs as root on 127.0.0.1:%s and unix://<data_dir>/run/labdaemon.sock
+  - labproxy runs unprivileged (www-data) on HTTPS :%s with PVEAuthCookie+CSRF and PVEAPIToken auth
+`, proxy.DefaultAddr, proxy.DefaultHost, proxy.DefaultPort, proxy.DefaultAddr, proxy.DefaultHost, proxy.DefaultPort, proxy.DefaultAddr, proxy.EnvBindAddr, proxy.DefaultHost, proxy.DefaultPort, daemon.DefaultPort, proxy.DefaultPort)
+		return nil
+	}
+
+	resolvedAddr, err := a.parseWebBindArgs("web", args)
 	if err != nil {
 		return err
 	}
@@ -1353,7 +1732,165 @@ Remote access:
 	if err != nil {
 		return err
 	}
-	return web.ListenAndServe(paths, web.Options{Addr: resolvedAddr}, a.Out)
+
+	// If labdaemon is not already listening on 127.0.0.1:7085, spin up an in-process labdaemon for foreground convenience.
+	daemonAddr := strings.TrimSpace(a.getenv(daemon.EnvDaemonAddr))
+	if daemonAddr == "" {
+		daemonAddr = daemon.DefaultAddr
+	}
+	if conn, dialErr := net.DialTimeout("tcp", daemonAddr, 150*time.Millisecond); dialErr == nil {
+		_ = conn.Close()
+	} else {
+		dInst, dErr := daemon.Start(paths, daemon.Options{
+			Addr:       daemonAddr,
+			AppVersion: AppVersion,
+		})
+		if dErr == nil {
+			daemonAddr = dInst.TCPAddr
+			defer func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_ = dInst.Shutdown(ctx)
+			}()
+		}
+	}
+
+	return proxy.ListenAndServe(paths, proxy.Options{
+		Addr:       resolvedAddr,
+		DaemonAddr: daemonAddr,
+	}, a.Out)
+}
+
+func (a App) runWebStart(args []string) error {
+	if hasHelpFlag(args) {
+		fmt.Fprintf(a.Out, `Usage:
+  sudo lab web start [--bind %s] [--host %s] [--port %s]
+
+Start Penguins Lab's privileged labdaemon (127.0.0.1:%s) and unprivileged HTTPS labproxy (:%s) in the background.
+
+Options:
+  --bind, --addr <host:port>   HTTPS listen address (default: %s; use --bind 127.0.0.1:7006 for loopback-only; env: %s)
+  --host <host>                HTTPS listen host override (default: %s)
+  --port <port>                HTTPS listen port override (default: %s)
+`, proxy.DefaultAddr, proxy.DefaultHost, proxy.DefaultPort, daemon.DefaultPort, proxy.DefaultPort, proxy.DefaultAddr, proxy.EnvBindAddr, proxy.DefaultHost, proxy.DefaultPort)
+		return nil
+	}
+	if err := a.requireRoot("web start", args...); err != nil {
+		return err
+	}
+
+	resolvedAddr, err := a.parseWebBindArgs("web start", args)
+	if err != nil {
+		return err
+	}
+
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	return proxy.StartStack(paths, proxy.StackOptions{
+		BindAddr:       resolvedAddr,
+		DropPrivileges: true,
+	}, a.Out)
+}
+
+func (a App) runWebStop(args []string) error {
+	if hasHelpFlag(args) {
+		fmt.Fprintln(a.Out, "Usage: sudo lab web stop [--timeout SEC]")
+		return nil
+	}
+	if err := a.requireRoot("web stop", args...); err != nil {
+		return err
+	}
+
+	webTimeout := 3 * time.Second
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		switch {
+		case tok == "--timeout" || strings.HasPrefix(tok, "--timeout="):
+			val, next, err := takeFlagVal(args, i, "--timeout")
+			if err != nil {
+				return err
+			}
+			i = next
+			secs, convErr := strconv.Atoi(val)
+			if convErr != nil || secs <= 0 {
+				return errors.New(i18n.T("cli.err.invalid_flag_value", "flag", "--timeout", "val", val))
+			}
+			webTimeout = time.Duration(secs) * time.Second
+		case strings.HasPrefix(tok, "-"):
+			return errors.New(i18n.T("cli.err.unknown_option", "cmd", "web stop", "opt", tok))
+		default:
+			return errors.New(i18n.T("cli.err.unsupported_arg", "cmd", "web stop", "arg", tok))
+		}
+	}
+
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	return proxy.StopStack(paths, webTimeout, a.Out)
+}
+
+func (a App) runInternalDaemon(args []string) error {
+	var addr, sockPath string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--addr":
+			val, next, err := takeFlagVal(args, i, "--addr")
+			if err != nil {
+				return err
+			}
+			i, addr = next, val
+		case "--socket":
+			val, next, err := takeFlagVal(args, i, "--socket")
+			if err != nil {
+				return err
+			}
+			i, sockPath = next, val
+		}
+	}
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	return daemon.ListenAndServe(paths, daemon.Options{
+		Addr:       addr,
+		SocketPath: sockPath,
+		AppVersion: AppVersion,
+	}, a.Out)
+}
+
+func (a App) runInternalProxy(args []string) error {
+	var bindAddr, daemonAddr string
+	var dropPrivs bool
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--bind", "--addr":
+			val, next, err := takeFlagVal(args, i, args[i])
+			if err != nil {
+				return err
+			}
+			i, bindAddr = next, val
+		case "--daemon-addr":
+			val, next, err := takeFlagVal(args, i, "--daemon-addr")
+			if err != nil {
+				return err
+			}
+			i, daemonAddr = next, val
+		case "--drop-privileges":
+			dropPrivs = true
+		}
+	}
+	paths, err := a.PathsFinder()
+	if err != nil {
+		return err
+	}
+	return proxy.ListenAndServe(paths, proxy.Options{
+		Addr:           bindAddr,
+		DaemonAddr:     daemonAddr,
+		DropPrivileges: dropPrivs,
+	}, a.Out)
 }
 
 func (a App) runCompletion(args []string) error {

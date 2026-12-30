@@ -1,4 +1,6 @@
 BINARY      := lab
+DAEMON_BIN  := labdaemon
+PROXY_BIN   := labproxy
 SETUP_BIN   := lab-setup
 GO          ?= go
 GOFLAGS     := -trimpath
@@ -21,6 +23,8 @@ ARCHS       := amd64 arm64 riscv64 loong64
 HOST_ARCH   := $(shell $(GO) env GOARCH)
 TARGET_ARCH ?= $(HOST_ARCH)
 BINS        := $(addprefix $(BINARY)-,$(ARCHS))
+DAEMON_BINS := $(addprefix $(DAEMON_BIN)-,$(ARCHS))
+PROXY_BINS  := $(addprefix $(PROXY_BIN)-,$(ARCHS))
 SETUP_BINS  := $(addprefix $(SETUP_BIN)-,$(ARCHS))
 PAYLOAD_DIR := cmd/lab-setup/payload
 DIST_DIR    ?= dist
@@ -32,17 +36,25 @@ BINDIR      ?= $(PREFIX)/bin
 .NOTPARALLEL:
 
 .PHONY: all build build-all setup setup-all release release-dry-run tag print-version test vet check clean install uninstall \
-	$(BINS) $(SETUP_BINS)
+	$(BINS) $(DAEMON_BINS) $(PROXY_BINS) $(SETUP_BINS)
 
 all: build
 
 build:
 	CGO_ENABLED=0 $(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $(BINARY) ./cmd/lab
+	CGO_ENABLED=0 $(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $(DAEMON_BIN) ./cmd/labdaemon
+	CGO_ENABLED=0 $(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $(PROXY_BIN) ./cmd/labproxy
 
-build-all: $(BINS)
+build-all: $(BINS) $(DAEMON_BINS) $(PROXY_BINS)
 
 $(BINS): $(BINARY)-%:
 	CGO_ENABLED=0 GOOS=linux GOARCH=$* $(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $@ ./cmd/lab
+
+$(DAEMON_BINS): $(DAEMON_BIN)-%:
+	CGO_ENABLED=0 GOOS=linux GOARCH=$* $(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $@ ./cmd/labdaemon
+
+$(PROXY_BINS): $(PROXY_BIN)-%:
+	CGO_ENABLED=0 GOOS=linux GOARCH=$* $(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $@ ./cmd/labproxy
 
 setup: $(SETUP_BIN)-$(TARGET_ARCH)
 
@@ -50,10 +62,12 @@ setup-all: $(SETUP_BINS)
 
 $(SETUP_BINS): $(SETUP_BIN)-%:
 	@set -e; \
-	trap 'rm -rf $(PAYLOAD_DIR)/lab $(PAYLOAD_DIR)/archs $(PAYLOAD_DIR)/runtime' EXIT; \
-	rm -rf $(PAYLOAD_DIR)/lab $(PAYLOAD_DIR)/archs $(PAYLOAD_DIR)/runtime; \
-	echo "==> Building payload binary lab for linux/$* ($(APP_VERSION))..."; \
+	trap 'rm -rf $(PAYLOAD_DIR)/lab $(PAYLOAD_DIR)/labdaemon $(PAYLOAD_DIR)/labproxy $(PAYLOAD_DIR)/archs $(PAYLOAD_DIR)/runtime' EXIT; \
+	rm -rf $(PAYLOAD_DIR)/lab $(PAYLOAD_DIR)/labdaemon $(PAYLOAD_DIR)/labproxy $(PAYLOAD_DIR)/archs $(PAYLOAD_DIR)/runtime; \
+	echo "==> Building payload binaries (lab, labdaemon, labproxy) for linux/$* ($(APP_VERSION))..."; \
 	CGO_ENABLED=0 GOOS=linux GOARCH=$* $(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $(PAYLOAD_DIR)/lab ./cmd/lab; \
+	CGO_ENABLED=0 GOOS=linux GOARCH=$* $(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $(PAYLOAD_DIR)/labdaemon ./cmd/labdaemon; \
+	CGO_ENABLED=0 GOOS=linux GOARCH=$* $(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $(PAYLOAD_DIR)/labproxy ./cmd/labproxy; \
 	mkdir -p $(PAYLOAD_DIR)/archs; \
 	cp -R archs/. $(PAYLOAD_DIR)/archs/; \
 	if [ -d runtime ] && [ "$*" = "$(HOST_ARCH)" ] && [ -n "$$(ls -A runtime 2>/dev/null)" ]; then \
@@ -74,7 +88,11 @@ release: build-all setup-all
 		stage_dir="$(DIST_DIR)/_stage/$$pkg_dir"; \
 		mkdir -p "$(DIST_DIR)/linux-$$arch" "$$stage_dir/archs"; \
 		install -m 0755 "$(BINARY)-$$arch" "$(DIST_DIR)/linux-$$arch/$(BINARY)"; \
+		install -m 0755 "$(DAEMON_BIN)-$$arch" "$(DIST_DIR)/linux-$$arch/$(DAEMON_BIN)"; \
+		install -m 0755 "$(PROXY_BIN)-$$arch" "$(DIST_DIR)/linux-$$arch/$(PROXY_BIN)"; \
 		install -m 0755 "$(BINARY)-$$arch" "$$stage_dir/$(BINARY)"; \
+		install -m 0755 "$(DAEMON_BIN)-$$arch" "$$stage_dir/$(DAEMON_BIN)"; \
+		install -m 0755 "$(PROXY_BIN)-$$arch" "$$stage_dir/$(PROXY_BIN)"; \
 		cp -R archs/. "$$stage_dir/archs/"; \
 		cp -f README.md "$$stage_dir/README.md"; \
 		if [ -f CHANGELOG.md ]; then cp -f CHANGELOG.md "$$stage_dir/CHANGELOG.md"; fi; \
@@ -147,6 +165,6 @@ uninstall: $(SETUP_BIN)-$(HOST_ARCH)
 	fi
 
 clean:
-	rm -f $(BINARY) $(BINS) $(SETUP_BIN) $(SETUP_BINS)
-	rm -rf $(PAYLOAD_DIR)/lab $(PAYLOAD_DIR)/archs $(PAYLOAD_DIR)/runtime
+	rm -f $(BINARY) $(DAEMON_BIN) $(PROXY_BIN) $(BINS) $(DAEMON_BINS) $(PROXY_BINS) $(SETUP_BIN) $(SETUP_BINS)
+	rm -rf $(PAYLOAD_DIR)/lab $(PAYLOAD_DIR)/labdaemon $(PAYLOAD_DIR)/labproxy $(PAYLOAD_DIR)/archs $(PAYLOAD_DIR)/runtime
 	rm -rf $(DIST_DIR)

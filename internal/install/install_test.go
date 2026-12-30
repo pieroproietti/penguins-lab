@@ -15,6 +15,8 @@ func fakeLabPayload(withRuntime bool) fstest.MapFS {
 	m := fstest.MapFS{
 		"payload/.gitkeep":                &fstest.MapFile{Data: nil},
 		"payload/lab":                     &fstest.MapFile{Data: []byte("#!/bin/sh\necho lab-binary\n"), Mode: 0o755},
+		"payload/labdaemon":               &fstest.MapFile{Data: []byte("#!/bin/sh\necho labdaemon-binary\n"), Mode: 0o755},
+		"payload/labproxy":                &fstest.MapFile{Data: []byte("#!/bin/sh\necho labproxy-binary\n"), Mode: 0o755},
 		"payload/archs/amd64/arch.yaml":   &fstest.MapFile{Data: []byte("qemu_bin: qemu-system-x86_64\n"), Mode: 0o644},
 		"payload/archs/arm64/arch.yaml":   &fstest.MapFile{Data: []byte("qemu_bin: qemu-system-aarch64\n"), Mode: 0o644},
 		"payload/archs/loong64/arch.yaml": &fstest.MapFile{Data: []byte("qemu_bin: qemu-system-loongarch64\n"), Mode: 0o644},
@@ -81,6 +83,12 @@ func TestInstallAndUninstallLifecycleWithProxmoxISOGuard(t *testing.T) {
 			}
 			return nil, user.UnknownUserError(name)
 		},
+		LookupGroup: func(name string) (*user.Group, error) {
+			if name == "www-data" {
+				return &user.Group{Name: "www-data", Gid: "33"}, nil
+			}
+			return nil, user.UnknownGroupError(name)
+		},
 		Chown: func(p string, uid, gid int) error {
 			chowns = append(chowns, chownCall{path: p, uid: uid, gid: gid})
 			return nil
@@ -90,14 +98,26 @@ func TestInstallAndUninstallLifecycleWithProxmoxISOGuard(t *testing.T) {
 		t.Fatalf("Install failed: %v (stderr: %s)", err, errOut.String())
 	}
 
-	// Verify /usr/local/bin/lab binary with 0755 permissions
+	// Verify /usr/local/bin/{lab,labdaemon,labproxy} binaries with 0755 permissions and systemd units
 	binPath := filepath.Join(localBin, "lab")
-	info, err := os.Stat(binPath)
-	if err != nil {
-		t.Fatalf("binary %s not installed: %v", binPath, err)
+	for _, bName := range []string{"lab", "labdaemon", "labproxy"} {
+		bp := filepath.Join(localBin, bName)
+		info, statErr := os.Stat(bp)
+		if statErr != nil {
+			t.Fatalf("binary %s not installed: %v", bp, statErr)
+		}
+		if info.Mode().Perm() != 0o755 {
+			t.Fatalf("binary %s permissions = %o, want 0755", bp, info.Mode().Perm())
+		}
 	}
-	if info.Mode().Perm() != 0o755 {
-		t.Fatalf("binary %s permissions = %o, want 0755", binPath, info.Mode().Perm())
+
+	daemonUnit, err := os.ReadFile(filepath.Join(tmpRoot, "usr/lib/systemd/system/labdaemon.service"))
+	if err != nil || !strings.Contains(string(daemonUnit), "User=root\n") || !strings.Contains(string(daemonUnit), "127.0.0.1:7085") {
+		t.Fatalf("unexpected labdaemon.service: err=%v\n%s", err, string(daemonUnit))
+	}
+	proxyUnit, err := os.ReadFile(filepath.Join(tmpRoot, "usr/lib/systemd/system/labproxy.service"))
+	if err != nil || !strings.Contains(string(proxyUnit), "User=www-data\n") || !strings.Contains(string(proxyUnit), "After=network.target labdaemon.service") || !strings.Contains(string(proxyUnit), "0.0.0.0:7006") {
+		t.Fatalf("unexpected labproxy.service: err=%v\n%s", err, string(proxyUnit))
 	}
 
 	// Verify /usr/lib/penguins-lab/archs, runtime, and system completions (bash, zsh, fish)
@@ -120,24 +140,40 @@ func TestInstallAndUninstallLifecycleWithProxmoxISOGuard(t *testing.T) {
 		}
 	}
 
-	// Verify /var/lib/penguins-lab/{qemu-server,vms,run} chowned to SUDO_USER (1000:1000) with mode 0775
+	// Verify /var/lib/penguins-lab/{qemu-server,vms,run} chowned to SUDO_USER (1000:1000) with mode 0775,
+	// and /var/lib/penguins-lab/ssl chowned to root:www-data (0:33) with mode 0750
 	stateDir := filepath.Join(tmpRoot, "var/lib/penguins-lab")
-	if len(chowns) != 4 {
-		t.Fatalf("expected 4 chown calls for stateDir/qemu-server/vms/run (pveISO already exists), got %d: %+v", len(chowns), chowns)
+	sslDir := filepath.Join(stateDir, "ssl")
+	if len(chowns) != 5 {
+		t.Fatalf("expected 5 chown calls for stateDir/qemu-server/vms/run + ssl (pveISO already exists), got %d: %+v", len(chowns), chowns)
 	}
+	foundSSLChown := false
 	for _, c := range chowns {
+		if c.path == sslDir {
+			foundSSLChown = true
+			if c.uid != 0 || c.gid != 33 {
+				t.Fatalf("unexpected chown for %s: %d:%d, want 0:33 (root:www-data)", c.path, c.uid, c.gid)
+			}
+			continue
+		}
 		if c.uid != 1000 || c.gid != 1000 {
 			t.Fatalf("unexpected chown for %s: %d:%d", c.path, c.uid, c.gid)
 		}
 	}
-	for _, sub := range []string{"", "qemu-server", "vms", "run"} {
+	if !foundSSLChown {
+		t.Fatalf("expected chown call on %s", sslDir)
+	}
+	for _, sub := range []string{"", "qemu-server", "vms", "run", "ssl"} {
 		st, statErr := os.Stat(filepath.Join(stateDir, sub))
 		if statErr != nil {
 			t.Fatalf("missing state directory: %v", statErr)
 		}
 		wantPerm := os.FileMode(0o775)
-		if sub == "run" {
+		switch sub {
+		case "run":
 			wantPerm = 0o700
+		case "ssl":
+			wantPerm = 0o750
 		}
 		if st.Mode().Perm() != wantPerm {
 			t.Fatalf("permissions on %s = %o, want %04o", filepath.Join(stateDir, sub), st.Mode().Perm(), wantPerm)
@@ -169,8 +205,16 @@ func TestInstallAndUninstallLifecycleWithProxmoxISOGuard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("standard Uninstall failed: %v", err)
 	}
-	if _, err := os.Stat(binPath); !os.IsNotExist(err) {
-		t.Fatalf("binary %s should have been removed", binPath)
+	for _, removedPath := range []string{
+		binPath,
+		filepath.Join(localBin, "labdaemon"),
+		filepath.Join(localBin, "labproxy"),
+		filepath.Join(tmpRoot, "usr/lib/systemd/system/labdaemon.service"),
+		filepath.Join(tmpRoot, "usr/lib/systemd/system/labproxy.service"),
+	} {
+		if _, err := os.Stat(removedPath); !os.IsNotExist(err) {
+			t.Fatalf("%s should have been removed by Uninstall", removedPath)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(tmpRoot, "usr/lib/penguins-lab")); !os.IsNotExist(err) {
 		t.Fatalf("/usr/lib/penguins-lab should have been removed")
@@ -257,5 +301,9 @@ func TestInstallCreatesFallbackISODirWhenProxmoxISOMissing(t *testing.T) {
 	fallbackISO := filepath.Join(tmpRoot, "var/lib/penguins-lab/iso")
 	if st, err := os.Stat(fallbackISO); err != nil || !st.IsDir() {
 		t.Fatalf("expected fallback ISO directory creation at %s: %v", fallbackISO, err)
+	}
+	sslDir := filepath.Join(tmpRoot, "var/lib/penguins-lab/ssl")
+	if st, err := os.Stat(sslDir); err != nil || !st.IsDir() || st.Mode().Perm() != 0o750 {
+		t.Fatalf("expected ssl directory at %s with mode 0750: err=%v", sslDir, err)
 	}
 }

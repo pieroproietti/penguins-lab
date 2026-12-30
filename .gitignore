@@ -4,6 +4,10 @@
 /lab-arm64
 /lab-riscv64
 /lab-loong64
+/labdaemon
+/labdaemon-*
+/labproxy
+/labproxy-*
 /lab-setup
 /lab-setup-*
 /cmd/lab-setup/payload/*

@@ -442,7 +442,7 @@ _lab_completions() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-    local top_cmds="cdrom completion config connect create destroy eject help iso list reboot rename set setup ssh start status stop uninstall version web"
+    local top_cmds="cdrom completion config connect create destroy eject help iso list reboot rename set setup ssh start status stop token uninstall user version web"
     local archs="amd64 arm64 loong64 riscv64"
 
     # Identify primary subcommand and its positional arguments (skipping global/command flags with values)
@@ -450,7 +450,7 @@ _lab_completions() {
     for (( i=1; i < COMP_CWORD; i++ )); do
         word="${COMP_WORDS[i]}"
         case "${word}" in
-            --home|--lang|--vmid|-vmid|--arch|-arch|--name|-name|--delete|-delete|--size|-size|-s|--ram|-ram|--memory|-memory|--smp|-smp|--cores|-cores|--iso|-iso|--cdrom|-cdrom|--ide2|-ide2|--boot|-boot|--ssh-port|-ssh-port|--addr|--bind|--host|--port|--timeout|--prefix|--root)
+            --home|--lang|--vmid|-vmid|--arch|-arch|--name|-name|--delete|-delete|--size|-size|-s|--ram|-ram|--memory|-memory|--smp|-smp|--cores|-cores|--iso|-iso|--cdrom|-cdrom|--ide2|-ide2|--boot|-boot|--ssh-port|-ssh-port|--addr|--bind|--host|--port|--timeout|--prefix|--root|--password|--comment)
                 (( i++ ))
                 continue
                 ;;
@@ -492,11 +492,11 @@ _lab_completions() {
             return 0
             ;;
         --addr|--bind)
-            COMPREPLY=( $(compgen -W "127.0.0.1:7006" -- "${cur}") )
+            COMPREPLY=( $(compgen -W "0.0.0.0:7006 127.0.0.1:7006" -- "${cur}") )
             return 0
             ;;
         --host)
-            COMPREPLY=( $(compgen -W "127.0.0.1" -- "${cur}") )
+            COMPREPLY=( $(compgen -W "0.0.0.0 127.0.0.1" -- "${cur}") )
             return 0
             ;;
         --port)
@@ -597,7 +597,7 @@ _lab_completions() {
 
         start|up)
             if [[ "${cur}" == -* ]]; then
-                COMPREPLY=( $(compgen -W "--bind --host --port --addr -d --daemon --foreground --iso --ram --smp --help -h" -- "${cur}") )
+                COMPREPLY=( $(compgen -W "-d --daemon --foreground --iso --ram --smp --help -h" -- "${cur}") )
             elif [[ ${#pos_args[@]} -eq 0 ]]; then
                 local vmids="$(_lab_list_vmids)"
                 COMPREPLY=( $(compgen -W "${vmids} ${archs}" -- "${cur}") )
@@ -715,8 +715,40 @@ _lab_completions() {
             return 0
             ;;
 
+        token)
+            if [[ ${#pos_args[@]} -eq 0 ]]; then
+                COMPREPLY=( $(compgen -W "create list delete --help -h" -- "${cur}") )
+            elif [[ "${pos_args[0]}" == "create" || "${pos_args[0]}" == "add" ]]; then
+                COMPREPLY=( $(compgen -W "--comment --help -h root@pam" -- "${cur}") )
+            else
+                COMPREPLY=( $(compgen -W "--help -h" -- "${cur}") )
+            fi
+            return 0
+            ;;
+
+        user)
+            if [[ ${#pos_args[@]} -eq 0 ]]; then
+                COMPREPLY=( $(compgen -W "add list delete --help -h" -- "${cur}") )
+            elif [[ "${pos_args[0]}" == "add" || "${pos_args[0]}" == "create" ]]; then
+                COMPREPLY=( $(compgen -W "--password --comment --help -h" -- "${cur}") )
+            else
+                COMPREPLY=( $(compgen -W "--help -h" -- "${cur}") )
+            fi
+            return 0
+            ;;
+
         web)
-            COMPREPLY=( $(compgen -W "--bind --host --port --addr --help -h" -- "${cur}") )
+            if [[ ${#pos_args[@]} -eq 0 ]]; then
+                if [[ "${cur}" == -* ]]; then
+                    COMPREPLY=( $(compgen -W "--bind --host --port --addr --help -h" -- "${cur}") )
+                else
+                    COMPREPLY=( $(compgen -W "start stop" -- "${cur}") )
+                fi
+            elif [[ "${pos_args[0]}" == "start" ]]; then
+                COMPREPLY=( $(compgen -W "--bind --host --port --addr --help -h" -- "${cur}") )
+            elif [[ "${pos_args[0]}" == "stop" ]]; then
+                COMPREPLY=( $(compgen -W "--timeout --help -h" -- "${cur}") )
+            fi
             return 0
             ;;
     esac
@@ -799,12 +831,14 @@ _lab() {
         'set:Set VM options (--name, --cores, --memory, --boot, ...)'
         'setup:Check or prepare QEMU/UEFI packages and isolated runtime'
         'ssh:Open an SSH session to a VM'
-        'start:Start a VM or the background Web UI daemon'
+        'start:Start a VM'
         'status:Alias for list'
-        'stop:Stop a VM or the Web UI daemon'
+        'stop:Stop a VM'
+        'token:Manage PVEAPIToken credentials'
         'uninstall:Uninstall lab and system assets'
+        'user:Manage @lab authentication realm users'
         'version:Show penguins-lab version'
-        'web:Run the Web UI in the foreground'
+        'web:Manage labdaemon + HTTPS labproxy (start/stop) or run in the foreground'
     )
 
     if (( CURRENT == 2 )); then
@@ -891,10 +925,6 @@ _lab() {
             ;;
         start|up)
             _arguments \
-                '--bind[Web UI daemon listen address]:addr:(127.0.0.1:7006)' \
-                '--host[Web UI daemon listen host]:host:(127.0.0.1)' \
-                '--port[Web UI daemon listen port]:port:(7006)' \
-                '--addr[Web UI daemon listen address]:addr:(127.0.0.1:7006)' \
                 '-d[Run in daemon mode]' \
                 '--daemon[Run in daemon mode]' \
                 '--foreground[Run QEMU in the foreground]' \
@@ -972,14 +1002,63 @@ _lab() {
                 '--help[Show help]' \
                 '-h[Show help]'
             ;;
-        web)
+        token)
             _arguments \
-                '--bind[HTTP listen address]:addr:(127.0.0.1:7006)' \
-                '--host[HTTP listen host]:host:(127.0.0.1)' \
-                '--port[HTTP listen port]:port:(7006)' \
-                '--addr[HTTP listen address]:addr:(127.0.0.1:7006)' \
+                '--comment[Optional description]:comment:' \
                 '--help[Show help]' \
-                '-h[Show help]'
+                '-h[Show help]' \
+                '1:subcommand:(create list delete)'
+            ;;
+        user)
+            _arguments \
+                '--password[User password]:password:' \
+                '--comment[Optional description]:comment:' \
+                '--help[Show help]' \
+                '-h[Show help]' \
+                '1:subcommand:(add list delete)'
+            ;;
+        web)
+            local web_action="" j
+            for (( j=i+1; j < CURRENT; j++ )); do
+                case "${words[j]}" in
+                    start|stop) web_action="${words[j]}"; break ;;
+                esac
+            done
+            case "${web_action}" in
+                start)
+                    _arguments \
+                        '--bind[HTTP listen address]:addr:(127.0.0.1:7006)' \
+                        '--host[HTTP listen host]:host:(127.0.0.1)' \
+                        '--port[HTTP listen port]:port:(7006)' \
+                        '--addr[HTTP listen address]:addr:(127.0.0.1:7006)' \
+                        '--help[Show help]' \
+                        '-h[Show help]'
+                    ;;
+                stop)
+                    _arguments \
+                        '--timeout[Shutdown timeout in seconds]:sec:(3 5 10 30)' \
+                        '--help[Show help]' \
+                        '-h[Show help]'
+                    ;;
+                *)
+                    local -a web_cmds
+                    web_cmds=(
+                        'start:Start the Web UI daemon in the background'
+                        'stop:Stop the background Web UI daemon'
+                    )
+                    if [[ "${words[CURRENT]}" == -* ]]; then
+                        _arguments \
+                            '--bind[HTTP listen address]:addr:(127.0.0.1:7006)' \
+                            '--host[HTTP listen host]:host:(127.0.0.1)' \
+                            '--port[HTTP listen port]:port:(7006)' \
+                            '--addr[HTTP listen address]:addr:(127.0.0.1:7006)' \
+                            '--help[Show help]' \
+                            '-h[Show help]'
+                    else
+                        _describe 'web subcommand' web_cmds
+                    fi
+                    ;;
+            esac
             ;;
         list|status|version)
             _arguments '--help[Show help]' '-h[Show help]'
@@ -1032,8 +1111,8 @@ complete -c lab -n "__fish_use_subcommand" -a "create" -d "Create a new VM"
 complete -c lab -n "__fish_use_subcommand" -a "set" -d "Set VM options (--name, --cores, --memory, ...)"
 complete -c lab -n "__fish_use_subcommand" -a "rename" -d "Rename a VM"
 complete -c lab -n "__fish_use_subcommand" -a "config" -d "Show VM configuration (<vmid>.conf)"
-complete -c lab -n "__fish_use_subcommand" -a "start" -d "Start a VM or the Web UI daemon"
-complete -c lab -n "__fish_use_subcommand" -a "stop" -d "Stop a VM or the Web UI daemon"
+complete -c lab -n "__fish_use_subcommand" -a "start" -d "Start a VM"
+complete -c lab -n "__fish_use_subcommand" -a "stop" -d "Stop a VM"
 complete -c lab -n "__fish_use_subcommand" -a "reboot" -d "Warm-reboot a VM via QMP"
 complete -c lab -n "__fish_use_subcommand" -a "cdrom" -d "Insert, swap, or eject CD-ROM ISO"
 complete -c lab -n "__fish_use_subcommand" -a "iso" -d "Insert, swap, or eject CD-ROM ISO"
@@ -1042,8 +1121,10 @@ complete -c lab -n "__fish_use_subcommand" -a "connect" -d "Open SPICE viewer or
 complete -c lab -n "__fish_use_subcommand" -a "ssh" -d "Open SSH session to a VM"
 complete -c lab -n "__fish_use_subcommand" -a "destroy" -d "Permanently delete a VM"
 complete -c lab -n "__fish_use_subcommand" -a "setup" -d "Check/prepare QEMU/UEFI packages and isolated runtime"
+complete -c lab -n "__fish_use_subcommand" -a "token" -d "Manage PVEAPIToken credentials"
+complete -c lab -n "__fish_use_subcommand" -a "user" -d "Manage @lab realm users"
 complete -c lab -n "__fish_use_subcommand" -a "uninstall" -d "Uninstall lab and static assets"
-complete -c lab -n "__fish_use_subcommand" -a "web" -d "Run Web UI in the foreground"
+complete -c lab -n "__fish_use_subcommand" -a "web" -d "Manage Web UI daemon (start/stop) or run in foreground"
 complete -c lab -n "__fish_use_subcommand" -a "completion" -d "Generate or install shell autocompletion"
 complete -c lab -n "__fish_use_subcommand" -a "version" -d "Show version"
 complete -c lab -n "__fish_use_subcommand" -a "help" -d "Show help"
@@ -1080,22 +1161,18 @@ complete -c lab -n "__fish_seen_subcommand_from set" -l boot -xa "order=ide2;scs
 complete -c lab -n "__fish_seen_subcommand_from set" -l ssh-port -r -d "Set host forwarded SSH port"
 
 # Dynamic <vmid> targets for start / stop / reboot / set / config / rename / destroy / connect / ssh
-complete -c lab -n "__fish_seen_subcommand_from set rename config start up stop reboot cdrom iso eject destroy connect ssh" -a "(__lab_vmids)"
+complete -c lab -n "not __fish_seen_subcommand_from web; and __fish_seen_subcommand_from set rename config start up stop reboot cdrom iso eject destroy connect ssh" -a "(__lab_vmids)"
 complete -c lab -n "__fish_seen_subcommand_from cdrom iso" -l eject -d "Eject CD-ROM ISO"
 complete -c lab -n "__fish_seen_subcommand_from cdrom iso" -l iso -r -F -d "ISO image"
-complete -c lab -n "__fish_seen_subcommand_from start up" -l bind -xa "127.0.0.1:7006" -d "Web UI daemon bind address"
-complete -c lab -n "__fish_seen_subcommand_from start up" -l host -xa "127.0.0.1" -d "Web UI daemon bind host"
-complete -c lab -n "__fish_seen_subcommand_from start up" -l port -xa "7006" -d "Web UI daemon bind port"
-complete -c lab -n "__fish_seen_subcommand_from start up" -l addr -xa "127.0.0.1:7006" -d "Web UI daemon address"
-complete -c lab -n "__fish_seen_subcommand_from start up" -l foreground -d "Run QEMU in the foreground"
-complete -c lab -n "__fish_seen_subcommand_from start up" -s d -l daemon -d "Run QEMU in the background"
-complete -c lab -n "__fish_seen_subcommand_from start up" -l iso -r -F -d "ISO image"
-complete -c lab -n "__fish_seen_subcommand_from start up" -l ram -xa "1G 2G 4G 8G 16G" -d "RAM override"
-complete -c lab -n "__fish_seen_subcommand_from start up" -l smp -xa "1 2 4 8" -d "vCPU override"
+complete -c lab -n "not __fish_seen_subcommand_from web; and __fish_seen_subcommand_from start up" -l foreground -d "Run QEMU in the foreground"
+complete -c lab -n "not __fish_seen_subcommand_from web; and __fish_seen_subcommand_from start up" -s d -l daemon -d "Run QEMU in the background"
+complete -c lab -n "not __fish_seen_subcommand_from web; and __fish_seen_subcommand_from start up" -l iso -r -F -d "ISO image"
+complete -c lab -n "not __fish_seen_subcommand_from web; and __fish_seen_subcommand_from start up" -l ram -xa "1G 2G 4G 8G 16G" -d "RAM override"
+complete -c lab -n "not __fish_seen_subcommand_from web; and __fish_seen_subcommand_from start up" -l smp -xa "1 2 4 8" -d "vCPU override"
 
-complete -c lab -n "__fish_seen_subcommand_from stop" -s f -l force -d "Force stop"
-complete -c lab -n "__fish_seen_subcommand_from stop" -l all -d "Stop all VMs"
-complete -c lab -n "__fish_seen_subcommand_from stop" -l timeout -xa "3 5 10 30" -d "Timeout in seconds"
+complete -c lab -n "not __fish_seen_subcommand_from web; and __fish_seen_subcommand_from stop" -s f -l force -d "Force stop"
+complete -c lab -n "not __fish_seen_subcommand_from web; and __fish_seen_subcommand_from stop" -l all -d "Stop all VMs"
+complete -c lab -n "not __fish_seen_subcommand_from web; and __fish_seen_subcommand_from stop" -l timeout -xa "3 5 10 30" -d "Timeout in seconds"
 
 complete -c lab -n "__fish_seen_subcommand_from connect; and not __fish_seen_subcommand_from ssh viewer spice" -a "ssh viewer spice" -d "Connection mode"
 complete -c lab -n "__fish_seen_subcommand_from destroy" -s y -l yes -d "Automatic confirmation"
@@ -1113,11 +1190,21 @@ complete -c lab -n "__fish_seen_subcommand_from uninstall" -l prefix -r -a "(__f
 complete -c lab -n "__fish_seen_subcommand_from uninstall" -l usr-bin -d "Target /usr/bin"
 complete -c lab -n "__fish_seen_subcommand_from uninstall" -l root -r -a "(__fish_complete_directories)" -d "Target root filesystem"
 
+# token & user
+complete -c lab -n "__fish_seen_subcommand_from token; and not __fish_seen_subcommand_from create list delete" -a "create list delete" -d "Token action"
+complete -c lab -n "__fish_seen_subcommand_from token" -l comment -r -d "Token description"
+complete -c lab -n "__fish_seen_subcommand_from user; and not __fish_seen_subcommand_from add list delete" -a "add list delete" -d "User action"
+complete -c lab -n "__fish_seen_subcommand_from user" -l password -r -d "User password"
+complete -c lab -n "__fish_seen_subcommand_from user" -l comment -r -d "User description"
+
 # web
-complete -c lab -n "__fish_seen_subcommand_from web" -l bind -xa "127.0.0.1:7006" -d "HTTP listen address"
-complete -c lab -n "__fish_seen_subcommand_from web" -l host -xa "127.0.0.1" -d "HTTP listen host"
-complete -c lab -n "__fish_seen_subcommand_from web" -l port -xa "7006" -d "HTTP listen port"
-complete -c lab -n "__fish_seen_subcommand_from web" -l addr -xa "127.0.0.1:7006" -d "HTTP listen address"
+complete -c lab -n "__fish_seen_subcommand_from web; and not __fish_seen_subcommand_from start stop" -a "start" -d "Start labdaemon + HTTPS labproxy in background"
+complete -c lab -n "__fish_seen_subcommand_from web; and not __fish_seen_subcommand_from start stop" -a "stop" -d "Stop background labproxy and labdaemon"
+complete -c lab -n "__fish_seen_subcommand_from web; and not __fish_seen_subcommand_from stop" -l bind -xa "0.0.0.0:7006 127.0.0.1:7006" -d "HTTPS listen address"
+complete -c lab -n "__fish_seen_subcommand_from web; and not __fish_seen_subcommand_from stop" -l host -xa "0.0.0.0 127.0.0.1" -d "HTTPS listen host"
+complete -c lab -n "__fish_seen_subcommand_from web; and not __fish_seen_subcommand_from stop" -l port -xa "7006" -d "HTTPS listen port"
+complete -c lab -n "__fish_seen_subcommand_from web; and not __fish_seen_subcommand_from stop" -l addr -xa "0.0.0.0:7006 127.0.0.1:7006" -d "HTTPS listen address"
+complete -c lab -n "__fish_seen_subcommand_from web; and __fish_seen_subcommand_from stop" -l timeout -xa "3 5 10 30" -d "Timeout in seconds"
 `
 }
 

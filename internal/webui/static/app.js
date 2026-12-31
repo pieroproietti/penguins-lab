@@ -5,6 +5,9 @@
   const STORAGE_TASKS_COLLAPSED_KEY = "penguins_lab_tasks_collapsed";
   const STORAGE_TASKS_HEIGHT_KEY = "penguins_lab_tasks_height";
   const STORAGE_AUTH_KEY = "penguins_lab_auth";
+  const AUTH_COOKIE_NAME = "LABAuthCookie";
+  const TICKET_RENEW_AGE_SEC = 15 * 60;
+  const TICKET_RENEW_RETRY_MS = 60 * 1000;
   const SUPPORTED_LOCALES = ["de", "en", "es", "fr", "it", "pl", "pt", "bg", "ru", "uk", "ja", "zh", "fa"];
 
   const AUTH_LABELS = {
@@ -257,6 +260,9 @@
     auth: {
       username: String(bootInfo.UserName || "").trim(),
       csrfToken: String(bootInfo.CSRFPreventionToken || "").trim(),
+      ticket: "",
+      renewing: false,
+      lastRenewAttemptMs: 0,
     },
     host: null,
     vms: [],
@@ -634,7 +640,40 @@
     }
   }
 
+  function readAuthCookieTicket() {
+    const raw = (typeof document !== "undefined" && document.cookie) ? String(document.cookie) : "";
+    if (!raw) return "";
+    const prefix = AUTH_COOKIE_NAME + "=";
+    for (const part of raw.split(";")) {
+      const seg = part.trim();
+      if (seg.startsWith(prefix)) {
+        const val = seg.slice(prefix.length).trim();
+        if (!val) continue;
+        try {
+          return decodeURIComponent(val);
+        } catch (_) {
+          return val;
+        }
+      }
+    }
+    return "";
+  }
+
+  function parseTicketTimestampSec(ticket) {
+    const t = String(ticket || "").trim();
+    const sep = t.indexOf("::");
+    if (sep <= 0) return 0;
+    const parts = t.slice(0, sep).split(":");
+    if (parts.length !== 3 || !/^[0-9A-Fa-f]{8}$/.test(parts[2])) return 0;
+    const sec = parseInt(parts[2], 16);
+    return Number.isFinite(sec) && sec > 0 ? sec : 0;
+  }
+
   function loadStoredSession() {
+    const cookieTicket = readAuthCookieTicket();
+    if (cookieTicket) {
+      state.auth.ticket = cookieTicket;
+    }
     if (isAuthenticated()) {
       syncAuthChrome();
       return;
@@ -646,6 +685,9 @@
         if (parsed && parsed.username && parsed.csrfToken) {
           state.auth.username = String(parsed.username);
           state.auth.csrfToken = String(parsed.csrfToken);
+          if (!state.auth.ticket && parsed.ticket) {
+            state.auth.ticket = String(parsed.ticket);
+          }
         }
       }
     } catch (_) {
@@ -658,14 +700,16 @@
     state.auth.username = String(username || "");
     state.auth.csrfToken = String(csrfToken || "");
     if (ticket) {
+      state.auth.ticket = String(ticket);
       const secureAttr = window.location && window.location.protocol === "https:" ? "; Secure" : "";
-      document.cookie = "PVEAuthCookie=" + encodeURIComponent(ticket) + "; Path=/; SameSite=Lax" + secureAttr;
+      document.cookie = AUTH_COOKIE_NAME + "=" + encodeURIComponent(ticket) + "; Path=/; SameSite=Lax" + secureAttr;
     }
     try {
       if (window.sessionStorage) {
         window.sessionStorage.setItem(STORAGE_AUTH_KEY, JSON.stringify({
           username: state.auth.username,
           csrfToken: state.auth.csrfToken,
+          ticket: state.auth.ticket || "",
         }));
       }
     } catch (_) {
@@ -677,8 +721,10 @@
   function clearAuthSession() {
     state.auth.username = "";
     state.auth.csrfToken = "";
+    state.auth.ticket = "";
+    state.auth.lastRenewAttemptMs = 0;
     const secureAttr = window.location && window.location.protocol === "https:" ? "; Secure" : "";
-    document.cookie = "PVEAuthCookie=; Path=/; Max-Age=0; SameSite=Lax" + secureAttr;
+    document.cookie = AUTH_COOKIE_NAME + "=; Path=/; Max-Age=0; SameSite=Lax" + secureAttr;
     try {
       if (window.sessionStorage) {
         window.sessionStorage.removeItem(STORAGE_AUTH_KEY);
@@ -687,6 +733,42 @@
       // Ignore storage errors
     }
     syncAuthChrome();
+  }
+
+  async function renewAuthTicketIfNeeded() {
+    if (!isAuthenticated() || state.auth.renewing) return;
+    const curTicket = state.auth.ticket || readAuthCookieTicket();
+    if (!curTicket) return;
+    state.auth.ticket = curTicket;
+
+    const nowMs = Date.now();
+    if (state.auth.lastRenewAttemptMs > 0 && (nowMs - state.auth.lastRenewAttemptMs) < TICKET_RENEW_RETRY_MS) {
+      return;
+    }
+    const tsSec = parseTicketTimestampSec(curTicket);
+    if (tsSec > 0) {
+      const ageSec = Math.floor(nowMs / 1000) - tsSec;
+      if (ageSec < TICKET_RENEW_AGE_SEC) {
+        return;
+      }
+    }
+
+    state.auth.renewing = true;
+    state.auth.lastRenewAttemptMs = nowMs;
+    try {
+      const res = await apiJSON("/api2/json/access/ticket", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: state.auth.username, password: curTicket }),
+      });
+      if (res && res.ticket && res.CSRFPreventionToken) {
+        saveAuthSession(res.username || state.auth.username, res.ticket, res.CSRFPreventionToken);
+      }
+    } catch (_) {
+      // Keep active session on transient renewal failure; apiJSON will handle genuine 401 expiry
+    } finally {
+      state.auth.renewing = false;
+    }
   }
 
   async function loadLoginDomains() {
@@ -3392,6 +3474,12 @@
     }
   });
 
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && isAuthenticated()) {
+      renewAuthTicketIfNeeded();
+    }
+  });
+
   (async function init() {
     loadTasksCollapsedPref();
     setTasksCollapsed(state.tasksCollapsed);
@@ -3399,12 +3487,14 @@
     const initialLang = detectInitialLocale();
     await loadLocale(initialLang, false);
     if (isAuthenticated()) {
+      await renewAuthTicketIfNeeded();
       await refreshAll(false);
     } else {
       openLoginModal("");
     }
-    setInterval(() => {
+    setInterval(async () => {
       if (isAuthenticated()) {
+        await renewAuthTicketIfNeeded();
         refreshAll(true);
       }
     }, 4000);

@@ -172,6 +172,37 @@ func TestTicketCSRFAndAPITokenMiddlewareLifecycle(t *testing.T) {
 	if _, err := AuthenticateRequest(paths, pubKeys, reqTokenPost, true); err == nil {
 		t.Fatalf("deleted API token must no longer authenticate")
 	}
+
+	// 5. Coexistence with Proxmox VE on :8006 (host-wide browser cookie jar shares PVEAuthCookie across ports):
+	// FormatAuthCookie MUST emit LABAuthCookie, and a foreign PVEAuthCookie from PVE :8006 must never override
+	// a valid LABAuthCookie, Authorization ticket, or Authorization PVEAPIToken.
+	formattedCookie := FormatAuthCookie(ticket, true)
+	if !strings.HasPrefix(formattedCookie, "LABAuthCookie=") {
+		t.Fatalf("FormatAuthCookie must emit LABAuthCookie=..., got %q", formattedCookie)
+	}
+
+	foreignPVETicket := "PVE:root@pam:6954A800::foreignProxmoxVERSASignatureFromPort8006=="
+	coexistCookie := "PVEAuthCookie=" + url.QueryEscape(foreignPVETicket) + "; LABAuthCookie=" + url.QueryEscape(ticket)
+
+	reqCoexist := httptest.NewRequest(http.MethodPost, "/api2/json/nodes/fabrica/qemu/10/status/start", nil)
+	reqCoexist.Header.Set("Cookie", coexistCookie)
+	reqCoexist.Header.Set("CSRFPreventionToken", csrf)
+	pCoexist, err := AuthenticateRequest(paths, pubKeys, reqCoexist, true)
+	if err != nil || pCoexist.UserID != "artisan@pam" || pCoexist.Ticket != ticket {
+		t.Fatalf("coexisting PVEAuthCookie + LABAuthCookie failed: p=%+v err=%v", pCoexist, err)
+	}
+
+	coexistTok, err := CreateAPIToken(paths, "artisan@pam", "coexist", "PVE coexist token", 0, "")
+	if err != nil {
+		t.Fatalf("CreateAPIToken(coexist): %v", err)
+	}
+	reqForeignCookiePlusToken := httptest.NewRequest(http.MethodPost, "/api2/json/nodes/fabrica/qemu/10/status/start", nil)
+	reqForeignCookiePlusToken.Header.Set("Cookie", "PVEAuthCookie="+url.QueryEscape(foreignPVETicket))
+	reqForeignCookiePlusToken.Header.Set("Authorization", "PVEAPIToken="+coexistTok.FullTokenID+"="+coexistTok.Value)
+	pForeignTok, err := AuthenticateRequest(paths, pubKeys, reqForeignCookiePlusToken, true)
+	if err != nil || pForeignTok.Method != MethodAPIToken || pForeignTok.AuthID != "artisan@pam!coexist" {
+		t.Fatalf("foreign PVEAuthCookie must not shadow Authorization PVEAPIToken: p=%+v err=%v", pForeignTok, err)
+	}
 }
 
 func TestAuthenticateUserLabAndPAMShadowRealms(t *testing.T) {

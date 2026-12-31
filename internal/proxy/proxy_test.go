@@ -204,10 +204,13 @@ func TestHTTPSProxyAuthCSRFTokensVMFlowAndMultiNodeForwarding(t *testing.T) {
 	_ = respJS.Body.Close()
 	jsStr := string(jsBytes)
 	assertBalancedJS(t, "webui/static/app.js", jsStr)
-	for _, wantHook := range []string{"openVMContextMenu", "openNodeContextMenu", "openForceStopModal", "stopTaskViewerPolling"} {
+	for _, wantHook := range []string{"openVMContextMenu", "openNodeContextMenu", "openForceStopModal", "stopTaskViewerPolling", "LABAuthCookie", "renewAuthTicketIfNeeded"} {
 		if !strings.Contains(jsStr, wantHook) {
 			t.Fatalf("app.js missing expected PVE UI hook %q", wantHook)
 		}
+	}
+	if strings.Contains(jsStr, "PVEAuthCookie=") {
+		t.Fatalf("app.js must not write or clear PVEAuthCookie (would collide with Proxmox VE on :8006)")
 	}
 
 	enCatalog := i18n.Catalog("en")
@@ -242,10 +245,44 @@ func TestHTTPSProxyAuthCSRFTokensVMFlowAndMultiNodeForwarding(t *testing.T) {
 	if respLogin.StatusCode != http.StatusOK || loginEnv.Data.Ticket == "" || loginEnv.Data.CSRFPreventionToken == "" {
 		t.Fatalf("login failed: status=%d body=%+v", respLogin.StatusCode, loginEnv.Data)
 	}
-	cookieVal := "PVEAuthCookie=" + url.QueryEscape(loginEnv.Data.Ticket)
-	csrfVal := loginEnv.Data.CSRFPreventionToken
+	setCookies := respLogin.Header.Values("Set-Cookie")
+	foundLabCookie := false
+	for _, sc := range setCookies {
+		if strings.HasPrefix(sc, "LABAuthCookie=") {
+			foundLabCookie = true
+		}
+		if strings.HasPrefix(sc, "PVEAuthCookie=") {
+			t.Fatalf("POST /access/ticket must not emit Set-Cookie: PVEAuthCookie=... (got %q)", sc)
+		}
+	}
+	if !foundLabCookie {
+		t.Fatalf("POST /access/ticket expected Set-Cookie: LABAuthCookie=..., got %v", setCookies)
+	}
 
-	// Verify GET / with valid PVEAuthCookie bootstraps UserName + CSRFPreventionToken into window.Proxmox
+	// Verify ticket renewal via POST /api2/json/access/ticket with current ticket as password
+	renewPayload, _ := json.Marshal(map[string]string{
+		"username": loginEnv.Data.Username,
+		"password": loginEnv.Data.Ticket,
+	})
+	respRenew, err := client.Post(baseURL+"/api2/json/access/ticket", "application/json", bytes.NewReader(renewPayload))
+	if err != nil {
+		t.Fatalf("POST /access/ticket (renew): %v", err)
+	}
+	var renewEnv struct {
+		Data api2.TicketResponse `json:"data"`
+	}
+	_ = json.NewDecoder(respRenew.Body).Decode(&renewEnv)
+	_ = respRenew.Body.Close()
+	if respRenew.StatusCode != http.StatusOK || renewEnv.Data.Ticket == "" || renewEnv.Data.CSRFPreventionToken == "" {
+		t.Fatalf("ticket renewal failed: status=%d body=%+v", respRenew.StatusCode, renewEnv.Data)
+	}
+
+	// Simulate co-hosted Proxmox VE (:8006) browser cookie jar sending foreign PVEAuthCookie alongside LABAuthCookie
+	foreignPVE := "PVE:root@pam:6954A800::foreignProxmoxVETicketFromPort8006=="
+	cookieVal := "PVEAuthCookie=" + url.QueryEscape(foreignPVE) + "; LABAuthCookie=" + url.QueryEscape(renewEnv.Data.Ticket)
+	csrfVal := renewEnv.Data.CSRFPreventionToken
+
+	// Verify GET / with foreign PVEAuthCookie + valid LABAuthCookie bootstraps UserName + CSRFPreventionToken into window.Proxmox
 	reqBoot, _ := http.NewRequest(http.MethodGet, baseURL+"/", nil)
 	reqBoot.Header.Set("Cookie", cookieVal)
 	respBoot, err := client.Do(reqBoot)

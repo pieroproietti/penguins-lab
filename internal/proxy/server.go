@@ -283,16 +283,14 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Replicate `pveproxy.pm::get_index`: if browser already sends a valid PVEAuthCookie,
-	// inject UserName and a fresh CSRFPreventionToken into window.Proxmox so page reloads stay logged in.
+	// Replicate `pveproxy.pm::get_index`: if browser already sends a valid LABAuthCookie (or PVEAuthCookie fallback),
+	// inject UserName and a fresh CSRFPreventionToken into window.Proxmox so page reloads stay logged in
+	// without colliding with a co-hosted Proxmox VE session on :8006.
 	var userName, csrfTok string
 	if keys, err := s.verifierKeys(); err == nil {
-		ticket, _, _ := auth.ExtractCredentials(r)
-		if ticket != "" {
-			if uid, _, vErr := keys.VerifyTicket(ticket); vErr == nil {
-				userName = uid
-				csrfTok, _ = keys.AssembleCSRFToken(uid)
-			}
+		if _, uid, _, vErr := auth.VerifyRequestTicket(keys, r); vErr == nil {
+			userName = uid
+			csrfTok, _ = keys.AssembleCSRFToken(uid)
 		}
 	}
 
@@ -345,10 +343,11 @@ func (s *Server) proxyCreateTicket(w http.ResponseWriter, r *http.Request) {
 
 	// Refresh cached public keys in case labdaemon just initialized them, and emit Set-Cookie on 200 OK.
 	if resp.StatusCode == http.StatusOK {
-		s.keysMu.Lock()
-		s.keys = auth.KeyRing{}
-		s.keysMu.Unlock()
-		_, _ = s.verifierKeys()
+		if loaded, loadErr := auth.LoadVerifierKeys(s.paths); loadErr == nil {
+			s.keysMu.Lock()
+			s.keys = loaded
+			s.keysMu.Unlock()
+		}
 
 		var parsed struct {
 			Data api2.TicketResponse `json:"data"`

@@ -22,10 +22,11 @@ import (
 )
 
 const (
-	// CookieName matches Proxmox VE's session cookie name for direct client compatibility.
-	CookieName = "PVEAuthCookie"
-	// AltCookieName is accepted as apenguins-lab alias for CookieName.
-	AltCookieName = "LABAuthCookie"
+	// CookieName is Penguins Lab's primary browser session cookie name (isolated from Proxmox VE's
+	// PVEAuthCookie on :8006 because browsers share cookies across all ports on the same host).
+	CookieName = "LABAuthCookie"
+	// AltCookieName is accepted as a Proxmox VE-compatible fallback for direct API/CLI clients.
+	AltCookieName = "PVEAuthCookie"
 	// CSRFHeaderName matches Proxmox VE's CSRF header name.
 	CSRFHeaderName = "CSRFPreventionToken"
 	// APITokenPrefix matches Proxmox VE's Authorization header prefix.

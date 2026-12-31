@@ -1718,7 +1718,7 @@ Options:
 
 Architecture (Proxmox VE pvedaemon + pveproxy model):
   - labdaemon runs as root on 127.0.0.1:%s and unix://<data_dir>/run/labdaemon.sock
-  - labproxy runs unprivileged (www-data) on HTTPS :%s with PVEAuthCookie+CSRF and PVEAPIToken auth
+  - labproxy runs unprivileged (www-data) on HTTPS :%s with LABAuthCookie+CSRF (and PVEAuthCookie fallback) and PVEAPIToken auth
 `, proxy.DefaultAddr, proxy.DefaultHost, proxy.DefaultPort, proxy.DefaultAddr, proxy.DefaultHost, proxy.DefaultPort, proxy.DefaultAddr, proxy.EnvBindAddr, proxy.DefaultHost, proxy.DefaultPort, daemon.DefaultPort, proxy.DefaultPort)
 		return nil
 	}

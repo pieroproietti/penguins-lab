@@ -1,5 +1,24 @@
 # Changelog
 
+## Release Notes: penguins-lab v26.12.31 - 2026-12-31
+
+Major architectural upgrade aligning **Penguins Lab** with Proxmox VE's privilege-separated daemon design (`labdaemon` + `labproxy` + `lab`), adding HTTPS TLS encryption, `@pam` and `@lab` authentication, stateless `PVEAPIToken` credentials, asynchronous `UPID` tasks, systemd units, and Proxmox-style VM configuration/context menus.
+
+### 🏛️ Privilege-Separated `labdaemon` + `labproxy` + `lab` Architecture
+* **`labdaemon` (`cmd/labdaemon`, `internal/daemon/`, `internal/api2/`)**: Privileged root daemon bound strictly to `127.0.0.1:7085` and Unix socket `/var/lib/penguins-lab/run/labdaemon.sock` (`SO_PEERCRED` peer-UID authentication), owning all QEMU/KVM/TCG operations, `0600` QMP sockets, `<vmid>.conf` configs, `qcow2` disks, and `UPID` task workers.
+* **`labproxy` (`cmd/labproxy`, `internal/proxy/`, `internal/tlscert/`, `internal/webui/`)**: Unprivileged (`www-data`) HTTPS reverse proxy and Web UI server on `0.0.0.0:7006` (overridable via `--bind 127.0.0.1:7006` or `PENGUINS_LAB_BIND`) with auto-generated ECDSA P-256 TLS certificates (`ssl/labproxy-ssl.{pem,key}`) and multi-node `/api2/json/nodes/<peer>/...` routing (`nodes.json`) with SHA-256 TLS fingerprint pinning.
+* **Thin `lab` CLI Client & Systemd Units (`internal/apiclient/`, `internal/cli/`, `internal/install/`)**: `lab` communicates with `labdaemon` over `labdaemon.sock` or with remote hosts via `PENGUINS_LAB_API_URL` + `PENGUINS_LAB_API_TOKEN`; `lab-setup-<arch>` now installs `/usr/local/bin/{lab,labdaemon,labproxy}` and `/usr/lib/systemd/system/{labdaemon,labproxy}.service` alongside standalone `sudo lab web start` / `sudo lab web stop`.
+
+### 🔐 `@pam` & `@lab` Authentication, `LABAuthCookie` & `PVEAPIToken`
+* **Dual Authentication Realms (`internal/auth/`)**: Supports standard Linux `/etc/shadow` accounts (`@pam`, SHA-512 crypt / yescrypt-compatible verification) and built-in `@lab` realm users (`sudo lab user add/list/delete`), issuing Ed25519-signed tickets and `CSRFPreventionToken` headers.
+* **Proxmox Coexistence & Stateless API Tokens**: Uses `LABAuthCookie` in browser sessions so Penguins Lab (`:7006`) and Proxmox VE (`:8006`) never overwrite each other's cookies on the same host (while accepting `PVEAuthCookie` as an API fallback), plus full `Authorization: PVEAPIToken=<user>@<realm>!<tokenid>=<secret>` management via `sudo lab token create/list/delete`.
+
+### 📋 Asynchronous `UPID` Tasks, `lab set` / `lab config` & Context Menus
+* **9-Field `UPID` Task Engine (`internal/tasks/`, `internal/webui/`)**: Tracks VM lifecycle actions (`qmcreate`, `qmstart`, `qmstop`, `qmshutdown`, `qmreboot`, `qmconfig`, `qmdestroy`) with sharded task logs (`tasks/<0-F>/<UPID>`), real-time CLI log streaming, and an interactive Task Viewer modal in the Web UI.
+* **Proxmox-Style VM Naming & Context Menus (`internal/cli/`, `internal/webui/`)**: Adds `sudo lab set <vmid> --name <name> [--cores N] [--memory SIZE]`, `lab config <vmid>`, inline Web UI VM renaming, and right-click context menus for nodes and VMs (including bulk start and bulk shutdown).
+
+---
+
 ## Release Notes: penguins-lab v2026-12-28-0745 - 2026-12-28
 
 First official CalVer release of **Penguins Lab (`lab`)**, a pure-Go, zero-dependency Proxmox VE-style multi-architecture QEMU/KVM orchestrator built for developing and testing [`penguins-eggs`](https://github.com/pieroproietti/penguins-eggs) across **`amd64`**, **`arm64`**, **`loong64`**, and **`riscv64`**.

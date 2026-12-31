@@ -115,14 +115,14 @@ func dispatch(args []string, env setupEnv, out io.Writer, errOut io.Writer) int 
 	fsFlags := flag.NewFlagSet(env.progName, flag.ContinueOnError)
 	fsFlags.SetOutput(errOut)
 
-	prefix := fsFlags.String("prefix", env.defaultPrefix, "Destination directory for the lab binary (default: /usr/local/bin)")
+	prefix := fsFlags.String("prefix", env.defaultPrefix, "Destination directory for lab, labdaemon, and labproxy (default: /usr/local/bin)")
 	usrBin := fsFlags.Bool("usr-bin", false, "Force installation directly into /usr/bin")
 	rootFlag := fsFlags.String("root", env.rootDir, "Target root filesystem (default: /)")
 	var assumeYes bool
 	fsFlags.BoolVar(&assumeYes, "y", false, "Automatically confirm without interactive prompt [y/N]")
 	fsFlags.BoolVar(&assumeYes, "yes", false, "Alias for -y")
 	noPrereq := fsFlags.Bool("no-prerequisites", false, "Skip host prerequisite check/installation (lab setup)")
-	uninstallFlag := fsFlags.Bool("uninstall", false, "Uninstall /usr/local/bin/lab and /usr/lib/penguins-lab/, keeping VMs and data")
+	uninstallFlag := fsFlags.Bool("uninstall", false, "Uninstall binaries, systemd units, completions, and /usr/lib/penguins-lab/, keeping VMs and data")
 	purgeFlag := fsFlags.Bool("purge", false, "Uninstall and also remove /var/lib/penguins-lab/ and ~/.local/share/penguins-lab/ (keeps /var/lib/vz/template/iso/)")
 	showVer := fsFlags.Bool("version", false, "Show version and embedded architecture")
 
@@ -291,18 +291,18 @@ func printUsage(out io.Writer, env setupEnv) {
 	}
 
 	fmt.Fprintf(out, "penguins-lab setup (%s) %s (%s/%s)\n", prog, AppVersion, goos, goarch)
-	fmt.Fprintln(out, "Self-contained static installer for lab, arch profiles, optional QEMU runtime, and FHS directories.")
+	fmt.Fprintln(out, "Self-contained static installer for lab, labdaemon, labproxy, systemd units, arch profiles, and FHS directories.")
 	fmt.Fprintln(out, "\nUsage:")
 	fmt.Fprintf(out, "  sudo ./%s [options]\n", prog)
 	fmt.Fprintf(out, "  sudo ./%s uninstall [--purge] [-y|--yes]\n", prog)
 	fmt.Fprintf(out, "  ./%s completion [bash|zsh|fish]\n", prog)
 	fmt.Fprintln(out, "\nOptions:")
-	fmt.Fprintln(out, "  --prefix <dir>       Destination directory for the lab binary (default: /usr/local/bin)")
+	fmt.Fprintln(out, "  --prefix <dir>       Destination directory for lab, labdaemon, and labproxy (default: /usr/local/bin)")
 	fmt.Fprintln(out, "  --usr-bin            Force installation into /usr/bin")
 	fmt.Fprintln(out, "  --root <dir>         Target root filesystem (default: /)")
 	fmt.Fprintln(out, "  -y, --yes            Automatically confirm without interactive prompt [y/N]")
 	fmt.Fprintln(out, "  --no-prerequisites   Skip host package check/installation (lab setup)")
-	fmt.Fprintln(out, "  --uninstall          Equivalent to 'uninstall' (removes binary and /usr/lib/penguins-lab/)")
+	fmt.Fprintln(out, "  --uninstall          Equivalent to 'uninstall' (removes binaries, systemd units, and /usr/lib/penguins-lab/)")
 	fmt.Fprintln(out, "  --purge              Also remove /var/lib/penguins-lab/ and ~/.local/share/penguins-lab/ (never /var/lib/vz/template/iso/)")
 	fmt.Fprintln(out, "  -v, --version        Show version and embedded architecture")
 	fmt.Fprintln(out, "  -h, --help           Show this help message")

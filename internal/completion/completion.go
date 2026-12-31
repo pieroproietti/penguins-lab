@@ -1278,13 +1278,13 @@ _lab_setup() {
     fi
 
     _arguments \
-        '--prefix[Destination directory for the lab binary]:dir:_files -/' \
+        '--prefix[Destination directory for lab, labdaemon, and labproxy]:dir:_files -/' \
         '--usr-bin[Force installation into /usr/bin]' \
         '--root[Target root filesystem]:dir:_files -/' \
         '-y[Automatic confirmation]' \
         '--yes[Automatic confirmation]' \
         '--no-prerequisites[Skip host prerequisite check]' \
-        '--uninstall[Uninstall binary and /usr/lib/penguins-lab/]' \
+        '--uninstall[Uninstall binaries, systemd units, and /usr/lib/penguins-lab/]' \
         '--purge[Also remove VMs and user data]' \
         '-v[Show version]' \
         '--version[Show version]' \
@@ -1302,8 +1302,8 @@ func SetupFishCompletionScript() string {
 	return `# fish completion for penguins-lab installer (lab-setup)
 for cmd in lab-setup lab-setup-amd64 lab-setup-arm64 lab-setup-riscv64 lab-setup-loong64
     complete -c $cmd -f
-    complete -c $cmd -n "__fish_use_subcommand" -a "install" -d "Install lab, arch profiles, and completions"
-    complete -c $cmd -n "__fish_use_subcommand" -a "uninstall" -d "Uninstall lab, completions, and /usr/lib/penguins-lab/"
+    complete -c $cmd -n "__fish_use_subcommand" -a "install" -d "Install lab, labdaemon, labproxy, systemd units, and arch profiles"
+    complete -c $cmd -n "__fish_use_subcommand" -a "uninstall" -d "Uninstall binaries, systemd units, completions, and /usr/lib/penguins-lab/"
     complete -c $cmd -n "__fish_use_subcommand" -a "completion" -d "Generate or install shell autocompletion"
     complete -c $cmd -n "__fish_use_subcommand" -a "version" -d "Show version"
     complete -c $cmd -n "__fish_use_subcommand" -a "help" -d "Show help"

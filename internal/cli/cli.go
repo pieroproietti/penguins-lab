@@ -217,9 +217,11 @@ func (a App) printUsage() {
   --home <path> / PENGUINS_LAB_HOME      %s
   --lang <code> / PENGUINS_LAB_LANG      %s
   PENGUINS_LAB_ISO_DIR                   %s
+  PENGUINS_LAB_API_URL / _API_TOKEN      %s
 
 %s
   /usr/local/bin/{lab,labdaemon,labproxy} %s
+  /usr/lib/systemd/system/lab*.service   %s
   /usr/lib/penguins-lab/                 %s
   /var/lib/penguins-lab/                 %s
   /var/lib/vz/template/iso/              %s
@@ -244,8 +246,8 @@ func (a App) printUsage() {
 		i18n.T("cli.help.cmd_stop_web"),
 		proxy.DefaultAddr,
 		i18n.T("cli.help.cmd_web"),
-		"Manage stateless PVEAPIToken credentials",
-		"Manage @lab authentication realm users",
+		i18n.T("cli.help.cmd_token"),
+		i18n.T("cli.help.cmd_user"),
 		i18n.T("cli.help.section_system"),
 		i18n.T("cli.help.cmd_setup"),
 		i18n.T("cli.help.cmd_uninstall"),
@@ -256,8 +258,10 @@ func (a App) printUsage() {
 		i18n.T("cli.help.opt_home"),
 		i18n.T("cli.help.opt_lang"),
 		i18n.T("cli.help.opt_iso_dir"),
+		i18n.T("cli.help.opt_api"),
 		i18n.T("cli.help.section_fhs"),
 		i18n.T("cli.help.fhs_bin"),
+		i18n.T("cli.help.fhs_systemd"),
 		i18n.T("cli.help.fhs_lib"),
 		i18n.T("cli.help.fhs_var"),
 		i18n.T("cli.help.fhs_iso"),

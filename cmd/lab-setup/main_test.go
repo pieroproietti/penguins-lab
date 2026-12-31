@@ -16,6 +16,8 @@ func fakeSetupPayload() fstest.MapFS {
 	return fstest.MapFS{
 		"payload/.gitkeep":                &fstest.MapFile{Data: nil},
 		"payload/lab":                     &fstest.MapFile{Data: []byte("#!/bin/sh\necho lab-bin\n"), Mode: 0o755},
+		"payload/labdaemon":               &fstest.MapFile{Data: []byte("#!/bin/sh\necho labdaemon-bin\n"), Mode: 0o755},
+		"payload/labproxy":                &fstest.MapFile{Data: []byte("#!/bin/sh\necho labproxy-bin\n"), Mode: 0o755},
 		"payload/archs/amd64/arch.yaml":   &fstest.MapFile{Data: []byte("qemu_bin: qemu-system-x86_64\n"), Mode: 0o644},
 		"payload/archs/arm64/arch.yaml":   &fstest.MapFile{Data: []byte("qemu_bin: qemu-system-aarch64\n"), Mode: 0o644},
 		"payload/archs/loong64/arch.yaml": &fstest.MapFile{Data: []byte("qemu_bin: qemu-system-loongarch64\n"), Mode: 0o644},
@@ -149,8 +151,10 @@ func TestFullInstallUninstallAndPurgeSubcommandAndFlags(t *testing.T) {
 		t.Fatalf("install failed with exit code %d: %s", code, errOut.String())
 	}
 
-	if _, err := os.Stat(filepath.Join(localBin, "lab")); err != nil {
-		t.Fatalf("lab binary not installed: %v", err)
+	for _, binName := range []string{"lab", "labdaemon", "labproxy"} {
+		if _, err := os.Stat(filepath.Join(localBin, binName)); err != nil {
+			t.Fatalf("%s binary not installed: %v", binName, err)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(tmpRoot, "usr/lib/penguins-lab/archs/riscv64/arch.yaml")); err != nil {
 		t.Fatalf("archs/riscv64/arch.yaml not installed: %v", err)

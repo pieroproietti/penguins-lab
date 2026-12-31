@@ -217,8 +217,8 @@ func ResolveRealUser(
 	return RealUser{}, false
 }
 
-// Install installs the `lab` binary and static assets into `/usr/lib/penguins-lab/`,
-// prepares `/var/lib/penguins-lab/{qemu-server,vms,run}` with proper ownership for `SUDO_USER`,
+// Install installs `lab`, `labdaemon`, `labproxy`, systemd units, completions, and static assets into `/usr/lib/penguins-lab/`,
+// prepares `/var/lib/penguins-lab/{qemu-server,vms,run,ssl}` with proper ownership,
 // and verifies `/var/lib/vz/template/iso/` (or creates the fallback `/var/lib/penguins-lab/iso`).
 func Install(opts InstallOptions, out, errOut io.Writer) error {
 	summary, err := ValidatePayload(opts.PayloadFS)
@@ -430,6 +430,11 @@ func Install(opts InstallOptions, out, errOut io.Writer) error {
 		fmt.Fprintln(out, "==> Installation completed (with host prerequisite warning).")
 	} else {
 		fmt.Fprintln(out, "==> Installation completed successfully!")
+	}
+	if rootDir == "/" {
+		fmt.Fprintln(out, "    Start services: sudo systemctl enable --now labdaemon.service labproxy.service")
+		fmt.Fprintln(out, "    Without systemd: sudo lab web start")
+		fmt.Fprintln(out, "    Web UI: https://127.0.0.1:7006 (sign in with Linux @pam or @lab user)")
 	}
 	return nil
 }

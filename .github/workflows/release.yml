@@ -90,9 +90,13 @@ jobs:
           VER_OUT="$(./dist/linux-amd64/lab --version)"
           echo "Built binary version: ${VER_OUT}"
           test "${VER_OUT}" = "penguins-lab (lab) ${APP_VERSION}"
+          test "$(./dist/linux-amd64/labdaemon --version)" = "penguins-lab (labdaemon) ${APP_VERSION}"
+          test "$(./dist/linux-amd64/labproxy --version)" = "penguins-lab (labproxy) ${APP_VERSION}"
 
           for arch in amd64 arm64 riscv64 loong64; do
             test -x "dist/linux-${arch}/lab"
+            test -x "dist/linux-${arch}/labdaemon"
+            test -x "dist/linux-${arch}/labproxy"
             test -f "dist/penguins-lab-${APP_VERSION}-linux-${arch}.tar.gz"
             test -x "dist/lab-setup-${APP_VERSION}-${arch}"
           done
